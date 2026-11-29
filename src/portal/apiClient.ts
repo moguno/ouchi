@@ -133,6 +133,7 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       accent: normalizeAccent(network.accent),
       note: network.note ?? undefined,
       properties: network.properties ?? {},
+      dhcpRanges: network.dhcpRanges ?? [],
       sortOrder: network.sortOrder,
     })),
     devices: data.devices.map((device) => ({

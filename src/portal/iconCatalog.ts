@@ -6,14 +6,12 @@ import {
 } from "./types";
 
 /**
- * Service icons come in exactly three flavours: the service's own
- * favicon, an explicit image URL, or unset (null), which renders one
- * bundled placeholder icon. Legacy references from earlier models are
- * normalized on read: `dashboard:slug` becomes its CDN image URL, and
- * bundled generic / preset references become unset.
+ * Service icons come in exactly two flavours: an explicit image URL,
+ * or unset (null), which renders one bundled placeholder icon. Legacy
+ * references from earlier models are normalized on read:
+ * `dashboard:slug` becomes its CDN image URL, and bundled generic /
+ * preset references and the retired `favicon` reference become unset.
  */
-export const FAVICON_ICON_REFERENCE: PortalIconReference = "favicon";
-
 const DASHBOARD_ICON_CDN_BASE =
   "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg";
 
@@ -43,9 +41,6 @@ export function tryNormalizeIconReference(
   const normalized = value.trim();
   if (!normalized) {
     return undefined;
-  }
-  if (normalized.toLowerCase() === "favicon") {
-    return FAVICON_ICON_REFERENCE;
   }
   if (isHttpImageUrl(normalized)) {
     return urlIconReference(normalized);
@@ -126,9 +121,6 @@ export function parseIconReference(value: unknown): {
   if (reference === null) {
     return { kind: "unset", id: "", reference: null };
   }
-  if (reference === FAVICON_ICON_REFERENCE) {
-    return { kind: "favicon", id: "", reference };
-  }
   return { kind: "url", id: reference.slice("url:".length), reference };
 }
 
@@ -142,9 +134,6 @@ export function iconReferenceId(value: unknown): string {
 
 export function iconReferenceLabel(value: unknown): string {
   const parsed = parseIconReference(value);
-  if (parsed.kind === "favicon") {
-    return "favicon";
-  }
   if (parsed.kind === "url") {
     return "URLアイコン";
   }

@@ -5,6 +5,7 @@ import {
   isCidr,
   isIpWithinCidr,
   isLineEndpointShape,
+  normalizeDhcpRanges,
   normalizeProperties,
   validateDevicePayload,
   validateInterfacePayload,
@@ -197,6 +198,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       accent: textValue(item.accent),
       note: nullableText(item.note),
       properties: normalizeProperties(item.properties),
+      dhcpRanges: normalizeDhcpRanges(item.dhcpRanges),
     });
   });
 

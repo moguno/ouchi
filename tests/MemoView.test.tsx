@@ -69,7 +69,7 @@ const data: PortalDataV2 = {
       protocol: "tcp",
       topPath: "/",
       monitorPath: "",
-      iconKey: "favicon",
+      iconKey: null,
       enabled: true,
       url: "http://198.18.1.11:5050",
     },

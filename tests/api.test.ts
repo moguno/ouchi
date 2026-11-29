@@ -1191,6 +1191,97 @@ describe("REST API v1", () => {
     }
   });
 
+  it("stores network DHCP ranges, preserves them on partial updates, and round-trips them through YAML", async () => {
+    const created = await app.request("/api/networks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "DHCP確認LAN",
+        cidr: "192.168.77.0/24",
+        accent: "#4ba755",
+        note: null,
+        dhcpRanges: [{ start: "192.168.77.201", end: "192.168.77.254" }],
+      }),
+    });
+    expect(created.status).toBe(201);
+    const createdNetwork = await json<PortalApiNetwork>(created);
+    expect(createdNetwork.dhcpRanges).toEqual([
+      { start: "192.168.77.201", end: "192.168.77.254" },
+    ]);
+
+    const invalid = await app.request("/api/networks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "DHCP不正LAN",
+        cidr: "192.168.78.0/24",
+        accent: "#4ba755",
+        note: null,
+        dhcpRanges: [{ start: "192.168.79.10", end: "192.168.79.20" }],
+      }),
+    });
+    expect(invalid.status).toBe(400);
+
+    const preserved = await app.request(
+      `/api/networks/${createdNetwork.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "DHCP確認LAN",
+          cidr: "192.168.77.0/24",
+          accent: "#4ba755",
+          note: "補足",
+        }),
+      },
+    );
+    expect(preserved.status).toBe(200);
+    expect((await json<PortalApiNetwork>(preserved)).dhcpRanges).toEqual([
+      { start: "192.168.77.201", end: "192.168.77.254" },
+    ]);
+
+    const replaced = await app.request(
+      `/api/networks/${createdNetwork.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "DHCP確認LAN",
+          cidr: "192.168.77.0/24",
+          accent: "#4ba755",
+          note: "補足",
+          dhcpRanges: [
+            { start: "192.168.77.100", end: "192.168.77.110" },
+            { start: "192.168.77.201", end: "192.168.77.254" },
+          ],
+        }),
+      },
+    );
+    expect(replaced.status).toBe(200);
+    expect((await json<PortalApiNetwork>(replaced)).dhcpRanges).toEqual([
+      { start: "192.168.77.100", end: "192.168.77.110" },
+      { start: "192.168.77.201", end: "192.168.77.254" },
+    ]);
+
+    const exported = await app.request(
+      `/api/export?project=${createdNetwork.projectId}`,
+    );
+    const yaml = await exported.text();
+    const document = parseYaml(yaml) as {
+      networks: Array<Record<string, unknown>>;
+    };
+    expect(
+      document.networks.find((network) => network.name === "DHCP確認LAN"),
+    ).toEqual(
+      expect.objectContaining({
+        dhcpRanges: [
+          { start: "192.168.77.100", end: "192.168.77.110" },
+          { start: "192.168.77.201", end: "192.168.77.254" },
+        ],
+      }),
+    );
+  });
+
   it("reads and persists settings.title through the API", async () => {
     expect(await json(await app.request("/api/settings"))).toEqual({
       domain: "ouchi.local",
@@ -3160,7 +3251,7 @@ describe("REST API v1", () => {
         "dashboard:plex",
         "url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/plex.svg",
       ],
-      ["favicon-icon", "favicon", "favicon"],
+      ["favicon-icon", "favicon", null],
       ["unset-icon", null, null],
       [
         "url-icon",
@@ -3219,7 +3310,7 @@ describe("REST API v1", () => {
     ).toBe(404);
   });
 
-  it("round-trips unset, favicon, and URL references through YAML", async () => {
+  it("round-trips unset and URL references through YAML (favicon retires to unset)", async () => {
     const services = database.listServices();
     database.database
       .prepare("UPDATE services SET icon_key = ? WHERE id = ?")
@@ -3249,15 +3340,14 @@ describe("REST API v1", () => {
         "url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/plex.svg",
         null,
         null,
-        "favicon",
+        null,
         "url:https://icons.example/custom.svg",
       ]),
     );
     expect(
       exported.services.every(
         (service) =>
-          service.iconKey === null ||
-          /^(?:url:|favicon$)/.test(service.iconKey),
+          service.iconKey === null || /^url:/.test(service.iconKey),
       ),
     ).toBe(true);
 
@@ -3298,15 +3388,14 @@ describe("REST API v1", () => {
           "url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/plex.svg",
           null,
           null,
-          "favicon",
+          null,
           "url:https://icons.example/legacy-favicon.png",
         ]),
       );
       expect(
         reExported.services.every(
           (service) =>
-            service.iconKey === null ||
-            /^(?:url:|favicon$)/.test(service.iconKey),
+            service.iconKey === null || /^url:/.test(service.iconKey),
         ),
       ).toBe(true);
       expect(

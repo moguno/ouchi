@@ -24,7 +24,6 @@ export type {
   ValidationResult,
 } from "./types";
 export {
-  FAVICON_ICON_REFERENCE,
   iconReferenceKind,
   iconReferenceLabel,
   normalizeServiceIconReference,

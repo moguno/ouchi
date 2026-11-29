@@ -151,7 +151,7 @@ const data: PortalDataV2 = {
       protocol: "tcp",
       topPath: "",
       monitorPath: "/api/v1/version",
-      iconKey: "favicon",
+      iconKey: null,
       enabled: true,
     },
     {
@@ -577,7 +577,6 @@ describe("shared REST validation", () => {
   it("validates the v0.4 service form", () => {
     for (const iconKey of [
       null,
-      "favicon",
       "url:https://icons.example/service.svg",
     ] as const) {
       expect(
@@ -641,7 +640,7 @@ describe("shared REST validation", () => {
           protocol: "tcp",
           topPath: "",
           monitorPath: "",
-          iconKey: "favicon",
+          iconKey: null,
           enabled: true,
         },
         data,
@@ -658,7 +657,7 @@ describe("shared REST validation", () => {
           protocol: "tcp",
           topPath: "health",
           monitorPath: "/health",
-          iconKey: "favicon",
+          iconKey: null,
           enabled: true,
         },
         data,

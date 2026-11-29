@@ -30,6 +30,7 @@ export type NetworkRow = {
   accent: string;
   note: string | null;
   properties: string;
+  dhcp_ranges: string;
   sort_order: number;
 };
 
@@ -137,6 +138,44 @@ export function serializeProperties(value: unknown): string {
   return JSON.stringify(normalizeProperties(value));
 }
 
+export function parseDhcpRanges(
+  value: string | null,
+): PortalApiNetwork["dhcpRanges"] {
+  if (!value) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.flatMap((item) => {
+      if (
+        item !== null &&
+        typeof item === "object" &&
+        typeof (item as { start?: unknown }).start === "string" &&
+        typeof (item as { end?: unknown }).end === "string"
+      ) {
+        return [
+          {
+            start: (item as { start: string }).start,
+            end: (item as { end: string }).end,
+          },
+        ];
+      }
+      return [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function serializeDhcpRanges(
+  value: PortalApiNetwork["dhcpRanges"],
+): string {
+  return JSON.stringify(value.map(({ start, end }) => ({ start, end })));
+}
+
 export function toApiProject(row: ProjectRow): PortalApiProject {
   return {
     id: asNumber(row.id),
@@ -156,6 +195,7 @@ export function toApiNetwork(row: NetworkRow): PortalApiNetwork {
     accent: row.accent,
     note: row.note,
     properties: parseProperties(row.properties),
+    dhcpRanges: parseDhcpRanges(row.dhcp_ranges),
     sortOrder: asNumber(row.sort_order),
   };
 }

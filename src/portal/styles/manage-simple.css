@@ -260,6 +260,33 @@
   gap: 4px;
 }
 
+.ouchi-dhcp-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ouchi-dhcp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ouchi-dhcp-row input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.ouchi-dhcp-add {
+  align-self: flex-start;
+}
+
+.ouchi-dhcp-note {
+  margin: 4px 0 0;
+  color: #555;
+  font-size: 12px;
+}
+
 .ouchi-manage-field > span,
 .ouchi-manage-dialog .ouchi-field > span {
   color: #555;

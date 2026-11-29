@@ -156,15 +156,45 @@ const interfaceInputProperties = {
 const serviceInputProperties = {
   projectId: projectIdProperty,
   interfaceId: idSchema,
-  subdomain: { type: "string" },
+  subdomain: {
+    type: "string",
+    description:
+      "タイルの識別名（URL のサブドメインにも使います）。全プロジェクトを通して一意です。scheme が none のサービスでも必要です。",
+  },
   petname: { type: ["string", "null"] },
   description: { type: ["string", "null"] },
-  port: { type: "integer" },
-  protocol: { type: "string", description: "tcp / udp" },
-  scheme: { type: "string", description: "http / https / none（リンクなし）" },
-  topPath: { type: ["string", "null"] },
-  monitorPath: { type: ["string", "null"] },
-  serviceUrl: { type: ["string", "null"] },
+  port: {
+    type: "integer",
+    description:
+      "必須。scheme が none の場合も、タイルに「5432/tcp」のように表示するため指定してください。",
+  },
+  protocol: {
+    type: "string",
+    description: "tcp / udp。port とセットで必須です。",
+  },
+  scheme: {
+    type: "string",
+    description:
+      "http / https / none のいずれかを文字列で指定します（null は不可）。" +
+      "none は「リンクなし」で、URL を生成しない表示専用のタイルになります。" +
+      "DB や SSH など Web でないサービスには none を使ってください。" +
+      "none の場合、serviceUrl / topPath / monitorPath は無効になるので null にしてください。",
+  },
+  topPath: {
+    type: ["string", "null"],
+    description:
+      "http / https のとき、生成する URL のパス（例: /admin）。scheme が none のときは無効です。",
+  },
+  monitorPath: {
+    type: ["string", "null"],
+    description:
+      "監視用 URL のパス。scheme が none のときは無効です。",
+  },
+  serviceUrl: {
+    type: ["string", "null"],
+    description:
+      "http / https のときだけ有効です。指定すると、インターフェースの IP と port から生成する URL よりこちらを優先します。scheme が none のときは無効なので null にしてください。",
+  },
   iconKey: { type: ["string", "null"] },
   properties: propertiesSchema,
   enabled: { type: "boolean" },
@@ -204,6 +234,44 @@ const relationNameInputProperties = {
   },
 };
 
+const projectIdFilterProperty = {
+  type: "integer",
+  description:
+    "指定すると、そのプロジェクトに所属するものだけを返します。省略時は全プロジェクト分を返します。",
+};
+
+function projectIdArgument(args: ToolArguments): number | undefined {
+  return typeof args.projectId === "number" ? args.projectId : undefined;
+}
+
+function scopePortalDataToProject(
+  data: PortalApiData,
+  projectId: number | undefined,
+): PortalApiData {
+  if (projectId === undefined) {
+    return data;
+  }
+  return {
+    ...data,
+    projects: data.projects.filter((project) => project.id === projectId),
+    networks: data.networks.filter(
+      (network) => network.projectId === projectId,
+    ),
+    devices: data.devices.filter(
+      (device) => device.projectId === projectId,
+    ),
+    services: data.services.filter(
+      (service) => service.projectId === projectId,
+    ),
+    relationNames: data.relationNames.filter(
+      (relationName) => relationName.projectId === projectId,
+    ),
+    relations: data.relations.filter(
+      (relation) => relation.projectId === projectId,
+    ),
+  };
+}
+
 function collectionTool(
   resource:
     | "networks"
@@ -217,8 +285,10 @@ function collectionTool(
   return {
     name: `list_${resource}`,
     title: `${singular}一覧`,
-    description: `REST API から${singular}の一覧を取得します。`,
-    inputSchema: objectSchema({}),
+    description:
+      `REST API から${singular}の一覧を取得します。` +
+      "projectId を指定すると、そのプロジェクト分だけに絞ります。",
+    inputSchema: objectSchema({ projectId: projectIdFilterProperty }),
     annotations: withAnnotations(`${singular}一覧`, readAnnotations),
   };
 }
@@ -313,6 +383,24 @@ function listHandler(
   return async (_args, client) => jsonResult(await fetch(client));
 }
 
+function collectionHandler(
+  fetch: (client: LedgerRestClient) => Promise<unknown[]>,
+): ToolHandler {
+  return async (args, client) => {
+    const items = await fetch(client);
+    const projectId = projectIdArgument(args);
+    if (projectId === undefined) {
+      return jsonResult(items);
+    }
+    return jsonResult(
+      items.filter(
+        (item) =>
+          (item as { projectId?: number }).projectId === projectId,
+      ),
+    );
+  };
+}
+
 function getHandler(
   fetch: (
     client: LedgerRestClient,
@@ -374,7 +462,8 @@ const TOOLS: McpTool[] = [
         "ネットワーク→デバイス→サービスの階層、置換済み方向ラベル・" +
         "関係名・色を含む" +
         "関係一覧を構造化テキストで返します。deviceId を指定すると、その" +
-        "デバイスから depth 段の関係トラバースと近傍ビューも含めます。",
+        "デバイスから depth 段の関係トラバースと近傍ビューも含めます。" +
+        "projectId を指定すると、そのプロジェクトの地図だけを返します。",
       inputSchema: objectSchema({
         deviceId: idSchema,
         depth: {
@@ -383,11 +472,15 @@ const TOOLS: McpTool[] = [
           default: 1,
           description: "近傍トラバースの深さ。0 は起点のみ。",
         },
+        projectId: projectIdFilterProperty,
       }),
       annotations: withAnnotations("ネットワーク地図", readAnnotations),
     },
     async (args, client) => {
-      const data = await client.getPortalData();
+      const data = scopePortalDataToProject(
+        await client.getPortalData(),
+        projectIdArgument(args),
+      );
       const focus =
         typeof args.deviceId === "number"
           ? {
@@ -450,13 +543,17 @@ const TOOLS: McpTool[] = [
         {
           query: { type: "string" },
           limit: { type: "integer", minimum: 1, default: 50 },
+          projectId: projectIdFilterProperty,
         },
         ["query"],
       ),
       annotations: withAnnotations("デバイス検索", readAnnotations),
     },
     async (args, client) => {
-      const data = await client.getPortalData();
+      const data = scopePortalDataToProject(
+        await client.getPortalData(),
+        projectIdArgument(args),
+      );
       const results = searchDeviceResults(
         data,
         queryText(args),
@@ -480,13 +577,17 @@ const TOOLS: McpTool[] = [
         {
           query: { type: "string" },
           limit: { type: "integer", minimum: 1, default: 50 },
+          projectId: projectIdFilterProperty,
         },
         ["query"],
       ),
       annotations: withAnnotations("サービス検索", readAnnotations),
     },
     async (args, client) => {
-      const data = await client.getPortalData();
+      const data = scopePortalDataToProject(
+        await client.getPortalData(),
+        projectIdArgument(args),
+      );
       const results = searchServiceResults(
         data,
         queryText(args),
@@ -621,7 +722,7 @@ const TOOLS: McpTool[] = [
   ),
   tool(
     collectionTool("networks", "ネットワーク"),
-    listHandler((client) => client.listNetworks()),
+    collectionHandler((client) => client.listNetworks()),
   ),
   tool(
     getTool("network", "ネットワーク"),
@@ -651,7 +752,7 @@ const TOOLS: McpTool[] = [
   ),
   tool(
     collectionTool("devices", "デバイス"),
-    listHandler((client) => client.listDevices()),
+    collectionHandler((client) => client.listDevices()),
   ),
   tool(
     getTool("device", "デバイス"),
@@ -695,7 +796,7 @@ const TOOLS: McpTool[] = [
   ),
   tool(
     collectionTool("interfaces", "インターフェース"),
-    listHandler((client) => client.listInterfaces()),
+    collectionHandler((client) => client.listInterfaces()),
   ),
   tool(
     getTool("interface", "インターフェース"),
@@ -725,7 +826,7 @@ const TOOLS: McpTool[] = [
   ),
   tool(
     collectionTool("services", "サービス"),
-    listHandler((client) => client.listServices()),
+    collectionHandler((client) => client.listServices()),
   ),
   tool(
     getTool("service", "サービス"),
@@ -775,7 +876,7 @@ const TOOLS: McpTool[] = [
   ),
   tool(
     collectionTool("relation_names", "関係名"),
-    listHandler((client) => client.listRelationNames()),
+    collectionHandler((client) => client.listRelationNames()),
   ),
   tool(
     getTool("relation_name", "関係名"),
@@ -805,7 +906,7 @@ const TOOLS: McpTool[] = [
   ),
   tool(
     collectionTool("relations", "関係"),
-    listHandler((client) => client.listRelations()),
+    collectionHandler((client) => client.listRelations()),
   ),
   tool(
     getTool("relation", "関係"),

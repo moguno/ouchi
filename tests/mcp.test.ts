@@ -481,6 +481,65 @@ describe("MCP block", () => {
     expect(renamed.name).toBe("MCP実験2");
   });
 
+  it("filters read tools by projectId", async () => {
+    const project = (await callMcpTool("create_project", {
+      name: "絞り込み先",
+    })).structuredContent?.result as { id: number };
+    await callMcpTool("create_network", {
+      name: "既定側ネット",
+      cidr: "10.51.0.0/24",
+      accent: "gray",
+    });
+    await callMcpTool("create_network", {
+      projectId: project.id,
+      name: "対象側ネット",
+      cidr: "10.52.0.0/24",
+      accent: "blue",
+    });
+
+    const all = (await callMcpTool("list_networks", {}))
+      .structuredContent?.result as Array<{ name: string }>;
+    expect(all.map((network) => network.name)).toEqual(
+      expect.arrayContaining(["既定側ネット", "対象側ネット"]),
+    );
+
+    const scoped = (await callMcpTool("list_networks", {
+      projectId: project.id,
+    })).structuredContent?.result as Array<{ name: string; projectId: number }>;
+    expect(scoped).toHaveLength(1);
+    expect(scoped[0].name).toBe("対象側ネット");
+    expect(scoped[0].projectId).toBe(project.id);
+
+    const map = await callMcpTool("get_network_map", {
+      projectId: project.id,
+    });
+    expect(map.structuredContent?.networks).toBe(1);
+    const mapText = map.content?.[0]?.text ?? "";
+    expect(mapText).toContain("対象側ネット");
+    expect(mapText).not.toContain("既定側ネット");
+
+    await callMcpTool("create_device", {
+      hostname: "scope-host-default",
+      category: "vm",
+      meterEnabled: false,
+    });
+    await callMcpTool("create_device", {
+      projectId: project.id,
+      hostname: "scope-host-target",
+      category: "vm",
+      meterEnabled: false,
+    });
+    const found = (await callMcpTool("search_devices", {
+      query: "scope-host",
+      projectId: project.id,
+    })).structuredContent as unknown as {
+      devices: Array<{ hostname: string }>;
+    };
+    expect(found.devices.map((device) => device.hostname)).toEqual([
+      "scope-host-target",
+    ]);
+  });
+
   it("round-trips network, device, interface, service, and relation CRUD", async () => {
     const network = (await callMcpTool("create_network", {
       name: "MCP検証網",
@@ -584,7 +643,7 @@ describe("MCP block", () => {
       topPath: "/",
       monitorPath: "/health",
       serviceUrl: null,
-      iconKey: "favicon",
+      iconKey: "url:https://icons.example/mcp.svg",
       enabled: true,
     };
     const service = (await callMcpTool("create_service", serviceInput))
@@ -789,7 +848,7 @@ describe("MCP block", () => {
       topPath: "/",
       monitorPath: "/",
       serviceUrl: null,
-      iconKey: "favicon",
+      iconKey: "url:https://icons.example/mcp.svg",
       enabled: true,
     })).structuredContent?.result as { id: number };
 

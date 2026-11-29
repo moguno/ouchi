@@ -96,25 +96,10 @@
 }
 
 /* The URL wraps inside its row on narrow screens instead of
-   pushing the copy button out of the box. */
+   overflowing the box. */
 .ouchi-welcome-url span {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.ouchi-welcome-url button {
-  border: none;
-  background: none;
-  cursor: pointer;
-  flex: none;
-}
-
-/* Scoped for the same base.css button-reset reason as the add
-   button above. */
-.ouchi-portal .ouchi-welcome-url button {
-  color: #463a75;
-  font-size: 11.5px;
-  font-weight: 700;
 }
 
 .ouchi-welcome-config {

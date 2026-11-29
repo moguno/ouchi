@@ -1,4 +1,3 @@
-import { useState } from "react";
 import "./styles/welcome-tutorial.css";
 
 /**
@@ -15,7 +14,6 @@ export function WelcomeTutorial({
 }: {
   onAddNetwork: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
   const mcpUrl =
     typeof window !== "undefined"
       ? `http://${window.location.hostname}:3333/mcp`
@@ -25,17 +23,6 @@ export function WelcomeTutorial({
     null,
     2,
   );
-
-  async function copyUrl() {
-    try {
-      await navigator.clipboard.writeText(mcpUrl);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard unavailable (insecure context, permissions): the
-      // URL stays on screen to be copied by hand.
-    }
-  }
 
   return (
     <div className="ouchi-welcome">
@@ -69,9 +56,6 @@ export function WelcomeTutorial({
             <p className="ouchi-welcome-mcp-label">MCP サーバー URL</p>
             <div className="ouchi-welcome-url">
               <span>{mcpUrl}</span>
-              <button onClick={() => void copyUrl()} type="button">
-                {copied ? "コピーしました" : "コピー"}
-              </button>
             </div>
             <pre className="ouchi-welcome-config">{mcpConfig}</pre>
             <p className="ouchi-welcome-hint">

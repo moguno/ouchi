@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  FAVICON_ICON_REFERENCE,
   iconReferenceId,
   iconReferenceKind,
   iconReferenceLabel,
@@ -45,8 +44,6 @@ export function IconPicker({
     let next: PortalIconReference | null;
     if (nextKind === "unset") {
       next = null;
-    } else if (nextKind === "favicon") {
-      next = FAVICON_ICON_REFERENCE;
     } else {
       const trimmed = nextDraft.trim();
       next = trimmed && isHttpUrl(trimmed) ? urlIconReference(trimmed) : null;
@@ -64,7 +61,7 @@ export function IconPicker({
       <div className="ouchi-icon-picker-heading">
         <div>
           <span id={`${groupId}-label`}>アイコン</span>
-          <small>未設定・favicon・URL の3つから選びます。</small>
+          <small>未設定・URL の2つから選びます。</small>
         </div>
         <span className="ouchi-icon-picker-selected">
           選択中: {iconReferenceLabel(value)}
@@ -90,18 +87,6 @@ export function IconPicker({
           <span>
             未設定
             <small>専用のアイコンを表示します。</small>
-          </span>
-        </label>
-        <label className="ouchi-icon-picker-option">
-          <input
-            checked={kind === "favicon"}
-            name={`${groupId}-kind`}
-            onChange={() => emit("favicon", urlDraft)}
-            type="radio"
-          />
-          <span>
-            favicon
-            <small>サービスの favicon を使います。</small>
           </span>
         </label>
         <label className="ouchi-icon-picker-option">

@@ -36,6 +36,7 @@ interface ManageViewProps {
   onEdit: (kind: EntityKind, id: string) => void;
   onDelete: (kind: EntityKind, id: string) => void;
   onNetworkMemo: (id: string) => void;
+  onNetworkDhcp: (id: string) => void;
   onMoveNetwork: (id: string, direction: "up" | "down") => void;
   onDeviceMemo: (id: string) => void;
   onServiceMemo: (id: string) => void;
@@ -73,6 +74,7 @@ export function ManageView({
   onEdit,
   onDelete,
   onNetworkMemo,
+  onNetworkDhcp,
   onMoveNetwork,
   onDeviceMemo,
   onServiceMemo,
@@ -285,6 +287,7 @@ export function ManageView({
             onEdit={(id) => onEdit("network", id)}
             onMoveNetwork={onMoveNetwork}
             onNetworkMemo={onNetworkMemo}
+            onNetworkDhcp={onNetworkDhcp}
             saveDisabled={savingDisabled}
           />
         )}

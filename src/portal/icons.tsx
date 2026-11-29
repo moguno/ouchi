@@ -171,21 +171,6 @@ function OmvMark() {
   );
 }
 
-function faviconSource(serviceUrl: string | undefined): string | undefined {
-  if (!serviceUrl?.trim()) {
-    return undefined;
-  }
-  try {
-    const url = new URL(serviceUrl);
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-      return undefined;
-    }
-    return `${url.origin}/favicon.ico`;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The one bundled icon: shown for unset icons and failed loads. */
 export function UnsetServiceIcon() {
   return <GenericServiceMark kind="applications" />;
@@ -203,12 +188,7 @@ export function ServiceIcon({
   serviceUrl?: string;
 }) {
   const parsed = parseIconReference(iconKey);
-  const source =
-    parsed.kind === "url"
-      ? parsed.id
-      : parsed.kind === "favicon"
-        ? faviconSource(serviceUrl)
-        : undefined;
+  const source = parsed.kind === "url" ? parsed.id : undefined;
   const remoteAllowed = allowRemoteAssets && Boolean(source);
   const mark =
     remoteAllowed && source ? (

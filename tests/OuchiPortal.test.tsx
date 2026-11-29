@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -59,7 +60,7 @@ const service = (
   protocol: "tcp",
   topPath: "/",
   monitorPath: "/api/v1/version",
-  iconKey: "favicon",
+  iconKey: null,
   enabled: true,
   url: "http://192.168.0.19:3000/",
   monitorUrl: "http://192.168.0.19:3000/api/v1/version",
@@ -207,6 +208,7 @@ const apiData: PortalApiData = {
     accent: network.accent,
     note: null,
     properties: {},
+    dhcpRanges: [],
     sortOrder: (index + 1) * 10,
   })),
   devices: portalData.devices.map((device, index) => ({
@@ -390,6 +392,42 @@ describe("OuchiPortal", () => {
         headers: { Accept: "application/yaml" },
       }),
     );
+  });
+
+  it("returns from a sub-view to the portal top through the registered go-home handler", async () => {
+    const user = userEvent.setup();
+    const goHomeRef: { current: (() => void) | null } = { current: null };
+    const scrollTo = vi.fn();
+    window.scrollTo = scrollTo as typeof window.scrollTo;
+    render(
+      <OuchiPortal data={portalData} goHomeRef={goHomeRef} showTitle={false} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "管理" }));
+    expect(
+      screen.getByRole("region", { name: "ポータルを管理" }),
+    ).toBeVisible();
+    expect(goHomeRef.current).toBeTypeOf("function");
+
+    act(() => {
+      goHomeRef.current?.();
+    });
+    expect(
+      screen.queryByRole("region", { name: "ポータルを管理" }),
+    ).not.toBeInTheDocument();
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+  });
+
+  it("scrolls to the top from the built-in title home buttons", async () => {
+    const user = userEvent.setup();
+    const scrollTo = vi.fn();
+    window.scrollTo = scrollTo as typeof window.scrollTo;
+    render(<OuchiPortal data={portalData} />);
+
+    await user.click(screen.getByRole("button", { name: "トップへ戻る" }));
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    await user.click(screen.getByRole("button", { name: "ouchi.local" }));
+    expect(scrollTo).toHaveBeenCalledTimes(2);
   });
 
   it("opens every management tab in YAML demo mode", async () => {
@@ -2347,7 +2385,7 @@ describe("OuchiPortal", () => {
     expect(onSave).toHaveBeenCalledWith(portalData.services[0].id, null);
   });
 
-  it("can select favicon or enter an explicit image URL", async () => {
+  it("can enter an explicit image URL", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn();
     render(
@@ -2359,11 +2397,6 @@ describe("OuchiPortal", () => {
       />,
     );
     const dialog = screen.getByRole("dialog", { name: "Notionのアイコン" });
-
-    await user.click(
-      within(dialog).getByRole("radio", { name: /favicon/ }),
-    );
-    expect(within(dialog).getByText("選択中: favicon")).toBeVisible();
 
     await user.click(
       within(dialog).getByRole("radio", { name: /^URL/ }),
@@ -2384,24 +2417,8 @@ describe("OuchiPortal", () => {
     );
   });
 
-  it("renders favicon and URL references, falling back on load errors", () => {
-    const { container, rerender } = render(
-      <ServiceIcon
-        iconKey="favicon"
-        serviceUrl="http://192.168.0.19:3000/some/path"
-      />,
-    );
-    expect(container.querySelector("img")).toHaveAttribute(
-      "src",
-      "http://192.168.0.19:3000/favicon.ico",
-    );
-
-    fireEvent.error(container.querySelector("img")!);
-    expect(
-      container.querySelector(".ouchi-service-mark--favicon svg"),
-    ).toBeInTheDocument();
-
-    rerender(
+  it("renders URL references, falling back on load errors", () => {
+    const { container } = render(
       <ServiceIcon iconKey="url:https://icons.example/service.svg" />,
     );
     expect(container.querySelector("img")).toHaveAttribute(
@@ -2644,6 +2661,7 @@ describe("OuchiPortal", () => {
           accent: "#4ba755",
           note: null,
           properties: {},
+          dhcpRanges: [],
           sortOrder: 40,
         });
       }

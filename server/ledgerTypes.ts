@@ -1,5 +1,6 @@
 import type {
   PortalDeviceInput,
+  PortalDhcpRange,
   PortalLineEndpointShape,
   PortalProperties,
   PortalServiceInput,
@@ -53,6 +54,7 @@ export interface LedgerNetwork {
   accent: string;
   note: string | null;
   properties: PortalProperties;
+  dhcpRanges: PortalDhcpRange[];
 }
 
 export type LedgerRelationEndpoint =

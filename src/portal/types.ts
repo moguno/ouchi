@@ -51,16 +51,16 @@ export type PortalGenericIconKey =
 
 export type PortalIconKey = PortalLegacyPresetIconKey;
 
-export type PortalIconKind = "favicon" | "url" | "unset";
+export type PortalIconKind = "url" | "unset";
 
 /**
- * A service icon is the service URL origin's favicon, an explicit
- * HTTP(S) image URL, or unset (null), which renders one bundled
- * placeholder icon. Legacy `generic:` / `preset:` references normalize
- * to unset; legacy `dashboard:slug` values normalize to the
- * corresponding jsDelivr SVG URL.
+ * A service icon is an explicit HTTP(S) image URL, or unset (null),
+ * which renders one bundled placeholder icon. Legacy `generic:` /
+ * `preset:` references normalize to unset; legacy `dashboard:slug`
+ * values normalize to the corresponding jsDelivr SVG URL; the
+ * retired `favicon` reference also normalizes to unset.
  */
-export type PortalIconReference = "favicon" | `url:${string}`;
+export type PortalIconReference = `url:${string}`;
 
 export interface PortalNetwork {
   projectId?: string;
@@ -70,6 +70,7 @@ export interface PortalNetwork {
   accent: string;
   note?: string;
   properties?: PortalProperties;
+  dhcpRanges?: PortalDhcpRange[];
   sortOrder?: number;
 }
 
@@ -204,6 +205,12 @@ export interface OuchiPortalProps {
   /** Hide all management UI. YAML demo mode still exposes save-disabled UI. */
   readOnly?: boolean;
   showTitle?: boolean;
+  /**
+   * When given, the portal registers its "back to the portal top"
+   * handler here so a brand header rendered outside the portal (the
+   * app shell) can send the user home from any sub-view.
+   */
+  goHomeRef?: { current: (() => void) | null };
   initialSelectedDeviceId?: string;
   onDataChange?: (data: PortalDataV2) => void;
   className?: string;
@@ -231,6 +238,12 @@ export interface PortalApiProject {
   properties: PortalProperties;
 }
 
+/** One DHCP pool range on a network, as IPv4 address strings. */
+export interface PortalDhcpRange {
+  start: string;
+  end: string;
+}
+
 export interface PortalApiNetwork {
   id: number;
   projectId: number;
@@ -239,6 +252,7 @@ export interface PortalApiNetwork {
   accent: string;
   note: string | null;
   properties: PortalProperties;
+  dhcpRanges: PortalDhcpRange[];
   sortOrder: number;
 }
 
@@ -355,6 +369,7 @@ export interface PortalNetworkInput {
   accent: string;
   note?: string | null;
   properties?: PortalProperties;
+  dhcpRanges?: PortalDhcpRange[];
 }
 
 export interface PortalDeviceInput {

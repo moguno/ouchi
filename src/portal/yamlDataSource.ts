@@ -17,6 +17,7 @@ import { normalizeServiceIconReference } from "./iconCatalog";
 import { projectColorFromName } from "./colorValue";
 import { buildMonitorUrl, buildServiceUrl } from "./urls";
 import {
+  normalizeDhcpRanges,
   normalizeProperties,
   validatePortalData,
   validatePropertiesPayload,
@@ -140,6 +141,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       accent: normalizeAccent(network.accent),
       note: nullableText(network.note),
       properties: normalizeProperties(network.properties),
+      dhcpRanges: normalizeDhcpRanges(network.dhcpRanges),
       sortOrder: (index + 1) * 10,
     };
   });

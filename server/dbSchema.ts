@@ -28,6 +28,7 @@ export type DbOptions = {
   projectOuchiMigrationPath?: string;
   projectColorMigrationPath?: string;
   metaMigrationPath?: string;
+  networkDhcpRangesMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -445,6 +446,23 @@ export function applySchemaAndMigrations(
           options.metaMigrationPath ??
           resolve(root, "contract-v1", "migrations", "023_meta.sql");
         database.exec(readFileSync(metaMigrationPath, "utf8"));
+      }
+
+      const networkColumnsWithDhcp = database
+        .prepare("PRAGMA table_info(networks)")
+        .all() as Array<{ name: string }>;
+      if (
+        !networkColumnsWithDhcp.some((column) => column.name === "dhcp_ranges")
+      ) {
+        const networkDhcpRangesMigrationPath =
+          options.networkDhcpRangesMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "024_network_dhcp_ranges.sql",
+          );
+        database.exec(readFileSync(networkDhcpRangesMigrationPath, "utf8"));
       }
 
       // The seed is a first-run convenience only. Once a ledger has

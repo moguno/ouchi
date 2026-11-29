@@ -16,7 +16,10 @@ export const MCP_SERVER_VERSION = "1.0.0";
 const MCP_INSTRUCTIONS =
   "ouchi.local の台帳 REST API を読み書きする LAN 用 MCP サーバーです。" +
   "認証はありません。WAN へ公開せず、LAN 内からのみ利用してください。" +
-  "書き込みは REST API と同じ検証を通り、拒否時は issues をそのまま返します。";
+  "書き込みは REST API と同じ検証を通り、拒否時は issues をそのまま返します。" +
+  "台帳はプロジェクト単位で分かれています。読み取り系のツールは projectId を指定すると、そのプロジェクト分だけに絞れます。" +
+  "サービスの登録では、Web サービスは scheme に http か https、DB や SSH など Web でないサービスは scheme に \"none\"（リンクなし）を文字列で指定してください（null は不可）。" +
+  "none の場合も port と protocol は必須で、タイルに表示されます。serviceUrl / topPath / monitorPath は none では無効なので null にしてください。";
 
 function errorResult(error: unknown): CallToolResult {
   if (error instanceof RestApiError) {

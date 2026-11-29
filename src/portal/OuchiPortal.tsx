@@ -27,6 +27,8 @@ import {
 import { DemoServiceLinkDialog } from "./DemoServiceLinkDialog";
 import { DeviceMemoDialog } from "./DeviceMemoDialog";
 import { NetworkMemoDialog } from "./NetworkMemoDialog";
+import { NetworkDhcpDialog } from "./NetworkDhcpDialog";
+import { IpamView } from "./IpamView";
 import { RelationMemoDialog } from "./RelationMemoDialog";
 import { ServiceMemoDialog } from "./ServiceMemoDialog";
 import { ServiceTopDialog } from "./ServiceTopDialog";
@@ -107,6 +109,7 @@ export function OuchiPortal({
   yamlUrl,
   readOnly = false,
   showTitle = true,
+  goHomeRef,
   initialSelectedDeviceId,
   onDataChange,
   className,
@@ -190,12 +193,28 @@ export function OuchiPortal({
   const [viewMode, setViewMode] = useState<ViewMode>("icons");
   const [manageOpen, setManageOpen] = useState(false);
   const [memoOpen, setMemoOpen] = useState(false);
+  const [ipamOpen, setIpamOpen] = useState(false);
+  // Back to the portal top: leave any sub-view and scroll to the top.
+  // Registered into goHomeRef so the app shell's brand header (always
+  // visible, even while a sub-view replaces the board) can call it.
+  const goHome = () => {
+    setManageOpen(false);
+    setMemoOpen(false);
+    setIpamOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  useEffect(() => {
+    if (goHomeRef) {
+      goHomeRef.current = goHome;
+    }
+  });
   const [manageTab, setManageTab] = useState<ManageTab>("networks");
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [relationDialog, setRelationDialog] = useState<{
     editingId?: string;
   } | null>(null);
   const [networkMemoId, setNetworkMemoId] = useState<string | null>(null);
+  const [networkDhcpId, setNetworkDhcpId] = useState<string | null>(null);
   const [deviceMemoId, setDeviceMemoId] = useState<string | null>(null);
   const [serviceMemoId, setServiceMemoId] = useState<string | null>(null);
   const [relationMemoId, setRelationMemoId] = useState<string | null>(null);
@@ -300,6 +319,11 @@ export function OuchiPortal({
 
   function openMemo() {
     setMemoOpen(true);
+    setMessage(undefined);
+  }
+
+  function openIpam() {
+    setIpamOpen(true);
     setMessage(undefined);
   }
 
@@ -488,6 +512,7 @@ export function OuchiPortal({
     handleSaveServiceMemo,
     handleSaveRelationMemo,
     handleSaveNetworkMemo,
+    handleSaveNetworkDhcp,
     handleMoveNetwork,
     handleSaveMemoProperties,
     handleSaveServiceTop,
@@ -511,6 +536,7 @@ export function OuchiPortal({
     setDialog,
     setRelationDialog,
     setNetworkMemoId,
+    setNetworkDhcpId,
     setDeviceMemoId,
     setServiceMemoId,
     setRelationMemoId,
@@ -540,6 +566,9 @@ export function OuchiPortal({
   const screenReaderSummary = `${scopedData.networks.length}ネットワーク、${scopedData.devices.length}デバイス（VM ${vmCount}）、${scopedData.interfaces.length}インターフェース、${scopedData.relations.length}関係、${scopedData.services.length}サービス`;
   const memoNetwork = networkMemoId
     ? scopedData.networks.find((item) => item.id === networkMemoId)
+    : undefined;
+  const dhcpNetwork = networkDhcpId
+    ? scopedData.networks.find((item) => item.id === networkDhcpId)
     : undefined;
   const memoDevice = deviceMemoId
     ? scopedData.devices.find((item) => item.id === deviceMemoId)
@@ -633,6 +662,15 @@ export function OuchiPortal({
         />
       )}
 
+      {canOpenManage && dhcpNetwork && (
+        <NetworkDhcpDialog
+          network={dhcpNetwork}
+          onClose={() => setNetworkDhcpId(null)}
+          onSave={handleSaveNetworkDhcp}
+          saveDisabled={demoMode}
+        />
+      )}
+
       {canOpenManage && topService && (
         <ServiceTopDialog
           data={portalData}
@@ -679,6 +717,12 @@ export function OuchiPortal({
     );
   }
 
+  if (canOpenManage && ipamOpen) {
+    return (
+      <IpamView data={scopedData} onBack={() => setIpamOpen(false)} />
+    );
+  }
+
   if (canOpenManage && manageOpen) {
     return (
       <>
@@ -693,6 +737,7 @@ export function OuchiPortal({
             setDialog(null);
             setRelationDialog(null);
             setNetworkMemoId(null);
+            setNetworkDhcpId(null);
             setDeviceMemoId(null);
             setServiceMemoId(null);
             setRelationMemoId(null);
@@ -703,6 +748,10 @@ export function OuchiPortal({
           onDelete={requestDelete}
           onNetworkMemo={(id) => {
             setNetworkMemoId(id);
+            setMessage(undefined);
+          }}
+          onNetworkDhcp={(id) => {
+            setNetworkDhcpId(id);
             setMessage(undefined);
           }}
           onMoveNetwork={handleMoveNetwork}
@@ -791,11 +840,24 @@ export function OuchiPortal({
       >
         {showTitle ? (
           <div className="ouchi-title-block">
-            <span className="ouchi-home-mark" aria-hidden="true">
+            <button
+              aria-label="トップへ戻る"
+              className="ouchi-home-mark"
+              onClick={goHome}
+              type="button"
+            >
               家
-            </span>
+            </button>
             <div>
-              <h2>ouchi.local</h2>
+              <h2>
+                <button
+                  className="ouchi-brand-text"
+                  onClick={goHome}
+                  type="button"
+                >
+                  ouchi.local
+                </button>
+              </h2>
               <p className="ouchi-summary">
                 ポータル — おうちのサービスは、ここから全部入る
               </p>
@@ -852,6 +914,18 @@ export function OuchiPortal({
               type="button"
             >
               メモ
+            </button>
+          )}
+          {canOpenManage && (
+            <button
+              className="ouchi-manage-button"
+              onClick={(event) => {
+                event.stopPropagation();
+                openIpam();
+              }}
+              type="button"
+            >
+              IPAM
             </button>
           )}
           {isReadOnly && !demoMode ? (

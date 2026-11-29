@@ -11,7 +11,6 @@ import {
   type PortalServiceScheme,
   type ValidationIssue,
 } from "./types";
-import { FAVICON_ICON_REFERENCE } from "./iconCatalog";
 import {
   generateId,
   validateServiceInput,
@@ -52,9 +51,9 @@ export function ServiceEntityDialog({
   const monitorPath = editing?.monitorPath ?? "/";
   const [serviceUrl, setServiceUrl] = useState(editing?.serviceUrl ?? "");
   // アイコンはアイコンダイアログが所有する。ここでは既存値を保持し、
-  // 新規作成時のみ既定の favicon を入れる。
+  // 新規作成時は未設定にする。
   const [iconKey, setIconKey] = useState<PortalIconReference | null>(
-    editing ? editing.iconKey : FAVICON_ICON_REFERENCE,
+    editing ? editing.iconKey : null,
   );
   const [enabled, setEnabled] = useState(editing?.enabled ?? true);
   const [errors, setErrors] = useState<Record<string, string>>({});

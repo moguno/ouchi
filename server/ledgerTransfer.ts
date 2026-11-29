@@ -15,6 +15,7 @@ import type {
   LedgerRelationEndpoint,
 } from "./ledgerTypes";
 import { parseStoredProperties, parseYamlRoot } from "./ledgerValues";
+import { parseDhcpRanges, serializeDhcpRanges } from "./dbRows";
 import {
   upgradeLegacyLedgerDocument,
   upgradeV10LedgerDocument,
@@ -53,6 +54,7 @@ type NetworkRow = {
   accent: string | null;
   note: string | null;
   properties: string;
+  dhcp_ranges: string;
   sort_order: number;
 };
 
@@ -203,7 +205,7 @@ export function createLedgerDocument(
   const pid = projectRow.id;
   const networks = database
     .prepare(
-      `SELECT project_id, name, cidr, accent, note, properties, sort_order
+      `SELECT project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order
        FROM networks WHERE project_id = ? ORDER BY sort_order, id`,
     )
     .all(pid) as NetworkRow[];
@@ -319,6 +321,7 @@ export function createLedgerDocument(
       accent: network.accent ?? "",
       note: network.note,
       properties: parseStoredProperties(network.properties),
+      dhcpRanges: parseDhcpRanges(network.dhcp_ranges),
     })),
     devices: devices.map((device) => ({
       hostname: device.hostname,
@@ -553,8 +556,8 @@ function importProjectDocument(
 
   const networkIds = new Map<string, number>();
   const insertNetwork = database.prepare(
-    `INSERT INTO networks (project_id, name, cidr, accent, note, properties, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO networks (project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   document.networks.forEach((network, index) => {
     const result = insertNetwork.run(
@@ -564,6 +567,7 @@ function importProjectDocument(
       network.accent,
       network.note,
       JSON.stringify(network.properties),
+      serializeDhcpRanges(network.dhcpRanges ?? []),
       (index + 1) * 10,
     );
     networkIds.set(network.name, asNumber(result.lastInsertRowid));

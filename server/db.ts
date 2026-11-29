@@ -30,6 +30,7 @@ import {
   parseProperties,
   RELATION_NAME_SELECT,
   RELATION_SELECT,
+  serializeDhcpRanges,
   serializeProperties,
   toApiDevice,
   toApiInterface,
@@ -226,7 +227,7 @@ export class PortalDatabase {
     return (
       this.database
         .prepare(
-          `SELECT id, project_id, name, cidr, accent, note, properties, sort_order
+          `SELECT id, project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order
            FROM networks ORDER BY sort_order, id`,
         )
         .all() as NetworkRow[]
@@ -236,7 +237,7 @@ export class PortalDatabase {
   getNetwork(id: number): PortalApiNetwork | undefined {
     const row = this.database
       .prepare(
-        `SELECT id, project_id, name, cidr, accent, note, properties, sort_order
+        `SELECT id, project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order
          FROM networks WHERE id = ?`,
       )
       .get(id) as NetworkRow | undefined;
@@ -246,9 +247,9 @@ export class PortalDatabase {
   createNetwork(input: PortalNetworkInput): PortalApiNetwork {
     const result = this.database
       .prepare(
-        `INSERT INTO networks (project_id, name, cidr, accent, note, properties, sort_order)
+        `INSERT INTO networks (project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order)
          VALUES (?, ?, ?, ?, ?,
-                 ?,
+                 ?, ?,
                  (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM networks))`,
       )
       .run(
@@ -258,6 +259,7 @@ export class PortalDatabase {
         input.accent.trim(),
         nullableText(input.note),
         serializeProperties(input.properties ?? {}),
+        serializeDhcpRanges(input.dhcpRanges ?? []),
       );
     return this.getNetwork(asNumber(result.lastInsertRowid))!;
   }
@@ -271,7 +273,8 @@ export class PortalDatabase {
         `UPDATE networks
          SET project_id = COALESCE(?, project_id),
              name = ?, cidr = ?, accent = ?, note = ?,
-             properties = COALESCE(?, properties)
+             properties = COALESCE(?, properties),
+             dhcp_ranges = COALESCE(?, dhcp_ranges)
          WHERE id = ?`,
       )
       .run(
@@ -282,6 +285,9 @@ export class PortalDatabase {
         nullableText(input.note),
         Object.hasOwn(input, "properties")
           ? serializeProperties(input.properties)
+          : null,
+        Object.hasOwn(input, "dhcpRanges")
+          ? serializeDhcpRanges(input.dhcpRanges ?? [])
           : null,
         id,
       );
@@ -653,11 +659,7 @@ export class PortalDatabase {
         nullableText(input.topPath),
         nullableText(input.monitorPath),
         nullableText(input.serviceUrl),
-        normalizeServiceIconReference(
-          input.iconKey,
-          undefined,
-          "favicon",
-        ),
+        normalizeServiceIconReference(input.iconKey, undefined, null),
         null,
         serializeProperties(input.properties),
         input.enabled ? 1 : 0,

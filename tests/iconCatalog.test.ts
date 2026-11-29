@@ -14,15 +14,17 @@ const DASHBOARD_CDN =
   "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg";
 
 describe("icon catalog", () => {
-  it("accepts exactly favicon and URL references", () => {
-    expect(tryNormalizeIconReference("favicon")).toBe("favicon");
+  it("accepts exactly URL references and retires favicon to unset", () => {
+    expect(tryNormalizeIconReference("favicon")).toBeUndefined();
     expect(tryNormalizeIconReference("https://example.com/icon.svg")).toBe(
       "url:https://example.com/icon.svg",
     );
     expect(
       tryNormalizeIconReference("url:https://example.com/icon.svg"),
     ).toBe("url:https://example.com/icon.svg");
-    expect(isIconReference("favicon")).toBe(true);
+    expect(isIconReference("favicon")).toBe(false);
+    expect(normalizeServiceIconReference("favicon")).toBeNull();
+    expect(iconReferenceKind("favicon")).toBe("unset");
     expect(isIconReference("url:https://example.com/a:b.svg")).toBe(true);
     expect(isIconReference("url:not-a-url")).toBe(false);
     expect(isIconReference(null)).toBe(false);
@@ -60,16 +62,16 @@ describe("icon catalog", () => {
     expect(isLegacyGenericIconReference(null)).toBe(false);
   });
 
-  it("parses kinds, ids, and labels for the three choices", () => {
+  it("parses kinds, ids, and labels for the two choices", () => {
     expect(parseIconReference(null)).toEqual({
       kind: "unset",
       id: "",
       reference: null,
     });
     expect(parseIconReference("favicon")).toEqual({
-      kind: "favicon",
+      kind: "unset",
       id: "",
-      reference: "favicon",
+      reference: null,
     });
     expect(parseIconReference("url:https://example.com/icon.svg")).toEqual({
       kind: "url",
@@ -81,7 +83,7 @@ describe("icon catalog", () => {
     );
     expect(iconReferenceId("favicon")).toBe("");
     expect(iconReferenceId(null)).toBe("");
-    expect(iconReferenceLabel("favicon")).toBe("favicon");
+    expect(iconReferenceLabel("favicon")).toBe("未設定");
     expect(iconReferenceLabel("url:https://example.com/icon.svg")).toBe(
       "URLアイコン",
     );
@@ -110,18 +112,28 @@ describe("icon catalog", () => {
     // A valid reference wins over the legacy URL.
     expect(
       normalizeServiceIconReference(
-        "favicon",
+        "url:https://example.com/a.svg",
         "https://service.example/icon.png",
       ),
-    ).toBe("favicon");
+    ).toBe("url:https://example.com/a.svg");
   });
 
   it("falls back only for absent or unknown values", () => {
     expect(normalizeServiceIconReference(undefined)).toBeNull();
     expect(normalizeServiceIconReference("not-valid")).toBeNull();
-    expect(normalizeServiceIconReference(undefined, undefined, "favicon")).toBe(
-      "favicon",
-    );
-    expect(normalizeServiceIconReference(null, undefined, "favicon")).toBeNull();
+    expect(
+      normalizeServiceIconReference(
+        undefined,
+        undefined,
+        "url:https://example.com/fallback.svg",
+      ),
+    ).toBe("url:https://example.com/fallback.svg");
+    expect(
+      normalizeServiceIconReference(
+        null,
+        undefined,
+        "url:https://example.com/fallback.svg",
+      ),
+    ).toBeNull();
   });
 });

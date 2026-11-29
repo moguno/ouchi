@@ -37,6 +37,7 @@ import {
 } from "./portalInputs";
 import type {
   PortalDataV2,
+  PortalDhcpRange,
   PortalNetwork,
   PortalProperties,
   PortalRelation,
@@ -89,6 +90,7 @@ export interface PortalActionsDeps {
     SetStateAction<{ editingId?: string } | null>
   >;
   setNetworkMemoId: Dispatch<SetStateAction<string | null>>;
+  setNetworkDhcpId: Dispatch<SetStateAction<string | null>>;
   setDeviceMemoId: Dispatch<SetStateAction<string | null>>;
   setServiceMemoId: Dispatch<SetStateAction<string | null>>;
   setRelationMemoId: Dispatch<SetStateAction<string | null>>;
@@ -146,6 +148,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
     setDialog,
     setRelationDialog,
     setNetworkMemoId,
+    setNetworkDhcpId,
     setDeviceMemoId,
     setServiceMemoId,
     setRelationMemoId,
@@ -478,6 +481,33 @@ export function usePortalActions(deps: PortalActionsDeps) {
       }
     }
 
+    async function handleSaveNetworkDhcp(
+      networkId: string,
+      dhcpRanges: PortalDhcpRange[],
+    ) {
+      if (demoMode) {
+        return;
+      }
+      const network = portalData.networks.find((item) => item.id === networkId);
+      if (!network) {
+        return;
+      }
+      try {
+        await updateNetwork(apiBaseUrl, networkId, {
+          name: network.name,
+          cidr: network.cidr || null,
+          accent: network.accent,
+          note: network.note || null,
+          dhcpRanges,
+        });
+        setNetworkDhcpId(null);
+        setMessage("DHCP範囲を保存しました。");
+        await reload();
+      } catch (cause) {
+        setMessage(apiFailure(cause));
+      }
+    }
+
     async function handleMoveNetwork(
       networkId: string,
       direction: "up" | "down",
@@ -685,6 +715,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
     handleSaveServiceMemo,
     handleSaveRelationMemo,
     handleSaveNetworkMemo,
+    handleSaveNetworkDhcp,
     handleMoveNetwork,
     handleSaveMemoProperties,
     handleSaveServiceTop,

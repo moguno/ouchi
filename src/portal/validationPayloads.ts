@@ -15,9 +15,12 @@ import {
   isHttpUrl,
   isIpv4,
   lineEndpointShapeIssue,
+  parseCidr,
+  parseIpv4,
   relationColorIssue,
   relationLabelIssues,
 } from "./validationFormats";
+import type { PortalDhcpRange } from "./types";
 import { validatePropertiesPayload } from "./validationProperties";
 
 function isNullableString(value: unknown): value is string | null {
@@ -88,7 +91,103 @@ export function validateNetworkPayload(input: unknown): ValidationIssue[] {
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
   }
+  if (input.dhcpRanges !== undefined) {
+    issues.push(
+      ...validateDhcpRangesPayload(
+        input.dhcpRanges,
+        typeof input.cidr === "string" ? input.cidr : undefined,
+      ),
+    );
+  }
   return issues;
+}
+
+export function validateDhcpRangesPayload(
+  value: unknown,
+  cidr?: string,
+): ValidationIssue[] {
+  if (!Array.isArray(value)) {
+    return [
+      { path: "dhcpRanges", message: "DHCP範囲は配列で指定してください" },
+    ];
+  }
+  const issues: ValidationIssue[] = [];
+  const parsedCidr = cidr ? parseCidr(cidr) : undefined;
+  const cidrLast = parsedCidr
+    ? parsedCidr.networkValue + 2 ** (32 - parsedCidr.prefix) - 1
+    : undefined;
+  const spans: Array<{ start: number; end: number; index: number }> = [];
+  value.forEach((item, index) => {
+    if (!isRecord(item)) {
+      issues.push({
+        path: `dhcpRanges[${index}]`,
+        message: "DHCP範囲の形式が不正です",
+      });
+      return;
+    }
+    const start = typeof item.start === "string" ? parseIpv4(item.start) : undefined;
+    const end = typeof item.end === "string" ? parseIpv4(item.end) : undefined;
+    if (!start) {
+      issues.push({
+        path: `dhcpRanges[${index}].start`,
+        message: "開始IPの形式が不正です",
+      });
+    }
+    if (!end) {
+      issues.push({
+        path: `dhcpRanges[${index}].end`,
+        message: "終了IPの形式が不正です",
+      });
+    }
+    if (!start || !end) {
+      return;
+    }
+    if (start.value > end.value) {
+      issues.push({
+        path: `dhcpRanges[${index}]`,
+        message: "開始IPが終了IPより後になっています",
+      });
+      return;
+    }
+    if (
+      parsedCidr &&
+      cidrLast !== undefined &&
+      (start.value < parsedCidr.networkValue || end.value > cidrLast)
+    ) {
+      issues.push({
+        path: `dhcpRanges[${index}]`,
+        message: "DHCP範囲がCIDRの範囲外です",
+      });
+      return;
+    }
+    spans.push({ start: start.value, end: end.value, index });
+  });
+  const sorted = [...spans].sort((a, b) => a.start - b.start);
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i].start <= sorted[i - 1].end) {
+      issues.push({
+        path: `dhcpRanges[${sorted[i].index}]`,
+        message: "DHCP範囲が他の範囲と重なっています",
+      });
+    }
+  }
+  return issues;
+}
+
+export function normalizeDhcpRanges(value: unknown): PortalDhcpRange[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item) => {
+    if (
+      isRecord(item) &&
+      typeof item.start === "string" &&
+      typeof item.end === "string"
+    ) {
+      return [{ start: item.start.trim(), end: item.end.trim() }];
+    }
+    return [];
+  });
 }
 
 export function validateDevicePayload(input: unknown): ValidationIssue[] {

@@ -84,8 +84,7 @@ describe("YAML data source", () => {
     expect(
       data.services.every(
         (service) =>
-          service.iconKey === null ||
-          /^(?:url:|favicon$)/.test(service.iconKey),
+          service.iconKey === null || /^url:/.test(service.iconKey),
       ),
     ).toBe(true);
     expect(data.networks.map((network) => network.id)).toEqual([
@@ -517,7 +516,7 @@ describe("YAML data source", () => {
     ).toBeUndefined();
   });
 
-  it("normalizes generic, favicon, URL, and legacy dashboard references", () => {
+  it("normalizes generic, URL, and legacy dashboard references (favicon retires to unset)", () => {
     const yaml = sampleYaml
       .replace("    iconKey: favicon", "    iconKey: generic:mail")
       .replace(
@@ -539,11 +538,12 @@ describe("YAML data source", () => {
     expect(bySubdomain.get("lumen-notes")).toBe(
       "url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/gitea.svg",
     );
-    // Explicit URL and favicon references pass through unchanged.
+    // Explicit URL references pass through unchanged.
     expect(bySubdomain.get("workshop")).toBe(
       "url:https://icons.example/proxmox.svg",
     );
-    expect(bySubdomain.get("atlas")).toBe("favicon");
+    // Retired favicon references become unset.
+    expect(bySubdomain.get("atlas")).toBeNull();
     expect(
       data.services.every(
         (service) =>
