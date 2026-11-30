@@ -31,22 +31,12 @@
 
 .ouchi-manage-view-header h1 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: clamp(24px, 2.3vw, 31px);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
 }
 
-.ouchi-manage-view-domain {
-  margin-left: auto;
-  color: #666;
-  font-size: 12px;
-}
-
-.ouchi-manage-back {
-  padding: 0;
-  color: var(--ouchi-manage-accent);
-  background: transparent;
-  border: 0;
-}
 
 .ouchi-manage-notice {
   margin: 0;
@@ -163,6 +153,30 @@
 .ouchi-manage-note {
   margin: 6px 0;
   color: #666;
+  font-size: 12px;
+}
+
+.ouchi-utility-step {
+  display: block;
+  max-width: 220px;
+  margin: 12px 0;
+}
+
+.ouchi-utility-step > span {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: #555;
+}
+
+.ouchi-utility-step input {
+  width: 100%;
+}
+
+.ouchi-utility-step .ouchi-field-error {
+  display: block;
+  margin-top: 4px;
+  color: #b00020;
   font-size: 12px;
 }
 
@@ -438,6 +452,23 @@
   border: 1px solid #ccc;
 }
 
+.ouchi-manage-dialog .ouchi-editor-row.is-highlight {
+  border-color: #1a5fb4;
+  background: #eef4fc;
+}
+
+.ouchi-manage-dialog .ouchi-ipam-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 8px;
+  background: #1a5fb4;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
 .ouchi-manage-dialog .ouchi-editor-row-foot,
 .ouchi-manage-dialog .ouchi-relation-row-route {
   display: flex;
@@ -488,6 +519,25 @@
   gap: 4px 8px;
   padding: 8px;
   border: 1px solid #ccc;
+}
+
+.ouchi-manage-dialog .ouchi-url-preview code {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ouchi-manage-dialog .ouchi-inline-radios {
+  display: flex;
+  gap: 18px;
+  padding: 6px 2px;
+}
+
+.ouchi-manage-dialog .ouchi-inline-radios label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 14px;
+  cursor: pointer;
 }
 
 .ouchi-manage-dialog code,
@@ -542,6 +592,110 @@
   color: #66707a;
   font-size: 11px;
   font-weight: 500;
+}
+
+.ouchi-manage-dialog .ouchi-icon-field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ouchi-manage-dialog .ouchi-icon-field-preview {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d8d8e2;
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.ouchi-manage-dialog .ouchi-icon-field-input {
+  flex: 1;
+  height: 40px;
+  border: 1px solid #999;
+  border-radius: 6px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.ouchi-manage-dialog .ouchi-icon-field-search {
+  width: 40px;
+  height: 40px;
+}
+
+.ouchi-manage-dialog .ouchi-iconify-search-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.ouchi-manage-dialog .ouchi-iconify-search-row .ouchi-field {
+  flex: 1;
+}
+
+.ouchi-manage-dialog .ouchi-iconify-search-button {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #999;
+  border-radius: 6px;
+  background: #fff;
+  color: #1c2733;
+  cursor: pointer;
+}
+
+.ouchi-manage-dialog .ouchi-iconify-hint {
+  color: #66707a;
+  font-size: 11px;
+}
+
+.ouchi-manage-dialog .ouchi-iconify-note {
+  margin: 0;
+  color: #66707a;
+  font-size: 12px;
+}
+
+.ouchi-manage-dialog .ouchi-iconify-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 46px);
+  gap: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.ouchi-manage-dialog .ouchi-iconify-result {
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.ouchi-manage-dialog .ouchi-iconify-result img {
+  width: 28px;
+  height: 28px;
+}
+
+.ouchi-manage-dialog .ouchi-iconify-result.is-selected {
+  border-color: #1a5fb4;
+  background: #eef4fc;
+}
+
+.ouchi-manage-dialog .ouchi-iconify-draft {
+  margin: 0;
+  color: #66707a;
+  font-size: 11px;
 }
 
 .ouchi-manage-dialog .ouchi-icon-picker-current > div {
@@ -674,11 +828,6 @@
     align-items: flex-start;
     flex-wrap: wrap;
     gap: 8px;
-  }
-
-  .ouchi-manage-view-domain {
-    width: 100%;
-    margin-left: 0;
   }
 
   .ouchi-manage-tabs {

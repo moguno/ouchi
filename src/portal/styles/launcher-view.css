@@ -1,0 +1,128 @@
+.ouchi-launcher-view {
+  box-sizing: border-box;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  color: #222;
+  background: #fff;
+  font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
+  font-size: 14px;
+}
+
+.ouchi-launcher-view *,
+.ouchi-launcher-view *::before,
+.ouchi-launcher-view *::after {
+  box-sizing: border-box;
+}
+
+.ouchi-launcher-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #ccc;
+  flex: none;
+}
+
+.ouchi-launcher-header h1 {
+  margin: 0;
+  font-size: clamp(24px, 2.3vw, 31px);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+
+
+.ouchi-launcher-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px 20px 32px;
+}
+
+.ouchi-launcher-empty {
+  color: #666;
+}
+
+.ouchi-launcher-group {
+  margin-bottom: 26px;
+}
+
+.ouchi-launcher-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 16px;
+  color: #26263a;
+}
+
+.ouchi-launcher-group-bar {
+  width: 5px;
+  height: 18px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.ouchi-launcher-group-count {
+  color: #7a7a90;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ouchi-launcher-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.ouchi-launcher-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 20px 10px 14px;
+  background: #fff;
+  border: 1px solid #ddd9f2;
+  border-radius: 14px;
+  box-shadow: 0 1px 3px rgba(60, 50, 140, 0.08);
+  text-decoration: none;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.ouchi-launcher-tile:hover {
+  border-color: #6259d8;
+}
+
+.ouchi-launcher-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 62px;
+  height: 62px;
+  background: #eef0fa;
+  border-radius: 12px;
+}
+
+.ouchi-launcher-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #26263a;
+  text-align: center;
+}
+
+.ouchi-launcher-device {
+  font-size: 12px;
+  color: #55556e;
+  text-align: center;
+}
+
+.ouchi-launcher-url {
+  font-size: 11.5px;
+  color: #7a7a90;
+  text-align: center;
+  word-break: break-all;
+}

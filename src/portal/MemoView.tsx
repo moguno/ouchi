@@ -218,7 +218,6 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
 export interface MemoViewProps {
   data: PortalDataV2;
   saveDisabled?: boolean;
-  onBack: () => void;
   onSaveMemo: (
     kind: MemoTargetKind,
     id: string,
@@ -229,7 +228,6 @@ export interface MemoViewProps {
 export function MemoView({
   data,
   saveDisabled = false,
-  onBack,
   onSaveMemo,
 }: MemoViewProps) {
   const entries = useMemo(() => buildEntries(data), [data]);
@@ -381,18 +379,7 @@ export function MemoView({
       role="region"
     >
       <header className="ouchi-memo-view-header">
-        <button
-          aria-label="ポータルに戻る"
-          className="ouchi-memo-back"
-          onClick={onBack}
-          type="button"
-        >
-          ← ポータルに戻る
-        </button>
         <h1>メモ</h1>
-        <span className="ouchi-memo-view-domain">
-          {data.settings?.domain ?? "ouchi.local"}
-        </span>
       </header>
 
       {saveDisabled && (

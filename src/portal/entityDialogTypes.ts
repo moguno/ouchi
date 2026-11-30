@@ -31,6 +31,11 @@ export interface EntityFormProps<T> {
   onClose: () => void;
   onSave: EntitySaveHandler;
   saveDisabled?: boolean;
+  /** Device form only: replaces the initial interface rows when
+   * provided (e.g. an interface pre-added from the IPAM view). */
+  initialInterfaces?: PortalInterface[];
+  /** Device form only: interface row to mark as newly added. */
+  highlightInterfaceId?: string;
 }
 
 export interface PropertyDraft {

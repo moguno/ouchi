@@ -228,7 +228,7 @@ export class PortalDatabase {
       this.database
         .prepare(
           `SELECT id, project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order
-           FROM networks ORDER BY sort_order, id`,
+           FROM networks ORDER BY sort_order, name, id`,
         )
         .all() as NetworkRow[]
     ).map(toApiNetwork);
@@ -250,7 +250,7 @@ export class PortalDatabase {
         `INSERT INTO networks (project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order)
          VALUES (?, ?, ?, ?, ?,
                  ?, ?,
-                 (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM networks))`,
+                 COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM networks)))`,
       )
       .run(
         input.projectId ?? 1,
@@ -260,6 +260,7 @@ export class PortalDatabase {
         nullableText(input.note),
         serializeProperties(input.properties ?? {}),
         serializeDhcpRanges(input.dhcpRanges ?? []),
+        input.sortOrder ?? null,
       );
     return this.getNetwork(asNumber(result.lastInsertRowid))!;
   }
@@ -274,7 +275,8 @@ export class PortalDatabase {
          SET project_id = COALESCE(?, project_id),
              name = ?, cidr = ?, accent = ?, note = ?,
              properties = COALESCE(?, properties),
-             dhcp_ranges = COALESCE(?, dhcp_ranges)
+             dhcp_ranges = COALESCE(?, dhcp_ranges),
+             sort_order = COALESCE(?, sort_order)
          WHERE id = ?`,
       )
       .run(
@@ -289,6 +291,7 @@ export class PortalDatabase {
         Object.hasOwn(input, "dhcpRanges")
           ? serializeDhcpRanges(input.dhcpRanges ?? [])
           : null,
+        Object.hasOwn(input, "sortOrder") ? (input.sortOrder ?? null) : null,
         id,
       );
     return this.getNetwork(id);
@@ -319,6 +322,62 @@ export class PortalDatabase {
     return this.listNetworks();
   }
 
+  /**
+   * Reassigns the display order of every network, device, service and
+   * relation name in the project to step, 2*step, 3*step, ... following
+   * the current display order (sort_order, display name, id), so the
+   * visible order does not change. Returns the per-kind counts, or
+   * undefined when the project does not exist.
+   */
+  renumberDisplayOrder(
+    projectId: number,
+    step: number,
+  ):
+    | { networks: number; devices: number; services: number; relationNames: number }
+    | undefined {
+    if (!this.getProject(projectId)) {
+      return undefined;
+    }
+    const tables = [
+      { key: "networks", table: "networks", name: "name" },
+      {
+        key: "devices",
+        table: "devices",
+        name: "COALESCE(NULLIF(petname, ''), hostname)",
+      },
+      {
+        key: "services",
+        table: "services",
+        name: "COALESCE(NULLIF(petname, ''), subdomain)",
+      },
+      { key: "relationNames", table: "relation_names", name: "name" },
+    ] as const;
+    const counts = { networks: 0, devices: 0, services: 0, relationNames: 0 };
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      for (const spec of tables) {
+        const rows = this.database
+          .prepare(
+            `SELECT id FROM ${spec.table} WHERE project_id = ?
+             ORDER BY sort_order, ${spec.name}, id`,
+          )
+          .all(projectId) as Array<{ id: number }>;
+        const update = this.database.prepare(
+          `UPDATE ${spec.table} SET sort_order = ? WHERE id = ?`,
+        );
+        rows.forEach((row, index) => {
+          update.run(step * (index + 1), asNumber(row.id));
+        });
+        counts[spec.key] = rows.length;
+      }
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+    return counts;
+  }
+
   networkDeletionBlockers(id: number): { interfaces: number } {
     const row = this.database
       .prepare(
@@ -338,8 +397,9 @@ export class PortalDatabase {
     const rows = this.database
       .prepare(
         `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
-                meter_enabled, note, properties
-         FROM devices ORDER BY id`,
+                meter_enabled, note, properties, sort_order
+         FROM devices
+         ORDER BY sort_order, COALESCE(NULLIF(petname, ''), hostname), id`,
       )
       .all() as DeviceRow[];
     const interfaceRows = this.database
@@ -368,8 +428,10 @@ export class PortalDatabase {
       .prepare(
         `INSERT INTO devices
           (project_id, hostname, petname, category, ssh_user, ssh_port,
-           meter_enabled, note, properties)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           meter_enabled, note, properties, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
+                              FROM devices WHERE project_id = ?)))`,
       )
       .run(
         input.projectId ?? 1,
@@ -381,6 +443,8 @@ export class PortalDatabase {
         input.meterEnabled ? 1 : 0,
         nullableText(input.note),
         serializeProperties(input.properties),
+        input.sortOrder ?? null,
+        input.projectId ?? 1,
       );
     return this.getDevice(asNumber(result.lastInsertRowid))!;
   }
@@ -398,7 +462,8 @@ export class PortalDatabase {
          SET project_id = COALESCE(?, project_id),
              hostname = ?, petname = ?, category = ?, ssh_user = ?,
              ssh_port = ?, meter_enabled = ?, note = ?,
-             properties = COALESCE(?, properties)
+             properties = COALESCE(?, properties),
+             sort_order = COALESCE(?, sort_order)
          WHERE id = ?`,
       )
       .run(
@@ -413,6 +478,7 @@ export class PortalDatabase {
         Object.hasOwn(input, "properties")
           ? serializeProperties(input.properties)
           : null,
+        Object.hasOwn(input, "sortOrder") ? (input.sortOrder ?? null) : null,
         id,
       );
     return this.getDevice(id);
@@ -623,12 +689,13 @@ export class PortalDatabase {
         .prepare(
           `SELECT s.id, s.project_id, s.interface_id, s.subdomain, s.petname,
                   s.description, s.port, s.protocol, s.scheme, s.top_path,
-                  s.monitor_path, s.service_url, s.icon_key, s.favicon_url,
-                  s.properties, s.enabled,
+                  s.monitor_path, s.service_url, s.username, s.icon_key, s.favicon_url,
+                  s.properties, s.enabled, s.sort_order,
                   i.ip
            FROM services s
            JOIN interfaces i ON i.id = s.interface_id
-           ORDER BY s.id`,
+           ORDER BY s.sort_order,
+                    COALESCE(NULLIF(s.petname, ''), s.subdomain), s.id`,
         )
         .all() as ServiceRow[]
     ).map(toApiService);
@@ -643,9 +710,11 @@ export class PortalDatabase {
       .prepare(
         `INSERT INTO services
           (project_id, interface_id, subdomain, petname, description, port, protocol,
-           scheme, top_path, monitor_path, service_url, icon_key,
-           favicon_url, properties, enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           scheme, top_path, monitor_path, service_url, username, icon_key,
+           favicon_url, properties, enabled, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
+                              FROM services WHERE project_id = ?)))`,
       )
       .run(
         input.projectId ?? 1,
@@ -659,10 +728,13 @@ export class PortalDatabase {
         nullableText(input.topPath),
         nullableText(input.monitorPath),
         nullableText(input.serviceUrl),
+        nullableText(input.username),
         normalizeServiceIconReference(input.iconKey, undefined, null),
         null,
         serializeProperties(input.properties),
         input.enabled ? 1 : 0,
+        input.sortOrder ?? null,
+        input.projectId ?? 1,
       );
     return this.getService(asNumber(result.lastInsertRowid))!;
   }
@@ -680,9 +752,10 @@ export class PortalDatabase {
          SET project_id = COALESCE(?, project_id),
              interface_id = ?, subdomain = ?, petname = ?,
              description = ?, port = ?, protocol = ?, scheme = ?,
-             top_path = ?, monitor_path = ?, service_url = ?, icon_key = ?,
+             top_path = ?, monitor_path = ?, service_url = ?, username = ?, icon_key = ?,
              favicon_url = ?, enabled = ?,
-             properties = COALESCE(?, properties)
+             properties = COALESCE(?, properties),
+             sort_order = COALESCE(?, sort_order)
          WHERE id = ?`,
       )
       .run(
@@ -697,12 +770,14 @@ export class PortalDatabase {
         nullableText(input.topPath),
         nullableText(input.monitorPath),
         nullableText(input.serviceUrl),
+        nullableText(input.username),
         normalizeServiceIconReference(input.iconKey, undefined),
         null,
         input.enabled ? 1 : 0,
         Object.hasOwn(input, "properties")
           ? serializeProperties(input.properties)
           : null,
+        Object.hasOwn(input, "sortOrder") ? (input.sortOrder ?? null) : null,
         id,
       );
     return this.getService(id);
@@ -757,7 +832,7 @@ export class PortalDatabase {
         .prepare(
           `${RELATION_NAME_SELECT}
            GROUP BY n.id
-           ORDER BY n.id`,
+           ORDER BY n.sort_order, n.name, n.id`,
         )
         .all() as RelationNameRow[]
     ).map(toApiRelationName);
@@ -790,8 +865,10 @@ export class PortalDatabase {
   ): PortalApiRelationName {
     const result = this.database
       .prepare(
-        `INSERT INTO relation_names (project_id, name, color, line_start, line_end)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO relation_names (project_id, name, color, line_start, line_end, sort_order)
+         VALUES (?, ?, ?, ?, ?,
+                 COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
+                              FROM relation_names WHERE project_id = ?)))`,
       )
       .run(
         input.projectId ?? 1,
@@ -799,6 +876,8 @@ export class PortalDatabase {
         input.color.trim(),
         input.lineStart ?? "circle",
         input.lineEnd ?? "circle",
+        input.sortOrder ?? null,
+        input.projectId ?? 1,
       );
     return this.getRelationName(asNumber(result.lastInsertRowid))!;
   }
@@ -816,7 +895,8 @@ export class PortalDatabase {
          SET project_id = COALESCE(?, project_id),
              name = ?, color = ?,
              line_start = COALESCE(?, line_start),
-             line_end = COALESCE(?, line_end)
+             line_end = COALESCE(?, line_end),
+             sort_order = COALESCE(?, sort_order)
          WHERE id = ?`,
       )
       .run(
@@ -825,6 +905,7 @@ export class PortalDatabase {
         input.color.trim(),
         input.lineStart ?? null,
         input.lineEnd ?? null,
+        Object.hasOwn(input, "sortOrder") ? (input.sortOrder ?? null) : null,
         id,
       );
     return this.getRelationName(id);

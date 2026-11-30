@@ -1,3 +1,4 @@
+import { sortServicesForDisplay } from "./displayOrder";
 import { ManageTable, type ManageTableColumn } from "./ManageTable";
 import type { PortalDataV2 } from "./types";
 
@@ -13,6 +14,7 @@ interface ServicesTabProps {
 }
 
 const columns: ManageTableColumn[] = [
+  { key: "sortOrder", label: "表示順", numeric: true },
   { key: "name", label: "名前" },
   { key: "subdomain", label: "サブドメイン" },
   { key: "device", label: "デバイス" },
@@ -30,7 +32,7 @@ export function ServicesTab({
   saveDisabled = false,
 }: ServicesTabProps) {
   const addDisabled = data.interfaces.length === 0;
-  const rows = data.services.map((service) => {
+  const rows = sortServicesForDisplay(data.services).map((service) => {
     const iface = data.interfaces.find(
       (item) => item.id === service.interfaceId,
     );
@@ -41,6 +43,7 @@ export function ServicesTab({
     return {
       id: service.id,
       cells: {
+        sortOrder: service.sortOrder ?? "—",
         name,
         subdomain: service.subdomain,
         device: device

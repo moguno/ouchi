@@ -119,7 +119,7 @@ export function NetworkDhcpDialog({
             ＋ 範囲を追加
           </button>
           <p className="ouchi-dhcp-note">
-            範囲は複数設定できます。設定した範囲は IPAM
+            範囲は複数設定できます。設定した範囲は IPアドレス管理
             の空き計算から除外されます。
           </p>
         </div>

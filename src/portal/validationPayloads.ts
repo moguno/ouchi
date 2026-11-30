@@ -6,7 +6,9 @@ import {
   isProtocol,
   isRecord,
   isScheme,
+  isUsername,
   relationPortIssues,
+  sortOrderIssue,
 } from "./validationCore";
 import {
   accentColorIssue,
@@ -98,6 +100,10 @@ export function validateNetworkPayload(input: unknown): ValidationIssue[] {
         typeof input.cidr === "string" ? input.cidr : undefined,
       ),
     );
+  }
+  const networkSortIssue = sortOrderIssue(input.sortOrder);
+  if (networkSortIssue) {
+    issues.push(networkSortIssue);
   }
   return issues;
 }
@@ -229,6 +235,10 @@ export function validateDevicePayload(input: unknown): ValidationIssue[] {
   }
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
+  }
+  const deviceSortIssue = sortOrderIssue(input.sortOrder);
+  if (deviceSortIssue) {
+    issues.push(deviceSortIssue);
   }
   return issues;
 }
@@ -370,6 +380,10 @@ export function validateRelationNamePayload(
   if (lineEndIssue) {
     issues.push(lineEndIssue);
   }
+  const relationNameSortIssue = sortOrderIssue(input.sortOrder);
+  if (relationNameSortIssue) {
+    issues.push(relationNameSortIssue);
+  }
   return issues;
 }
 
@@ -405,6 +419,18 @@ export function validateServicePayload(input: unknown): ValidationIssue[] {
       issues.push({ path: field, message: `${field}が不正です` });
     }
   }
+  if (input.username !== undefined && !isNullableString(input.username)) {
+    issues.push({ path: "username", message: "usernameが不正です" });
+  } else if (
+    typeof input.username === "string" &&
+    input.username.trim() !== "" &&
+    !isUsername(input.username.trim())
+  ) {
+    issues.push({
+      path: "username",
+      message: "ユーザー名は英数字と . _ - @ \\ で入力してください",
+    });
+  }
   if (!isPort(input.port)) {
     issues.push({ path: "port", message: "ポートは1〜65535で入力してください" });
   }
@@ -439,6 +465,10 @@ export function validateServicePayload(input: unknown): ValidationIssue[] {
   }
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
+  }
+  const serviceSortIssue = sortOrderIssue(input.sortOrder);
+  if (serviceSortIssue) {
+    issues.push(serviceSortIssue);
   }
   return issues;
 }

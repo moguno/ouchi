@@ -43,6 +43,9 @@ export function RelationNameDialog({
   const [lineEnd, setLineEnd] = useState<PortalLineEndpointShape>(
     editing?.lineEnd ?? "circle",
   );
+  const [sortOrder, setSortOrder] = useState(
+    editing?.sortOrder !== undefined ? String(editing.sortOrder) : "",
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [issues, setFormIssues] = useState<ValidationIssue[]>([]);
   const [saving, setSaving] = useState(false);
@@ -59,6 +62,8 @@ export function RelationNameDialog({
       lineStart,
       lineEnd,
       relationCount: editing?.relationCount ?? 0,
+      sortOrder:
+        sortOrder.trim() === "" ? undefined : Number(sortOrder),
     };
     const nextIssues = validateRelationNameInput(
       normalized,
@@ -141,6 +146,29 @@ export function RelationNameDialog({
               <option value="square">四角</option>
               <option value="diamond">ひし形</option>
             </select>
+          </label>
+          <label className="ouchi-manage-field">
+            <span>表示順</span>
+            <input
+              aria-describedby={
+                errors.sortOrder
+                  ? "relation-name-sort-order-error"
+                  : "relation-name-sort-order-hint"
+              }
+              aria-invalid={Boolean(errors.sortOrder)}
+              inputMode="numeric"
+              min={0}
+              onChange={(event) => setSortOrder(event.target.value)}
+              placeholder="例: 10"
+              type="number"
+              value={sortOrder}
+            />
+            <small id="relation-name-sort-order-hint">
+              小さいほど上に表示されます。同値のときは名前順です。
+            </small>
+            <FieldError id="relation-name-sort-order-error">
+              {errors.sortOrder}
+            </FieldError>
           </label>
         </div>
         <FormActions

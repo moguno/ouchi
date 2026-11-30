@@ -3,7 +3,8 @@ export type ManageTab =
   | "devices"
   | "services"
   | "relations"
-  | "settings";
+  | "settings"
+  | "utility";
 
 export type EntityKind = "network" | "device" | "service";
 

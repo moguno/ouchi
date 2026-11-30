@@ -29,6 +29,8 @@ export type DbOptions = {
   projectColorMigrationPath?: string;
   metaMigrationPath?: string;
   networkDhcpRangesMigrationPath?: string;
+  serviceSshRdpMigrationPath?: string;
+  displayOrderMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -463,6 +465,36 @@ export function applySchemaAndMigrations(
             "024_network_dhcp_ranges.sql",
           );
         database.exec(readFileSync(networkDhcpRangesMigrationPath, "utf8"));
+      }
+
+      const serviceColumns = database
+        .prepare("PRAGMA table_info(services)")
+        .all() as Array<{ name: string }>;
+      if (!serviceColumns.some((column) => column.name === "username")) {
+        const serviceSshRdpMigrationPath =
+          options.serviceSshRdpMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "025_service_ssh_rdp.sql",
+          );
+        database.exec(readFileSync(serviceSshRdpMigrationPath, "utf8"));
+      }
+
+      const deviceColumnsForOrder = database
+        .prepare("PRAGMA table_info(devices)")
+        .all() as Array<{ name: string }>;
+      if (!deviceColumnsForOrder.some((column) => column.name === "sort_order")) {
+        const displayOrderMigrationPath =
+          options.displayOrderMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "026_display_order.sql",
+          );
+        database.exec(readFileSync(displayOrderMigrationPath, "utf8"));
       }
 
       // The seed is a first-run convenience only. Once a ledger has

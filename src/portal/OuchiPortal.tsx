@@ -19,22 +19,19 @@ import {
   type DeviceMutation,
   type PortalEntity,
 } from "./EntityDialog";
-import {
-  GridIcon,
-  ListIcon,
-  SettingsIcon,
-} from "./icons";
+import { GridIcon, ListIcon } from "./icons";
 import { DemoServiceLinkDialog } from "./DemoServiceLinkDialog";
 import { DeviceMemoDialog } from "./DeviceMemoDialog";
 import { NetworkMemoDialog } from "./NetworkMemoDialog";
 import { NetworkDhcpDialog } from "./NetworkDhcpDialog";
 import { IpamView } from "./IpamView";
+import { LauncherView } from "./LauncherView";
 import { RelationMemoDialog } from "./RelationMemoDialog";
 import { ServiceMemoDialog } from "./ServiceMemoDialog";
 import { ServiceTopDialog } from "./ServiceTopDialog";
 import { ServiceIconDialog } from "./ServiceIconDialog";
 import { ManageView } from "./ManageView";
-import { ProjectSidebar } from "./ProjectSidebar";
+import { ProjectSidebar, type PortalNavView } from "./ProjectSidebar";
 import { WelcomeTutorial } from "./WelcomeTutorial";
 import { ProjectDialog } from "./ProjectDialog";
 import {
@@ -194,6 +191,7 @@ export function OuchiPortal({
   const [manageOpen, setManageOpen] = useState(false);
   const [memoOpen, setMemoOpen] = useState(false);
   const [ipamOpen, setIpamOpen] = useState(false);
+  const [launcherOpen, setLauncherOpen] = useState(false);
   // Back to the portal top: leave any sub-view and scroll to the top.
   // Registered into goHomeRef so the app shell's brand header (always
   // visible, even while a sub-view replaces the board) can call it.
@@ -201,8 +199,31 @@ export function OuchiPortal({
     setManageOpen(false);
     setMemoOpen(false);
     setIpamOpen(false);
+    setLauncherOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+
+  const activeView: PortalNavView = manageOpen
+    ? "manage"
+    : memoOpen
+      ? "memo"
+      : ipamOpen
+        ? "ipam"
+        : launcherOpen
+          ? "launcher"
+          : "board";
+
+  // Sidebar navigation: exactly one view is open at a time.
+  function navigate(view: PortalNavView) {
+    setManageOpen(view === "manage");
+    setMemoOpen(view === "memo");
+    setIpamOpen(view === "ipam");
+    setLauncherOpen(view === "launcher");
+    if (view === "manage") {
+      setManageTab("networks");
+    }
+    setMessage(undefined);
+  }
   useEffect(() => {
     if (goHomeRef) {
       goHomeRef.current = goHome;
@@ -246,14 +267,18 @@ export function OuchiPortal({
     });
   };
   const portalRef = useRef<HTMLElement>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
+  // The canvas element is kept in state (via a callback ref) so the
+  // connector hook re-measures when the board is remounted after a
+  // view switch; a plain ref would never retrigger its effect.
+  const [canvasElement, setCanvasElement] =
+    useState<HTMLDivElement | null>(null);
   const [demoServiceNoticeOpen, setDemoServiceNoticeOpen] = useState(false);
   const {
     connectorHandlers,
     connectorTooltip,
     relationConnectors,
   } = usePortalConnectors({
-    canvasRef,
+    canvas: canvasElement,
     data: scopedData,
     layoutMode: viewMode,
     relationModes,
@@ -314,16 +339,6 @@ export function OuchiPortal({
   function openManagement() {
     setManageTab("networks");
     setManageOpen(true);
-    setMessage(undefined);
-  }
-
-  function openMemo() {
-    setMemoOpen(true);
-    setMessage(undefined);
-  }
-
-  function openIpam() {
-    setIpamOpen(true);
     setMessage(undefined);
   }
 
@@ -513,7 +528,7 @@ export function OuchiPortal({
     handleSaveRelationMemo,
     handleSaveNetworkMemo,
     handleSaveNetworkDhcp,
-    handleMoveNetwork,
+    handleRenumberDisplayOrder,
     handleSaveMemoProperties,
     handleSaveServiceTop,
     handleSaveServiceIcon,
@@ -706,45 +721,131 @@ export function OuchiPortal({
     </>
   );
 
+  // The sidebar (view navigation + project switching) stays visible
+  // in every view, so it is built once and shared by all branches.
+  // With an explicitly empty project list there is nothing to open
+  // yet, so the nav offers only the board; data without a project
+  // list at all keeps the full nav.
+  const navEnabled =
+    canOpenManage &&
+    (portalData.projects === undefined || projects.length > 0);
+  const sidebar = (
+    <ProjectSidebar
+      actionsDisabled={demoMode}
+      activeProjectId={activeProject?.id}
+      activeView={activeView}
+      collapsed={sidebarCollapsed}
+      navEnabled={navEnabled}
+      onAdd={() => setProjectDialog({})}
+      onDelete={requestDeleteProject}
+      onEdit={(project) => setProjectDialog({ editing: project })}
+      onNavigate={navigate}
+      onSelect={selectProject}
+      onToggleCollapsed={toggleSidebar}
+      projects={projects}
+    />
+  );
+
+  const projectOverlays = (
+    <>
+      {projectDialog && (
+        <ProjectDialog
+          editing={projectDialog.editing}
+          onClose={() => setProjectDialog(null)}
+          onSave={handleSaveProject}
+          projects={projects}
+          saveDisabled={demoMode}
+        />
+      )}
+    </>
+  );
+
   if (canOpenManage && memoOpen) {
     return (
-      <MemoView
-        data={scopedData}
-        onBack={() => setMemoOpen(false)}
-        onSaveMemo={handleSaveMemoProperties}
-        saveDisabled={demoMode}
-      />
+      <>
+        <section
+          aria-label={`${portalTitle || "ouchi.local"} ポータル`}
+          className={`ouchi-portal${className ? ` ${className}` : ""}`}
+        >
+        <div className="ouchi-portal-body">
+          {sidebar}
+          <MemoView
+            data={scopedData}
+            onSaveMemo={handleSaveMemoProperties}
+            saveDisabled={demoMode}
+          />
+        </div>
+        </section>
+        {dialogs}
+        {projectOverlays}
+      </>
     );
   }
 
   if (canOpenManage && ipamOpen) {
     return (
-      <IpamView data={scopedData} onBack={() => setIpamOpen(false)} />
+      <>
+        <section
+          aria-label={`${portalTitle || "ouchi.local"} ポータル`}
+          className={`ouchi-portal${className ? ` ${className}` : ""}`}
+        >
+        <div className="ouchi-portal-body">
+          {sidebar}
+          <IpamView
+            data={scopedData}
+            onSaveEntity={handleSave}
+            saveDisabled={demoMode}
+          />
+        </div>
+        </section>
+        {dialogs}
+        {projectOverlays}
+      </>
+    );
+  }
+
+  if (canOpenManage && launcherOpen) {
+    return (
+      <>
+        <section
+          aria-label={`${portalTitle || "ouchi.local"} ポータル`}
+          className={`ouchi-portal${className ? ` ${className}` : ""}`}
+        >
+        <div className="ouchi-portal-body">
+          {sidebar}
+          <LauncherView
+            allowRemoteIcons={!isReadOnly}
+            data={scopedData}
+            demoMode={isReadOnly}
+            onDemoServiceClick={() => setDemoServiceNoticeOpen(true)}
+          />
+        </div>
+        </section>
+        {isReadOnly && demoServiceNoticeOpen && (
+          <DemoServiceLinkDialog
+            onClose={() => setDemoServiceNoticeOpen(false)}
+          />
+        )}
+        {projectOverlays}
+      </>
     );
   }
 
   if (canOpenManage && manageOpen) {
     return (
       <>
-        <ManageView
+        <section
+          aria-label={`${portalTitle || "ouchi.local"} ポータル`}
+          className={`ouchi-portal${className ? ` ${className}` : ""}`}
+        >
+        <div className="ouchi-portal-body">
+          {sidebar}
+          <ManageView
           activeTab={manageTab}
           data={scopedData}
           message={message}
           onAdd={openAdd}
           onAddRelation={openAddRelation}
-          onBack={() => {
-            setManageOpen(false);
-            setDialog(null);
-            setRelationDialog(null);
-            setNetworkMemoId(null);
-            setNetworkDhcpId(null);
-            setDeviceMemoId(null);
-            setServiceMemoId(null);
-            setRelationMemoId(null);
-            setServiceTopId(null);
-            setServiceIconId(null);
-            setConfirm(null);
-          }}
           onDelete={requestDelete}
           onNetworkMemo={(id) => {
             setNetworkMemoId(id);
@@ -754,7 +855,7 @@ export function OuchiPortal({
             setNetworkDhcpId(id);
             setMessage(undefined);
           }}
-          onMoveNetwork={handleMoveNetwork}
+          onRenumberDisplayOrder={handleRenumberDisplayOrder}
           onDeviceMemo={(id) => {
             setDeviceMemoId(id);
             setMessage(undefined);
@@ -790,8 +891,11 @@ export function OuchiPortal({
           }}
           portalTitle={portalTitle}
           warning={seedWarning ?? apiError}
-        />
+          />
+        </div>
+        </section>
         {dialogs}
+        {projectOverlays}
       </>
     );
   }
@@ -803,7 +907,9 @@ export function OuchiPortal({
       onClick={(event) => {
         if (
           event.target instanceof Element &&
-          event.target.closest(".ouchi-node-card, .ouchi-list-node")
+          event.target.closest(
+            ".ouchi-node-card, .ouchi-list-node, .ouchi-project-sidebar",
+          )
         ) {
           return;
         }
@@ -813,19 +919,7 @@ export function OuchiPortal({
       ref={portalRef}
     >
       <div className="ouchi-portal-body">
-        {portalData.projects !== undefined && (
-          <ProjectSidebar
-            actionsDisabled={demoMode}
-            activeProjectId={activeProject?.id}
-            collapsed={sidebarCollapsed}
-            onAdd={() => setProjectDialog({})}
-            onDelete={requestDeleteProject}
-            onEdit={(project) => setProjectDialog({ editing: project })}
-            onSelect={selectProject}
-            onToggleCollapsed={toggleSidebar}
-            projects={projects}
-          />
-        )}
+        {sidebar}
         <div className="ouchi-portal-main">
       {noProjects ? (
         <div className="ouchi-project-empty">
@@ -904,44 +998,8 @@ export function OuchiPortal({
               リスト表示
             </button>
           </div>
-          {canOpenManage && (
-            <button
-              className="ouchi-manage-button"
-              onClick={(event) => {
-                event.stopPropagation();
-                openMemo();
-              }}
-              type="button"
-            >
-              メモ
-            </button>
-          )}
-          {canOpenManage && (
-            <button
-              className="ouchi-manage-button"
-              onClick={(event) => {
-                event.stopPropagation();
-                openIpam();
-              }}
-              type="button"
-            >
-              IPAM
-            </button>
-          )}
-          {isReadOnly && !demoMode ? (
+          {isReadOnly && !demoMode && (
             <span className="ouchi-readonly-note">表示専用デモ</span>
-          ) : (
-            <button
-              className="ouchi-manage-button"
-              onClick={(event) => {
-                event.stopPropagation();
-                openManagement();
-              }}
-              type="button"
-            >
-              <SettingsIcon size={19} />
-              管理
-            </button>
           )}
         </div>
       </header>
@@ -952,7 +1010,7 @@ export function OuchiPortal({
         relationNames={scopedData.relationNames}
       />
 
-      <div className="ouchi-canvas" ref={canvasRef}>
+      <div className="ouchi-canvas" ref={setCanvasElement}>
         <PortalConnectorLayer
           connectors={relationConnectors}
           handlers={connectorHandlers}
@@ -1021,15 +1079,7 @@ export function OuchiPortal({
 
       {dialogs}
 
-      {projectDialog && (
-        <ProjectDialog
-          editing={projectDialog.editing}
-          onClose={() => setProjectDialog(null)}
-          onSave={handleSaveProject}
-          projects={projects}
-          saveDisabled={demoMode}
-        />
-      )}
+      {projectOverlays}
 
       {isReadOnly && demoServiceNoticeOpen && (
         <DemoServiceLinkDialog

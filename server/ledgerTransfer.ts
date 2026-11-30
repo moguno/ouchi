@@ -117,6 +117,7 @@ type ServiceRow = {
   top_path: string | null;
   monitor_path: string | null;
   service_url: string | null;
+  username: string | null;
   icon_key: string | null;
   favicon_url: string | null;
   properties: string;
@@ -206,14 +207,15 @@ export function createLedgerDocument(
   const networks = database
     .prepare(
       `SELECT project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order
-       FROM networks WHERE project_id = ? ORDER BY sort_order, id`,
+       FROM networks WHERE project_id = ? ORDER BY sort_order, name, id`,
     )
     .all(pid) as NetworkRow[];
   const devices = database
     .prepare(
       `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
-              meter_enabled, note, properties
-       FROM devices WHERE project_id = ? ORDER BY id`,
+              meter_enabled, note, properties, sort_order
+       FROM devices WHERE project_id = ?
+       ORDER BY sort_order, COALESCE(NULLIF(petname, ''), hostname), id`,
     )
     .all(pid) as DeviceRow[];
   const interfaces = database
@@ -228,8 +230,9 @@ export function createLedgerDocument(
     .all(pid) as InterfaceRow[];
   const relationNames = database
     .prepare(
-      `SELECT project_id, name, color, line_start, line_end
-       FROM relation_names WHERE project_id = ? ORDER BY id`,
+      `SELECT project_id, name, color, line_start, line_end, sort_order
+       FROM relation_names WHERE project_id = ?
+       ORDER BY sort_order, name, id`,
     )
     .all(pid) as RelationNameRow[];
   const relations = database
@@ -257,13 +260,14 @@ export function createLedgerDocument(
     .prepare(
       `SELECT s.project_id, s.subdomain, d.hostname, i.name AS interface_name,
               s.petname, s.description, s.port, s.protocol, s.scheme,
-              s.top_path, s.monitor_path, s.service_url, s.icon_key,
-              s.favicon_url, s.properties, s.enabled
+              s.top_path, s.monitor_path, s.service_url, s.username, s.icon_key,
+              s.favicon_url, s.properties, s.enabled, s.sort_order
        FROM services s
        JOIN interfaces i ON i.id = s.interface_id
        JOIN devices d ON d.id = i.device_id
        WHERE s.project_id = ?
-       ORDER BY s.id`,
+       ORDER BY s.sort_order,
+                COALESCE(NULLIF(s.petname, ''), s.subdomain), s.id`,
     )
     .all(pid) as ServiceRow[];
   const sshKeys = database
@@ -381,6 +385,7 @@ export function createLedgerDocument(
       topPath: service.top_path,
       monitorPath: service.monitor_path,
       serviceUrl: service.service_url,
+      username: service.username,
       iconKey: normalizeServiceIconReference(
         service.icon_key,
         service.favicon_url,
@@ -577,10 +582,10 @@ function importProjectDocument(
   const insertDevice = database.prepare(
     `INSERT INTO devices
       (project_id, hostname, petname, category, ssh_user, ssh_port,
-       meter_enabled, note, properties)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       meter_enabled, note, properties, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  for (const device of document.devices) {
+  document.devices.forEach((device, index) => {
     const result = insertDevice.run(
       projectId,
       device.hostname,
@@ -591,9 +596,10 @@ function importProjectDocument(
       device.meterEnabled ? 1 : 0,
       device.note,
       JSON.stringify(device.properties),
+      (index + 1) * 10,
     );
     deviceIds.set(device.hostname, asNumber(result.lastInsertRowid));
-  }
+  });
 
   const interfaceIds = new Map<string, number>();
   const insertInterface = database.prepare(
@@ -620,29 +626,30 @@ function importProjectDocument(
 
   const relationNameIds = new Map<string, number>();
   const insertRelationName = database.prepare(
-    `INSERT INTO relation_names (project_id, name, color, line_start, line_end)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO relation_names (project_id, name, color, line_start, line_end, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?)`,
   );
-  for (const relationName of document.relationNames) {
+  document.relationNames.forEach((relationName, index) => {
     const result = insertRelationName.run(
       projectId,
       relationName.name,
       relationName.color,
       relationName.lineStart ?? "circle",
       relationName.lineEnd ?? "circle",
+      (index + 1) * 10,
     );
     relationNameIds.set(relationName.name, asNumber(result.lastInsertRowid));
-  }
+  });
 
   const insertService = database.prepare(
     `INSERT INTO services
       (project_id, interface_id, subdomain, petname, description, port, protocol,
-       scheme, top_path, monitor_path, service_url, icon_key, favicon_url,
-       properties, enabled)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       scheme, top_path, monitor_path, service_url, username, icon_key, favicon_url,
+       properties, enabled, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const serviceIds = new Map<string, number>();
-  for (const service of document.services) {
+  document.services.forEach((service, index) => {
     const result = insertService.run(
       projectId,
       interfaceIds.get(`${service.device}\u0000${service.interface}`)!,
@@ -655,13 +662,15 @@ function importProjectDocument(
       service.topPath,
       service.monitorPath,
       service.serviceUrl,
+      service.username,
       service.iconKey,
       null,
       JSON.stringify(service.properties),
       service.enabled ? 1 : 0,
+      (index + 1) * 10,
     );
     serviceIds.set(service.subdomain, asNumber(result.lastInsertRowid));
-  }
+  });
 
   const insertRelation = database.prepare(
     `INSERT INTO relations

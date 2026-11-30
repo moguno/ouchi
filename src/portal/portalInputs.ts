@@ -33,6 +33,7 @@ export function toDeviceInput(device: PortalDevice): PortalDeviceInput {
     sshPort: device.ssh?.port ?? null,
     meterEnabled: device.meterEnabled ?? false,
     note: device.note || null,
+    sortOrder: device.sortOrder,
   };
 }
 
@@ -69,7 +70,9 @@ export function toServiceInput(service: PortalService): PortalServiceInput {
     topPath: service.topPath || null,
     monitorPath: service.monitorPath || null,
     serviceUrl: service.serviceUrl || null,
+    username: service.username || null,
     iconKey: service.iconKey,
     enabled: service.enabled,
+    sortOrder: service.sortOrder,
   };
 }

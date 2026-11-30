@@ -13,12 +13,29 @@ import {
   type IpamLevel,
 } from "./ipam";
 import { sortNetworksForDisplay } from "./networkOrder";
-import type { PortalDataV2 } from "./types";
+import { EntityDialog } from "./EntityDialog";
+import type { EntitySaveHandler } from "./entityDialogTypes";
+import {
+  IpamRegisterDialog,
+  type IpamRegisterChoice,
+} from "./IpamRegisterDialog";
+import { generateId } from "./validation";
+import type { PortalDataV2, PortalInterface } from "./types";
 
 interface IpamViewProps {
   data: PortalDataV2;
-  onBack: () => void;
+  onSaveEntity?: EntitySaveHandler;
+  saveDisabled?: boolean;
 }
+
+type IpamFlow =
+  | { type: "choose"; ipText: string; networkId: string }
+  | {
+      type: "device";
+      editingId?: string;
+      initialInterfaces?: PortalInterface[];
+      highlightInterfaceId?: string;
+    };
 
 const NETWORK_STORAGE_KEY = "ouchi.ipam.networkId.v1";
 
@@ -46,7 +63,11 @@ function popupClassName(index: number): string {
   return "ouchi-ipam-popup" + (column >= 12 ? " is-left" : "");
 }
 
-export function IpamView({ data, onBack }: IpamViewProps) {
+export function IpamView({
+  data,
+  onSaveEntity,
+  saveDisabled = false,
+}: IpamViewProps) {
   const networks = useMemo(
     () => sortNetworksForDisplay(data.networks),
     [data.networks],
@@ -75,6 +96,42 @@ export function IpamView({ data, onBack }: IpamViewProps) {
     network?.id,
   );
   const [hoverStart, setHoverStart] = useState<number | undefined>(undefined);
+  const [flow, setFlow] = useState<IpamFlow | null>(null);
+
+  function openDevice(deviceId: string) {
+    setFlow({ type: "device", editingId: deviceId });
+  }
+
+  function handleRegisterNext(
+    choice: IpamRegisterChoice,
+    ipText: string,
+    networkId: string,
+  ) {
+    const provisional: PortalInterface = {
+      id: generateId("interface"),
+      deviceId: choice.mode === "existing" ? choice.deviceId : "",
+      name: "",
+      networkId,
+      ip: ipText,
+    };
+    if (choice.mode === "new") {
+      setFlow({
+        type: "device",
+        initialInterfaces: [provisional],
+        highlightInterfaceId: provisional.id,
+      });
+    } else {
+      const existing = data.interfaces.filter(
+        (iface) => iface.deviceId === choice.deviceId,
+      );
+      setFlow({
+        type: "device",
+        editingId: choice.deviceId,
+        initialInterfaces: [...existing, provisional],
+        highlightInterfaceId: provisional.id,
+      });
+    }
+  }
 
   // When the selected network changes, restart at the level matching
   // its prefix, focused on its first address.
@@ -100,18 +157,7 @@ export function IpamView({ data, onBack }: IpamViewProps) {
   return (
     <div className="ouchi-ipam-view">
       <header className="ouchi-ipam-header">
-        <button
-          aria-label="ポータルに戻る"
-          className="ouchi-ipam-back"
-          onClick={onBack}
-          type="button"
-        >
-          ← ポータルに戻る
-        </button>
-        <h1>IPAM</h1>
-        <span className="ouchi-ipam-header-domain">
-          {data.settings?.domain ?? "ouchi.local"}
-        </span>
+        <h1>IPアドレス管理</h1>
       </header>
 
       <div className="ouchi-ipam-body">
@@ -138,7 +184,7 @@ export function IpamView({ data, onBack }: IpamViewProps) {
 
             {!summary ? (
               <p className="ouchi-ipam-empty">
-                このネットワークにはCIDRが設定されていないため、IPAMを表示できません。
+                このネットワークにはCIDRが設定されていないため、IPアドレス管理を表示できません。
               </p>
             ) : (
               <>
@@ -221,8 +267,29 @@ export function IpamView({ data, onBack }: IpamViewProps) {
                           cell.state === "used" && usedByIp.get(cell.start)
                             ? ` is-cat-${usedByIp.get(cell.start)!.category}`
                             : ""
+                        }${
+                          cell.state === "used" || cell.state === "free"
+                            ? " is-clickable"
+                            : ""
                         }`}
                         key={cell.start}
+                        onClick={
+                          cell.state === "used"
+                            ? () => {
+                                const entry = usedByIp.get(cell.start);
+                                if (entry) {
+                                  openDevice(entry.deviceId);
+                                }
+                              }
+                            : cell.state === "free" && network
+                              ? () =>
+                                  setFlow({
+                                    type: "choose",
+                                    ipText: ipv4ToString(cell.start),
+                                    networkId: network.id,
+                                  })
+                              : undefined
+                        }
                         onMouseEnter={
                           cell.state === "used"
                             ? () => setHoverStart(cell.start)
@@ -409,6 +476,32 @@ export function IpamView({ data, onBack }: IpamViewProps) {
           </>
         )}
       </div>
+
+      {flow?.type === "choose" && (
+        <IpamRegisterDialog
+          devices={data.devices}
+          ipText={flow.ipText}
+          onClose={() => setFlow(null)}
+          onNext={(choice) =>
+            handleRegisterNext(choice, flow.ipText, flow.networkId)
+          }
+        />
+      )}
+      {flow?.type === "device" && (
+        <EntityDialog
+          data={data}
+          editingId={flow.editingId}
+          highlightInterfaceId={flow.highlightInterfaceId}
+          initialInterfaces={flow.initialInterfaces}
+          kind="device"
+          onClose={() => setFlow(null)}
+          onSave={(kind, entity) => {
+            setFlow(null);
+            onSaveEntity?.(kind, entity);
+          }}
+          saveDisabled={saveDisabled}
+        />
+      )}
     </div>
   );
 }

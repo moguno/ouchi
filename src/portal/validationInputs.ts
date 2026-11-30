@@ -13,7 +13,9 @@ import {
   isPort,
   isProtocol,
   isScheme,
+  isUsername,
   relationPortIssues,
+  sortOrderIssue,
 } from "./validationCore";
 import {
   accentColorIssue,
@@ -30,13 +32,17 @@ import { validatePropertiesPayload } from "./validationProperties";
 import { validateDevice } from "./validationEntities";
 
 export function validateNetworkInput(
-  input: Pick<PortalNetwork, "name" | "cidr" | "accent">,
+  input: Pick<PortalNetwork, "name" | "cidr" | "accent" | "sortOrder">,
   data: PortalDataV2,
   editingId?: string,
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   if (!input.name.trim()) {
     issues.push({ path: "name", message: "ネットワーク名を入力してください" });
+  }
+  const networkSortIssue = sortOrderIssue(input.sortOrder);
+  if (networkSortIssue) {
+    issues.push(networkSortIssue);
   }
 
   const accentIssue = accentColorIssue(input.accent, "accent");
@@ -87,6 +93,7 @@ export function validateDeviceInput(
     | "resources"
     | "meterEnabled"
     | "properties"
+    | "sortOrder"
   >,
   editingId: string | undefined,
   data: PortalDataV2,
@@ -298,7 +305,7 @@ export function validateRelationInput(
 export function validateRelationNameInput(
   input: Pick<
     PortalRelationNameInput,
-    "name" | "color" | "lineStart" | "lineEnd"
+    "name" | "color" | "lineStart" | "lineEnd" | "sortOrder"
   >,
   data: PortalDataV2,
   editingId?: string,
@@ -329,6 +336,8 @@ export function validateRelationNameInput(
     "終点の形",
   );
   if (lineEndIssue) issues.push(lineEndIssue);
+  const sortIssue = sortOrderIssue(input.sortOrder);
+  if (sortIssue) issues.push(sortIssue);
   return issues;
 }
 
@@ -345,9 +354,11 @@ export function validateServiceInput(
     | "topPath"
     | "monitorPath"
     | "serviceUrl"
+    | "username"
     | "iconKey"
     | "enabled"
     | "properties"
+    | "sortOrder"
   >,
   data: PortalDataV2,
 ): ValidationIssue[] {
@@ -406,6 +417,16 @@ export function validateServiceInput(
       message: "サービスURLはHTTPまたはHTTPSで入力してください",
     });
   }
+  if (
+    input.username &&
+    input.username.trim() !== "" &&
+    !isUsername(input.username.trim())
+  ) {
+    issues.push({
+      path: "username",
+      message: "ユーザー名は英数字と . _ - @ \\ で入力してください",
+    });
+  }
   if (!isIconKey(input.iconKey)) {
     issues.push({ path: "iconKey", message: "アイコンを選択してください" });
   }
@@ -414,6 +435,10 @@ export function validateServiceInput(
   }
   if (input.properties !== undefined) {
     issues.push(...validatePropertiesPayload(input.properties));
+  }
+  const serviceSortIssue = sortOrderIssue(input.sortOrder);
+  if (serviceSortIssue) {
+    issues.push(serviceSortIssue);
   }
   return issues;
 }

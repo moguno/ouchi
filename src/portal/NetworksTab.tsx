@@ -9,11 +9,11 @@ interface NetworksTabProps {
   onEdit: (id: string) => void;
   onNetworkMemo: (id: string) => void;
   onNetworkDhcp: (id: string) => void;
-  onMoveNetwork: (id: string, direction: "up" | "down") => void;
   saveDisabled?: boolean;
 }
 
 const columns: ManageTableColumn[] = [
+  { key: "sortOrder", label: "表示順", numeric: true },
   { key: "name", label: "名前" },
   { key: "cidr", label: "CIDR" },
   { key: "deviceCount", label: "デバイス数", numeric: true },
@@ -26,11 +26,10 @@ export function NetworksTab({
   onEdit,
   onNetworkMemo,
   onNetworkDhcp,
-  onMoveNetwork,
   saveDisabled = false,
 }: NetworksTabProps) {
   const ordered = sortNetworksForDisplay(data.networks);
-  const rows = ordered.map((network, index) => {
+  const rows = ordered.map((network) => {
     const deviceCount = new Set(
       data.interfaces
         .filter((iface) => iface.networkId === network.id)
@@ -39,6 +38,7 @@ export function NetworksTab({
     return {
       id: network.id,
       cells: {
+        sortOrder: network.sortOrder ?? "—",
         name: network.name,
         cidr: network.cidr || "—",
         deviceCount,
@@ -48,18 +48,6 @@ export function NetworksTab({
       onEdit: () => onEdit(network.id),
       onDelete: () => onDelete(network.id),
       actions: [
-        {
-          label: "↑",
-          ariaLabel: `${network.name}を上へ移動`,
-          disabled: saveDisabled || index === 0,
-          onClick: () => onMoveNetwork(network.id, "up"),
-        },
-        {
-          label: "↓",
-          ariaLabel: `${network.name}を下へ移動`,
-          disabled: saveDisabled || index === ordered.length - 1,
-          onClick: () => onMoveNetwork(network.id, "down"),
-        },
         {
           label: "メモ",
           ariaLabel: `${network.name}のメモ`,

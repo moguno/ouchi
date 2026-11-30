@@ -498,6 +498,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       topPath: text(service.topPath) || "/",
       monitorPath: text(service.monitorPath) || "/",
       serviceUrl: nullableText(service.serviceUrl),
+      username: nullableText(service.username),
       iconKey: normalizeServiceIconReference(
         service.iconKey,
         service.faviconUrl,

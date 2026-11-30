@@ -26,24 +26,13 @@
 
 .ouchi-memo-view-header h1 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: clamp(24px, 2.3vw, 31px);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
 }
 
-.ouchi-memo-view-domain {
-  margin-left: auto;
-  color: #666;
-  font-size: 12px;
-}
 
-.ouchi-memo-back {
-  padding: 0;
-  color: #1a5fb4;
-  background: none;
-  border: none;
-  font: inherit;
-  cursor: pointer;
-}
 
 .ouchi-memo-demo-notice {
   flex: none;

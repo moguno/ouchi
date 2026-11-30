@@ -15,6 +15,7 @@ import {
   serviceName,
   type DeviceVisual,
 } from "./portalPresentation";
+import { buildRdpFile, downloadRdpFile } from "./urls";
 
 const DEVICE_CATEGORY_ICON_KEYS: Record<
   PortalDeviceCategory,
@@ -61,6 +62,7 @@ function ServiceTile({
   onSelect: (serviceId: string) => void;
 }) {
   const href = service.url ?? "";
+  const rdpFile = buildRdpFile(service, iface);
   const name = serviceName(service);
   const icon = (
     <span className="ouchi-service-icon-wrap">
@@ -98,6 +100,18 @@ function ServiceTile({
     >
       {icon}
     </a>
+  ) : rdpFile ? (
+    <button
+      aria-label={`${name}の .rdp ファイルをダウンロード`}
+      className="ouchi-service-icon-link"
+      onClick={(event) => {
+        event.stopPropagation();
+        downloadRdpFile(rdpFile);
+      }}
+      type="button"
+    >
+      {icon}
+    </button>
   ) : (
     icon
   );
@@ -106,7 +120,7 @@ function ServiceTile({
       className={[
         "ouchi-service-tile",
         demoMode ? "ouchi-service-tile--demo" : "",
-        !demoMode && !href ? "ouchi-service-tile--disabled" : "",
+        !demoMode && !href && !rdpFile ? "ouchi-service-tile--disabled" : "",
         selected ? "ouchi-service-tile--selected" : "",
       ]
         .filter(Boolean)
@@ -121,7 +135,11 @@ function ServiceTile({
       <span className="ouchi-service-copy">
         <strong>{name}</strong>
         <small>
-          {service.port}/{service.protocol}
+          {service.scheme === "ssh" && href
+            ? href
+            : service.scheme === "rdp"
+              ? `${service.username ? `${service.username}@` : ""}${iface.ip}:${service.port}`
+              : `${service.port}/${service.protocol}`}
         </small>
       </span>
     </div>

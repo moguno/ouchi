@@ -1,6 +1,21 @@
 import { useEffect, useState } from "react";
 import "./styles/project-sidebar.css";
+import { GridIcon, IpamIcon, LauncherIcon, MapIcon, MemoIcon, SettingsIcon } from "./icons";
 import type { PortalProject } from "./types";
+
+export type PortalNavView = "board" | "launcher" | "memo" | "ipam" | "manage";
+
+const NAV_ITEMS: Array<{
+  view: PortalNavView;
+  label: string;
+  Icon: typeof GridIcon;
+}> = [
+  { view: "board", label: "地図", Icon: MapIcon },
+  { view: "launcher", label: "ランチャー", Icon: LauncherIcon },
+  { view: "memo", label: "メモ", Icon: MemoIcon },
+  { view: "ipam", label: "IPアドレス管理", Icon: IpamIcon },
+  { view: "manage", label: "管理", Icon: SettingsIcon },
+];
 
 interface ProjectSidebarProps {
   projects: PortalProject[];
@@ -13,6 +28,11 @@ interface ProjectSidebarProps {
   onDelete: (project: PortalProject) => void;
   /** Demo mode: projects can be browsed, but not created or edited. */
   actionsDisabled?: boolean;
+  /** Which portal view is showing; highlighted in the nav. */
+  activeView: PortalNavView;
+  onNavigate: (view: PortalNavView) => void;
+  /** When false, the nav offers only the board (read-only mode). */
+  navEnabled: boolean;
 }
 
 export function projectInitial(name: string): string {
@@ -34,7 +54,13 @@ export function ProjectSidebar({
   onEdit,
   onDelete,
   actionsDisabled = false,
+  activeView,
+  onNavigate,
+  navEnabled,
 }: ProjectSidebarProps) {
+  const navItems = navEnabled
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => item.view === "board");
   // Which row's ⋯ menu is open, if any. One menu at a time; it
   // closes on an outside pointer-down, on Escape, and after an
   // item is picked.
@@ -68,9 +94,6 @@ export function ProjectSidebar({
       className={`ouchi-project-sidebar${collapsed ? " is-collapsed" : ""}`}
     >
       <div className="ouchi-project-sidebar-head">
-        {!collapsed && (
-          <span className="ouchi-project-sidebar-title">プロジェクト</span>
-        )}
         <button
           aria-label={collapsed ? "サイドメニューを開く" : "サイドメニューを畳む"}
           className="ouchi-project-handle"
@@ -80,6 +103,43 @@ export function ProjectSidebar({
           {collapsed ? ">|" : "|<"}
         </button>
       </div>
+
+      {collapsed ? (
+        <nav aria-label="ビュー切替" className="ouchi-side-nav-rail">
+          {navItems.map(({ view, label, Icon }) => (
+            <button
+              aria-label={label}
+              aria-pressed={view === activeView}
+              className={view === activeView ? "is-active" : ""}
+              key={view}
+              onClick={() => onNavigate(view)}
+              title={label}
+              type="button"
+            >
+              <Icon size={18} />
+            </button>
+          ))}
+        </nav>
+      ) : (
+        <nav aria-label="ビュー切替" className="ouchi-side-nav">
+          {navItems.map(({ view, label, Icon }) => (
+            <button
+              aria-current={view === activeView ? "page" : undefined}
+              className={view === activeView ? "is-active" : ""}
+              key={view}
+              onClick={() => onNavigate(view)}
+              type="button"
+            >
+              <Icon size={18} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {!collapsed && (
+        <div className="ouchi-project-section-label">プロジェクト</div>
+      )}
 
       {collapsed ? (
         <div className="ouchi-project-rail">

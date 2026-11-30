@@ -47,6 +47,8 @@ export function DeviceEntityDialog({
   onClose,
   onSave,
   saveDisabled = false,
+  initialInterfaces,
+  highlightInterfaceId,
 }: EntityFormProps<PortalDevice>) {
   const draftDeviceId = useRef(editing?.id ?? generateId("device"));
   const [name, setName] = useState(editing?.name ?? "");
@@ -54,7 +56,13 @@ export function DeviceEntityDialog({
   const [category, setCategory] = useState<PortalDeviceCategory>(
     editing?.category ?? "physical",
   );
+  const [sortOrder, setSortOrder] = useState(
+    editing?.sortOrder !== undefined ? String(editing.sortOrder) : "",
+  );
   const [interfaces, setInterfaces] = useState<PortalInterface[]>(() => {
+    if (initialInterfaces && initialInterfaces.length > 0) {
+      return initialInterfaces;
+    }
     const existing = data.interfaces.filter(
       (iface) => iface.deviceId === editing?.id,
     );
@@ -120,6 +128,8 @@ export function DeviceEntityDialog({
           : editing?.meterEnabled ?? false,
       // SSH接続情報は将来機能のためUIを持たない。保存時は既存値を保持する。
       ssh: editing?.ssh,
+      sortOrder:
+        sortOrder.trim() === "" ? undefined : Number(sortOrder),
     };
 
     const issues = validateDeviceInput(
@@ -246,6 +256,32 @@ export function DeviceEntityDialog({
         </small>
       </label>
 
+      <label className="ouchi-field">
+        <span>表示順</span>
+        <input
+          aria-describedby={
+            errors.sortOrder || errors["devices[0].sortOrder"]
+              ? "device-sort-order-error"
+              : "device-sort-order-hint"
+          }
+          aria-invalid={Boolean(
+            errors.sortOrder || errors["devices[0].sortOrder"],
+          )}
+          inputMode="numeric"
+          min={0}
+          onChange={(event) => setSortOrder(event.target.value)}
+          placeholder="例: 10"
+          type="number"
+          value={sortOrder}
+        />
+        <small id="device-sort-order-hint">
+          小さいほど上に表示されます。同値のときは名前順です。
+        </small>
+        <FieldError id="device-sort-order-error">
+          {errors.sortOrder || errors["devices[0].sortOrder"]}
+        </FieldError>
+      </label>
+
       <section className="ouchi-form-section">
         <header>
           <div>
@@ -264,10 +300,20 @@ export function DeviceEntityDialog({
         </header>
         <div className="ouchi-editor-stack">
           {interfaces.map((iface, index) => (
-            <div className="ouchi-editor-row" key={iface.id}>
+            <div
+              className={`ouchi-editor-row${
+                iface.id === highlightInterfaceId ? " is-highlight" : ""
+              }`}
+              key={iface.id}
+            >
               <div className="ouchi-form-grid">
                 <label className="ouchi-field">
-                  <span>インターフェース名 {index + 1}</span>
+                  <span>
+                    インターフェース名 {index + 1}
+                    {iface.id === highlightInterfaceId && (
+                      <span className="ouchi-ipam-badge">IPアドレス管理から追加</span>
+                    )}
+                  </span>
                   <input
                     aria-label={`インターフェース名 ${index + 1}`}
                     onChange={(event) =>

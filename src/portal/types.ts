@@ -1,7 +1,7 @@
 export type PortalStatus = "up" | "down" | "maintenance";
 
 
-export type PortalServiceScheme = "http" | "https" | "none";
+export type PortalServiceScheme = "http" | "https" | "none" | "ssh" | "rdp";
 
 export type PortalServiceProtocol = "tcp" | "udp";
 
@@ -51,7 +51,7 @@ export type PortalGenericIconKey =
 
 export type PortalIconKey = PortalLegacyPresetIconKey;
 
-export type PortalIconKind = "url" | "unset";
+export type PortalIconKind = "url" | "iconify" | "unset";
 
 /**
  * A service icon is an explicit HTTP(S) image URL, or unset (null),
@@ -60,7 +60,7 @@ export type PortalIconKind = "url" | "unset";
  * values normalize to the corresponding jsDelivr SVG URL; the
  * retired `favicon` reference also normalizes to unset.
  */
-export type PortalIconReference = `url:${string}`;
+export type PortalIconReference = `url:${string}` | `iconify:${string}`;
 
 export interface PortalNetwork {
   projectId?: string;
@@ -90,6 +90,7 @@ export interface PortalDevice {
   name: string;
   petname?: string;
   properties?: PortalProperties;
+  sortOrder?: number;
   category: PortalDeviceCategory;
   meterEnabled?: boolean;
   note?: string;
@@ -123,6 +124,7 @@ export interface PortalRelationName {
   lineStart: PortalLineEndpointShape;
   lineEnd: PortalLineEndpointShape;
   relationCount: number;
+  sortOrder?: number;
 }
 
 export interface PortalRelation {
@@ -154,12 +156,14 @@ export interface PortalService {
   petname?: string;
   description?: string;
   properties?: PortalProperties;
+  sortOrder?: number;
   scheme: PortalServiceScheme;
   port: number;
   protocol: PortalServiceProtocol;
   topPath: string;
   monitorPath: string;
   serviceUrl?: string;
+  username?: string;
   iconKey: PortalIconReference | null;
   enabled: boolean;
   url?: string | null;
@@ -278,6 +282,7 @@ export interface PortalApiDevice {
   sshPort: number | null;
   meterEnabled: boolean;
   note: string | null;
+  sortOrder: number;
   interfaces: PortalApiInterface[];
 }
 
@@ -289,6 +294,7 @@ export interface PortalApiRelationName {
   lineStart: PortalLineEndpointShape;
   lineEnd: PortalLineEndpointShape;
   relationCount: number;
+  sortOrder: number;
 }
 
 export interface PortalApiRelation {
@@ -332,8 +338,10 @@ export interface PortalApiService {
   topPath: string | null;
   monitorPath: string | null;
   serviceUrl: string | null;
+  username: string | null;
   iconKey: PortalIconReference | null;
   enabled: boolean;
+  sortOrder: number;
   url: string | null;
   monitorUrl: string | null;
   status?: PortalStatus;
@@ -370,6 +378,7 @@ export interface PortalNetworkInput {
   note?: string | null;
   properties?: PortalProperties;
   dhcpRanges?: PortalDhcpRange[];
+  sortOrder?: number;
 }
 
 export interface PortalDeviceInput {
@@ -382,6 +391,7 @@ export interface PortalDeviceInput {
   sshPort?: number | null;
   meterEnabled: boolean;
   note?: string | null;
+  sortOrder?: number;
 }
 
 export interface PortalInterfaceInput {
@@ -414,6 +424,7 @@ export interface PortalRelationNameInput {
   color: string;
   lineStart?: PortalLineEndpointShape;
   lineEnd?: PortalLineEndpointShape;
+  sortOrder?: number;
 }
 
 export interface PortalServiceInput {
@@ -429,8 +440,10 @@ export interface PortalServiceInput {
   topPath?: string | null;
   monitorPath?: string | null;
   serviceUrl?: string | null;
+  username?: string | null;
   iconKey?: PortalIconReference | null;
   enabled: boolean;
+  sortOrder?: number;
 }
 
 export const PORTAL_STATUSES: PortalStatus[] = [
@@ -443,6 +456,8 @@ export const PORTAL_SERVICE_SCHEMES: PortalServiceScheme[] = [
   "http",
   "https",
   "none",
+  "ssh",
+  "rdp",
 ];
 
 export const PORTAL_DEVICE_CATEGORIES: PortalDeviceCategory[] = [

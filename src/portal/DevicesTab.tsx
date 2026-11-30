@@ -1,3 +1,4 @@
+import { sortDevicesForDisplay } from "./displayOrder";
 import { ManageTable, type ManageTableColumn } from "./ManageTable";
 import {
   DEVICE_CATEGORY_LABELS,
@@ -14,6 +15,7 @@ interface DevicesTabProps {
 }
 
 const columns: ManageTableColumn[] = [
+  { key: "sortOrder", label: "表示順", numeric: true },
   { key: "name", label: "名前" },
   { key: "hostname", label: "ホスト名" },
   { key: "ip", label: "IP" },
@@ -29,7 +31,7 @@ export function DevicesTab({
   saveDisabled = false,
 }: DevicesTabProps) {
   const addDisabled = data.networks.length === 0;
-  const rows = data.devices.map((device) => {
+  const rows = sortDevicesForDisplay(data.devices).map((device) => {
     const deviceInterfaces = data.interfaces.filter(
       (iface) => iface.deviceId === device.id,
     );
@@ -37,6 +39,7 @@ export function DevicesTab({
     return {
       id: device.id,
       cells: {
+        sortOrder: device.sortOrder ?? "—",
         name: displayName,
         hostname: device.name,
         ip:

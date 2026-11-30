@@ -1,0 +1,199 @@
+import { useMemo } from "react";
+import "./styles/launcher-view.css";
+import { ServiceIcon } from "./icons";
+import { sortNetworksForDisplay } from "./networkOrder";
+import { deviceName, serviceName } from "./portalPresentation";
+import { buildRdpFile, downloadRdpFile } from "./urls";
+import type { PortalDataV2, PortalService } from "./types";
+
+interface LauncherViewProps {
+  data: PortalDataV2;
+  /** Read-only demo: tiles show the demo notice instead of opening. */
+  demoMode?: boolean;
+  onDemoServiceClick?: () => void;
+  allowRemoteIcons?: boolean;
+}
+
+interface LauncherGroup {
+  key: string;
+  name?: string;
+  accent?: string;
+  services: PortalService[];
+}
+
+/**
+ * The launcher: the services that can actually be opened or
+ * connected to — web (http/https) and SSH links, plus RDP services
+ * whose tile downloads an .rdp file — grouped by network. These are
+ * the maintenance access paths, so SSH/RDP belong here too.
+ * Networks without such a service do not appear. Each tile shows
+ * the service name, the owning device and the URL or target.
+ */
+export function LauncherView({
+  data,
+  demoMode = false,
+  onDemoServiceClick,
+  allowRemoteIcons = true,
+}: LauncherViewProps) {
+  const groups = useMemo<LauncherGroup[]>(() => {
+    const ifaceById = new Map(
+      data.interfaces.map((iface) => [iface.id, iface]),
+    );
+    const clickable = data.services.filter((service) => {
+      if (
+        service.scheme === "http" ||
+        service.scheme === "https" ||
+        service.scheme === "ssh"
+      ) {
+        return Boolean(service.url);
+      }
+      if (service.scheme === "rdp") {
+        const iface = ifaceById.get(service.interfaceId);
+        return iface ? buildRdpFile(service, iface) !== null : false;
+      }
+      return false;
+    });
+    const byNetwork = new Map<string, PortalService[]>();
+    const noNetwork: PortalService[] = [];
+    for (const service of clickable) {
+      const networkId = ifaceById.get(service.interfaceId)?.networkId;
+      if (networkId) {
+        const list = byNetwork.get(networkId) ?? [];
+        list.push(service);
+        byNetwork.set(networkId, list);
+      } else {
+        noNetwork.push(service);
+      }
+    }
+    const result: LauncherGroup[] = [];
+    for (const network of sortNetworksForDisplay(data.networks)) {
+      const services = byNetwork.get(network.id);
+      if (services && services.length > 0) {
+        result.push({
+          key: network.id,
+          name: network.name,
+          accent: network.accent,
+          services,
+        });
+      }
+    }
+    if (noNetwork.length > 0) {
+      result.push({ key: "__none__", services: noNetwork });
+    }
+    return result;
+  }, [data]);
+
+  const deviceNameFor = (service: PortalService): string => {
+    const iface = data.interfaces.find(
+      (item) => item.id === service.interfaceId,
+    );
+    const device = iface
+      ? data.devices.find((item) => item.id === iface.deviceId)
+      : undefined;
+    return device ? deviceName(device) : "";
+  };
+
+  const total = groups.reduce((sum, group) => sum + group.services.length, 0);
+
+  return (
+    <div className="ouchi-launcher-view">
+      <header className="ouchi-launcher-header">
+        <h1>ランチャー</h1>
+      </header>
+
+      <div className="ouchi-launcher-body">
+        {total === 0 ? (
+          <p className="ouchi-launcher-empty">
+            クリックで開けるサービスはまだ登録されていません。
+          </p>
+        ) : (
+          groups.map((group) => (
+            <section className="ouchi-launcher-group" key={group.key}>
+              {group.name && (
+                <h2 className="ouchi-launcher-group-title">
+                  <span
+                    aria-hidden="true"
+                    className="ouchi-launcher-group-bar"
+                    style={{ background: group.accent }}
+                  />
+                  {group.name}
+                  <span className="ouchi-launcher-group-count">
+                    {group.services.length} 件
+                  </span>
+                </h2>
+              )}
+              <div className="ouchi-launcher-grid">
+                {group.services.map((service) => {
+                  const name = serviceName(service);
+                  const url = service.url ?? "";
+                  const iface = data.interfaces.find(
+                    (item) => item.id === service.interfaceId,
+                  );
+                  const rdpFile =
+                    service.scheme === "rdp" && iface
+                      ? buildRdpFile(service, iface)
+                      : null;
+                  const targetLabel = rdpFile
+                    ? `${service.username ? `${service.username}@` : ""}${iface?.ip}:${service.port}`
+                    : url;
+                  const content = (
+                    <>
+                      <span className="ouchi-launcher-icon">
+                        <ServiceIcon
+                          allowRemoteAssets={allowRemoteIcons}
+                          iconKey={service.iconKey}
+                          serviceUrl={url}
+                          size={42}
+                        />
+                      </span>
+                      <span className="ouchi-launcher-name">{name}</span>
+                      <span className="ouchi-launcher-device">
+                        {deviceNameFor(service)}
+                      </span>
+                      <span className="ouchi-launcher-url">{targetLabel}</span>
+                    </>
+                  );
+                  if (demoMode) {
+                    return (
+                      <button
+                        className="ouchi-launcher-tile"
+                        key={service.id}
+                        onClick={onDemoServiceClick}
+                        type="button"
+                      >
+                        {content}
+                      </button>
+                    );
+                  }
+                  if (rdpFile) {
+                    return (
+                      <button
+                        className="ouchi-launcher-tile"
+                        key={service.id}
+                        onClick={() => downloadRdpFile(rdpFile)}
+                        type="button"
+                      >
+                        {content}
+                      </button>
+                    );
+                  }
+                  return (
+                    <a
+                      className="ouchi-launcher-tile"
+                      href={url}
+                      key={service.id}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      {content}
+                    </a>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}

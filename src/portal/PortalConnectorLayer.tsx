@@ -4,7 +4,6 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent,
-  type RefObject,
 } from "react";
 import {
   expandConnectorRect,
@@ -72,14 +71,14 @@ interface PortalConnectorHandlers {
 }
 
 export function usePortalConnectors({
-  canvasRef,
+  canvas,
   data,
   layoutMode,
   relationModes,
   selectedDeviceId,
   selectedServiceId,
 }: {
-  canvasRef: RefObject<HTMLDivElement | null>;
+  canvas: HTMLDivElement | null;
   data: PortalDataV2;
   layoutMode: string;
   relationModes?: RelationDisplayModes;
@@ -93,7 +92,6 @@ export function usePortalConnectors({
     useState<ConnectorTooltip>();
 
   useLayoutEffect(() => {
-    const canvas = canvasRef.current;
     if (!canvas) {
       setRelationConnectors([]);
       return;
@@ -475,7 +473,7 @@ export function usePortalConnectors({
       window.removeEventListener("scroll", scheduleUpdate, true);
     };
   }, [
-    canvasRef,
+    canvas,
     data,
     layoutMode,
     relationModes,
@@ -487,7 +485,7 @@ export function usePortalConnectors({
     event: PointerEvent<SVGGElement>,
     connector: RelationConnector,
   ) {
-    const canvasRect = canvasRef.current?.getBoundingClientRect();
+    const canvasRect = canvas?.getBoundingClientRect();
     if (!canvasRect) {
       return;
     }

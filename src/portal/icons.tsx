@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { parseIconReference } from "./iconCatalog";
+import { iconifyIconUrl, parseIconReference } from "./iconCatalog";
 import { GenericServiceMark } from "./genericIcons";
 import type {
   PortalGenericIconKey,
@@ -46,6 +46,25 @@ export function GridIcon(props: IconProps) {
   );
 }
 
+export function MapIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path
+        d="M9 4.5 3.5 6.3v13.2L9 17.7l6 1.8 5.5-1.8V4.5L15 6.3 9 4.5Z"
+        stroke="currentColor"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+      <path
+        d="M9 4.5v13.2M15 6.3v13.2"
+        stroke="currentColor"
+        strokeWidth="2"
+      />
+      <circle cx="12" cy="10.8" r="1.7" fill="currentColor" />
+    </SvgBase>
+  );
+}
+
 export function ListIcon(props: IconProps) {
   return (
     <SvgBase {...props}>
@@ -74,6 +93,95 @@ export function SettingsIcon(props: IconProps) {
       <circle cx="16" cy="7" r="2" fill="white" stroke="currentColor" strokeWidth="2" />
       <circle cx="8" cy="17" r="2" fill="white" stroke="currentColor" strokeWidth="2" />
       <circle cx="10" cy="12" r="2" fill="white" stroke="currentColor" strokeWidth="2" />
+    </SvgBase>
+  );
+}
+
+export function LauncherIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path
+        d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+      <path
+        d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+      <path
+        d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+      <path
+        d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+    </SvgBase>
+  );
+}
+
+export function MemoIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect
+        x="5"
+        y="3.5"
+        width="12"
+        height="17"
+        rx="2"
+        stroke="currentColor"
+        strokeWidth="2"
+      />
+      <path
+        d="M8.3 8h5.4M8.3 11.5h3.4"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2"
+      />
+      <g transform="translate(10.4 10.4) scale(0.52)">
+        <path
+          d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"
+          fill="white"
+          stroke="currentColor"
+          strokeLinejoin="round"
+          strokeWidth="3.4"
+        />
+        <path
+          d="m15 5 4 4"
+          stroke="currentColor"
+          strokeWidth="3.4"
+        />
+      </g>
+    </SvgBase>
+  );
+}
+
+export function IpamIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <text
+        x="12"
+        y="17.4"
+        fill="currentColor"
+        fontSize="15"
+        fontWeight="800"
+        letterSpacing="-0.2"
+        textAnchor="middle"
+      >
+        IP
+      </text>
     </SvgBase>
   );
 }
@@ -188,7 +296,12 @@ export function ServiceIcon({
   serviceUrl?: string;
 }) {
   const parsed = parseIconReference(iconKey);
-  const source = parsed.kind === "url" ? parsed.id : undefined;
+  const source =
+    parsed.kind === "url"
+      ? parsed.id
+      : parsed.kind === "iconify"
+        ? (iconifyIconUrl(parsed.id) ?? undefined)
+        : undefined;
   const remoteAllowed = allowRemoteAssets && Boolean(source);
   const mark =
     remoteAllowed && source ? (

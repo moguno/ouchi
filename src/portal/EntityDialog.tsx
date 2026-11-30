@@ -8,7 +8,7 @@ import type {
   EntitySaveHandler,
   FirstFieldRef,
 } from "./entityDialogTypes";
-import type { PortalDataV2 } from "./types";
+import type { PortalDataV2, PortalInterface } from "./types";
 
 export { ConfirmDialog } from "./ConfirmDialog";
 export type {
@@ -23,6 +23,10 @@ interface EntityDialogProps {
   onClose: () => void;
   onSave: EntitySaveHandler;
   saveDisabled?: boolean;
+  /** Device form only: initial interface rows (IPAM pre-add). */
+  initialInterfaces?: PortalInterface[];
+  /** Device form only: interface row to mark as newly added. */
+  highlightInterfaceId?: string;
 }
 
 const KIND_LABELS: Record<EntityKind, string> = {
@@ -38,6 +42,8 @@ export function EntityDialog({
   onClose,
   onSave,
   saveDisabled = false,
+  initialInterfaces,
+  highlightInterfaceId,
 }: EntityDialogProps) {
   const firstFieldRef = useRef<HTMLInputElement | HTMLSelectElement>(null);
   const sharedProps = {
@@ -69,6 +75,8 @@ export function EntityDialog({
           editing={data.devices.find(
             (device) => device.id === editingId,
           )}
+          highlightInterfaceId={highlightInterfaceId}
+          initialInterfaces={initialInterfaces}
         />
       )}
       {kind === "service" && (

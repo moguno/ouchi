@@ -56,6 +56,9 @@ export function ServiceEntityDialog({
     editing ? editing.iconKey : null,
   );
   const [enabled, setEnabled] = useState(editing?.enabled ?? true);
+  const [sortOrder, setSortOrder] = useState(
+    editing?.sortOrder !== undefined ? String(editing.sortOrder) : "",
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formIssues, setFormIssues] = useState<ValidationIssue[]>([]);
 
@@ -75,8 +78,12 @@ export function ServiceEntityDialog({
       topPath: topPath.trim(),
       monitorPath: monitorPath.trim(),
       serviceUrl: serviceUrl.trim() || undefined,
+      // ユーザー名はトップダイアログが所有する。保存時は既存値を保持する。
+      username: editing?.username,
       iconKey,
       enabled,
+      sortOrder:
+        sortOrder.trim() === "" ? undefined : Number(sortOrder),
     };
     const issues = validateServiceInput(input, data);
     if (issues.length > 0) {
@@ -101,8 +108,11 @@ export function ServiceEntityDialog({
       topPath: topPath.trim(),
       monitorPath: monitorPath.trim(),
       serviceUrl: serviceUrl.trim() || undefined,
+      username: editing?.username,
       iconKey,
       enabled,
+      sortOrder:
+        sortOrder.trim() === "" ? undefined : Number(sortOrder),
     });
   }
 
@@ -178,6 +188,29 @@ export function ServiceEntityDialog({
         </FieldError>
       </label>
 
+      <label className="ouchi-field">
+        <span>表示順</span>
+        <input
+          aria-describedby={
+            errors.sortOrder
+              ? "service-sort-order-error"
+              : "service-sort-order-hint"
+          }
+          aria-invalid={Boolean(errors.sortOrder)}
+          inputMode="numeric"
+          min={0}
+          onChange={(event) => setSortOrder(event.target.value)}
+          placeholder="例: 10"
+          type="number"
+          value={sortOrder}
+        />
+        <small id="service-sort-order-hint">
+          小さいほど上に表示されます。同値のときは名前順です。
+        </small>
+        <FieldError id="service-sort-order-error">
+          {errors.sortOrder}
+        </FieldError>
+      </label>
 
       <div className="ouchi-form-grid">
         <label className="ouchi-checkbox-field">

@@ -331,6 +331,30 @@ export function createApp(
         );
   });
 
+  app.post("/api/projects/:id/renumber-display-order", async (context) => {
+    const id = parseId(context.req.param("id"));
+    if (!id) {
+      return context.json({ error: "IDが不正です" }, 400);
+    }
+    const input = await jsonBody(context);
+    const step = (input as { step?: unknown })?.step;
+    if (
+      typeof step !== "number" ||
+      !Number.isInteger(step) ||
+      step < 1 ||
+      step > 1000
+    ) {
+      return context.json(
+        { error: "間隔は1〜1000の整数で指定してください" },
+        400,
+      );
+    }
+    const counts = database.renumberDisplayOrder(id, step);
+    return counts
+      ? context.json({ step, counts })
+      : context.json({ error: "プロジェクトが見つかりません" }, 404);
+  });
+
   app.put("/api/networks/:id", async (context) => {
     const id = parseId(context.req.param("id"));
     if (!id) {

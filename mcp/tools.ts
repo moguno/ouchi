@@ -119,6 +119,12 @@ const projectInputProperties = {
   },
 };
 
+const sortOrderProperty = {
+  type: ["integer", "null"],
+  description:
+    "表示順（0以上の整数、小さいほど上位。同値のときは名前順）。作成時に省略すると末尾（最大値+10）、更新時に省略すると既存値を保持します。",
+};
+
 const networkInputProperties = {
   projectId: projectIdProperty,
   name: { type: "string" },
@@ -126,6 +132,7 @@ const networkInputProperties = {
   accent: { type: "string" },
   note: { type: ["string", "null"] },
   properties: propertiesSchema,
+  sortOrder: sortOrderProperty,
 };
 
 const deviceInputProperties = {
@@ -141,6 +148,7 @@ const deviceInputProperties = {
   meterEnabled: { type: "boolean" },
   note: { type: ["string", "null"] },
   properties: propertiesSchema,
+  sortOrder: sortOrderProperty,
 };
 
 const interfaceInputProperties = {
@@ -175,10 +183,18 @@ const serviceInputProperties = {
   scheme: {
     type: "string",
     description:
-      "http / https / none のいずれかを文字列で指定します（null は不可）。" +
+      "http / https / none / ssh / rdp のいずれかを文字列で指定します（null は不可）。" +
       "none は「リンクなし」で、URL を生成しない表示専用のタイルになります。" +
-      "DB や SSH など Web でないサービスには none を使ってください。" +
-      "none の場合、serviceUrl / topPath / monitorPath は無効になるので null にしてください。",
+      "DB など接続リンクが要らないサービスには none を使ってください。" +
+      "ssh は ssh://ユーザー名@IP:ポート の接続リンクを生成します（username を使います）。" +
+      "rdp はタイルのクリックで .rdp ファイルをダウンロードするリモートデスクトップ接続です（username を使います）。" +
+      "none の場合、serviceUrl / topPath / monitorPath は無効になるので null にしてください。" +
+      "ssh / rdp の場合、topPath / monitorPath / serviceUrl は無効です。監視 URL は http / https のときだけ生成されます。",
+  },
+  username: {
+    type: ["string", "null"],
+    description:
+      "scheme が ssh / rdp のときの接続ユーザー名（任意）。ssh では URL に、rdp では .rdp ファイルに入ります。空欄（null）ならクライアント側の既定ユーザーで接続します。他の scheme では無効です。",
   },
   topPath: {
     type: ["string", "null"],
@@ -198,6 +214,7 @@ const serviceInputProperties = {
   iconKey: { type: ["string", "null"] },
   properties: propertiesSchema,
   enabled: { type: "boolean" },
+  sortOrder: sortOrderProperty,
 };
 
 const relationInputProperties = {
@@ -224,6 +241,7 @@ const relationNameInputProperties = {
   projectId: projectIdProperty,
   name: { type: "string" },
   color: { type: "string" },
+  sortOrder: sortOrderProperty,
   lineStart: {
     type: "string",
     description: "始点の形: none / arrow / circle / square / diamond",
@@ -742,7 +760,7 @@ const TOOLS: McpTool[] = [
       "network",
       "ネットワーク",
       networkInputProperties,
-      ["name", "cidr", "accent", "note"],
+      ["name", "cidr", "accent", "note", "sortOrder"],
     ),
     updateHandler((client, id, body) => client.updateNetwork(id, body), networkBody),
   ),
@@ -780,6 +798,7 @@ const TOOLS: McpTool[] = [
         "sshPort",
         "meterEnabled",
         "note",
+        "sortOrder",
       ],
     ),
     updateHandler((client, id, body) => client.updateDevice(id, body), deviceBody),
@@ -864,8 +883,10 @@ const TOOLS: McpTool[] = [
         "topPath",
         "monitorPath",
         "serviceUrl",
+        "username",
         "iconKey",
         "enabled",
+        "sortOrder",
       ],
     ),
     updateHandler((client, id, body) => client.updateService(id, body), serviceBody),
@@ -896,7 +917,7 @@ const TOOLS: McpTool[] = [
       "relation_name",
       "関係名",
       relationNameInputProperties,
-      ["name", "color"],
+      ["name", "color", "sortOrder"],
     ),
     updateHandler((client, id, body) => client.updateRelationName(id, body), relationNameBody),
   ),
@@ -1267,6 +1288,7 @@ function networkBody(args: ToolArguments): PortalNetworkInput {
     cidr: args.cidr as string | null | undefined,
     accent: stringArgument(args, "accent"),
     note: args.note as string | null | undefined,
+    sortOrder: args.sortOrder as number | undefined,
     ...(Object.hasOwn(args, "properties")
       ? {
           properties:
@@ -1287,6 +1309,7 @@ function deviceBody(args: ToolArguments): PortalDeviceInput {
     sshPort: args.sshPort as number | null | undefined,
     meterEnabled: args.meterEnabled as boolean,
     note: args.note as string | null | undefined,
+    sortOrder: args.sortOrder as number | undefined,
     ...(Object.hasOwn(args, "properties")
       ? {
           properties:
@@ -1327,6 +1350,7 @@ function serviceBody(args: ToolArguments): PortalServiceInput {
     topPath: args.topPath as string | null | undefined,
     monitorPath: args.monitorPath as string | null | undefined,
     serviceUrl: args.serviceUrl as string | null | undefined,
+    username: args.username as string | null | undefined,
     iconKey:
       args.iconKey as PortalServiceInput["iconKey"],
     ...(Object.hasOwn(args, "properties")
@@ -1336,6 +1360,7 @@ function serviceBody(args: ToolArguments): PortalServiceInput {
         }
       : {}),
     enabled: args.enabled as boolean,
+    sortOrder: args.sortOrder as number | undefined,
   };
 }
 
@@ -1383,6 +1408,7 @@ function relationNameBody(args: ToolArguments): PortalRelationNameInput {
     color: stringArgument(args, "color"),
     lineStart: args.lineStart as PortalRelationNameInput["lineStart"],
     lineEnd: args.lineEnd as PortalRelationNameInput["lineEnd"],
+    sortOrder: args.sortOrder as number | undefined,
   };
 }
 

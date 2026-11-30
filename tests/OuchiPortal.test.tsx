@@ -222,6 +222,7 @@ const apiData: PortalApiData = {
     sshPort: device.ssh?.port ?? null,
     meterEnabled: device.meterEnabled ?? false,
     note: null,
+    sortOrder: (index + 1) * 10,
     interfaces: portalData.interfaces
       .filter((iface) => iface.deviceId === device.id)
       .map((iface) => ({
@@ -249,8 +250,10 @@ const apiData: PortalApiData = {
     topPath: item.topPath,
     monitorPath: item.monitorPath,
     serviceUrl: item.serviceUrl ?? null,
+    username: item.username ?? null,
     iconKey: item.iconKey,
     enabled: item.enabled,
+    sortOrder: (index + 1) * 10,
     url: item.url ?? null,
     monitorUrl: item.monitorUrl ?? null,
   })),
@@ -262,6 +265,7 @@ const apiData: PortalApiData = {
     lineStart: relationName.lineStart,
     lineEnd: relationName.lineEnd,
     relationCount: relationName.relationCount,
+    sortOrder: (index + 1) * 10,
   })),
   relations: portalData.relations.map((relation, index) => ({
     id: index + 1,
@@ -418,6 +422,36 @@ describe("OuchiPortal", () => {
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
   });
 
+  it("opens the launcher from the sidebar nav and returns to the board", async () => {
+    const user = userEvent.setup();
+    render(<OuchiPortal data={portalData} />);
+
+    await user.click(screen.getByRole("button", { name: "ランチャー" }));
+    expect(
+      screen.getByRole("heading", { name: "ランチャー" }),
+    ).toBeVisible();
+    // Grouped by network; the OCI network has no clickable service
+    // and stays hidden.
+    expect(screen.getByRole("heading", { name: /おうちLAN/ })).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: /インターネット/ }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: /OCIネットワーク/ }),
+    ).not.toBeInTheDocument();
+    const tile = screen.getByRole("link", { name: /おうちGit/ });
+    expect(tile).toHaveAttribute("href", "http://192.168.0.19:3000/");
+    expect(tile.textContent).toContain("nanopi-r2s");
+
+    await user.click(screen.getByRole("button", { name: "地図" }));
+    expect(
+      screen.queryByRole("heading", { name: "ランチャー" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "アイコン表示" }),
+    ).toBeVisible();
+  });
+
   it("scrolls to the top from the built-in title home buttons", async () => {
     const user = userEvent.setup();
     const scrollTo = vi.fn();
@@ -456,6 +490,10 @@ describe("OuchiPortal", () => {
     expect(
       within(view).getByRole("heading", { name: "ネットワーク" }),
     ).toBeVisible();
+    // The display-order column leads every management table.
+    expect(
+      within(view).getAllByRole("columnheader")[0],
+    ).toHaveTextContent("表示順");
 
     await user.click(within(view).getByRole("tab", { name: /デバイス/ }));
     expect(
@@ -481,6 +519,67 @@ describe("OuchiPortal", () => {
         name: "ポータルのタイトル",
       }),
     ).toBeVisible();
+
+    await user.click(within(view).getByRole("tab", { name: "ユーティリティ" }));
+    expect(
+      within(view).getByRole("heading", { name: "表示順の振りなおし" }),
+    ).toBeVisible();
+  });
+
+  it("renumbers the display order from the utility tab", async () => {
+    const user = userEvent.setup();
+    const renumberCalls: Array<{ url: string; body: string }> = [];
+    const fetchMock = vi.fn(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (
+          url.includes("/renumber-display-order") &&
+          init?.method === "POST"
+        ) {
+          renumberCalls.push({ url, body: String(init.body) });
+          return jsonResponse({
+            step: 10,
+            counts: { networks: 3, devices: 18, services: 14, relationNames: 6 },
+          });
+        }
+        return jsonResponse(apiData);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<OuchiPortal />);
+    await screen.findByText("nanopi-r2s");
+    await user.click(screen.getByRole("button", { name: "管理" }));
+    const view = screen.getByRole("region", { name: "ポータルを管理" });
+    await user.click(
+      within(view).getByRole("tab", { name: "ユーティリティ" }),
+    );
+
+    const stepInput = within(view).getByLabelText("間隔");
+    await user.clear(stepInput);
+    await user.type(stepInput, "10");
+    await user.click(
+      within(view).getByRole("button", { name: "表示順を振りなおす" }),
+    );
+
+    const dialog = screen.getByRole("dialog", {
+      name: "表示順を振りなおす",
+    });
+    expect(
+      within(dialog).getByText(/以下の表示順を10刻みで振りなおします/),
+    ).toBeVisible();
+    await user.click(
+      within(dialog).getByRole("button", { name: "振りなおす" }),
+    );
+
+    expect(
+      await screen.findByText("表示順を振りなおしました。"),
+    ).toBeVisible();
+    expect(renumberCalls).toHaveLength(1);
+    expect(renumberCalls[0].url).toContain(
+      "/api/projects/1/renumber-display-order",
+    );
+    expect(JSON.parse(renumberCalls[0].body)).toEqual({ step: 10 });
   });
 
   it("keeps demo dialogs editable but disables every save action except export", async () => {
@@ -564,7 +663,7 @@ describe("OuchiPortal", () => {
       name: "ホームダッシュボードのアイコン",
     });
     expect(
-      within(dialog).getByRole("radio", { name: /未設定/ }),
+      within(dialog).getByRole("textbox", { name: "アイコン" }),
     ).toBeEnabled();
     expect(
       within(dialog).getByRole("button", { name: "保存" }),
@@ -1984,7 +2083,7 @@ describe("OuchiPortal", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("switches to a full-screen five-tab management view and preserves portal state", async () => {
+  it("switches to a full-screen six-tab management view and preserves portal state", async () => {
     const user = userEvent.setup();
     const { container } = render(<OuchiPortal data={portalData} />);
 
@@ -2009,6 +2108,7 @@ describe("OuchiPortal", () => {
       "サービス (2)",
       "関係",
       "共通設定",
+      "ユーティリティ",
     ]);
     expect(
       within(view).getByRole("tab", { name: /ネットワーク/ }),
@@ -2026,7 +2126,7 @@ describe("OuchiPortal", () => {
       within(deviceTable)
         .getAllByRole("columnheader")
         .map((header) => header.textContent),
-    ).toEqual(["名前", "ホスト名", "IP", "カテゴリ", "操作"]);
+    ).toEqual(["表示順", "名前", "ホスト名", "IP", "カテゴリ", "操作"]);
     expect(
       within(deviceTable).queryByRole("columnheader", { name: "サービス" }),
     ).not.toBeInTheDocument();
@@ -2042,9 +2142,7 @@ describe("OuchiPortal", () => {
       }),
     ).toBeVisible();
 
-    await user.click(
-      screen.getByRole("button", { name: "ポータルに戻る" }),
-    );
+    await user.click(screen.getByRole("button", { name: "地図" }));
     expect(container.querySelector('[data-device-id="2"]')).toHaveClass(
       "ouchi-device-card--selected",
     );
@@ -2134,10 +2232,13 @@ describe("OuchiPortal", () => {
       .getByText("おうちGit", { exact: true })
       .closest("tr") as HTMLElement;
     const giteaCells = within(giteaRow).getAllByRole("cell");
-    expect(giteaCells[1]).toHaveTextContent(/^gitea$/);
-    expect(giteaCells[2]).toHaveTextContent(/^nanopi-r2s$/);
-    expect(giteaCells[2]).not.toHaveTextContent("192.168.0.19");
-    expect(giteaCells[3]).toHaveTextContent("http://192.168.0.19:3000/");
+    // The display-order column leads the table; YAML-loaded data
+    // carries no stored order, so the cell shows a dash.
+    expect(giteaCells[0]).toHaveTextContent(/^—$/);
+    expect(giteaCells[2]).toHaveTextContent(/^gitea$/);
+    expect(giteaCells[3]).toHaveTextContent(/^nanopi-r2s$/);
+    expect(giteaCells[3]).not.toHaveTextContent("192.168.0.19");
+    expect(giteaCells[4]).toHaveTextContent("http://192.168.0.19:3000/");
 
     const serviceRow = within(view)
       .getByText("Notion", { exact: true })
@@ -2150,7 +2251,7 @@ describe("OuchiPortal", () => {
     const dialog = screen.getByRole("dialog", { name: "Notionのアイコン" });
     expect(
       dialog.querySelector(
-        ".ouchi-icon-picker-current .ouchi-service-mark--url",
+        ".ouchi-icon-field-preview .ouchi-service-mark--url",
       ),
     ).toBeInTheDocument();
   });
@@ -2225,7 +2326,7 @@ describe("OuchiPortal", () => {
     expect(
       screen.getByText("ポータルタイトルを保存しました。"),
     ).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "ポータルに戻る" }));
+    await user.click(screen.getByRole("button", { name: "地図" }));
     expect(
       await screen.findByRole("heading", { name: "我が家のポータル" }),
     ).toBeVisible();
@@ -2375,10 +2476,9 @@ describe("OuchiPortal", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "おうちGitのアイコン" });
 
-    await user.click(
-      within(dialog).getByRole("radio", { name: /未設定/ }),
+    await user.clear(
+      within(dialog).getByRole("textbox", { name: "アイコン" }),
     );
-    expect(within(dialog).getByText("選択中: 未設定")).toBeVisible();
     await user.click(
       within(dialog).getByRole("button", { name: "保存" }),
     );
@@ -2398,14 +2498,11 @@ describe("OuchiPortal", () => {
     );
     const dialog = screen.getByRole("dialog", { name: "Notionのアイコン" });
 
-    await user.click(
-      within(dialog).getByRole("radio", { name: /^URL/ }),
-    );
     await user.clear(
-      within(dialog).getByRole("textbox", { name: "アイコン画像URL" }),
+      within(dialog).getByRole("textbox", { name: "アイコン" }),
     );
     await user.type(
-      within(dialog).getByRole("textbox", { name: "アイコン画像URL" }),
+      within(dialog).getByRole("textbox", { name: "アイコン" }),
       "https://icons.example/service.svg",
     );
     await user.click(

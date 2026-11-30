@@ -95,16 +95,14 @@ function keyItem(container: HTMLElement, key: string): HTMLElement {
 
 function renderView(saveDisabled = false) {
   const onSaveMemo = vi.fn(async () => true);
-  const onBack = vi.fn();
   const utils = render(
     <MemoView
       data={data}
-      onBack={onBack}
       onSaveMemo={onSaveMemo}
       saveDisabled={saveDisabled}
     />,
   );
-  return { ...utils, onSaveMemo, onBack };
+  return { ...utils, onSaveMemo };
 }
 
 describe("MemoView", () => {
@@ -185,7 +183,7 @@ describe("MemoView", () => {
     };
     const onSaveMemo = vi.fn(async () => true);
     const { container } = render(
-      <MemoView data={extended} onBack={vi.fn()} onSaveMemo={onSaveMemo} />,
+      <MemoView data={extended} onSaveMemo={onSaveMemo} />,
     );
 
     fireEvent.click(treeItem(container, "データ基盤"));
@@ -246,7 +244,7 @@ describe("MemoView", () => {
       ),
     };
     rerender(
-      <MemoView data={updated} onBack={vi.fn()} onSaveMemo={onSaveMemo} />,
+      <MemoView data={updated} onSaveMemo={onSaveMemo} />,
     );
     expect(keyItem(container, "連絡先")).toBeTruthy();
     expect(
@@ -332,7 +330,6 @@ describe("MemoView project scoping", () => {
     const { container } = render(
       <MemoView
         data={scoped}
-        onBack={() => undefined}
         onSaveMemo={async () => true}
       />,
     );

@@ -6,14 +6,53 @@ import {
 } from "./types";
 
 /**
- * Service icons come in exactly two flavours: an explicit image URL,
- * or unset (null), which renders one bundled placeholder icon. Legacy
- * references from earlier models are normalized on read:
- * `dashboard:slug` becomes its CDN image URL, and bundled generic /
- * preset references and the retired `favicon` reference become unset.
+ * Service icons come in three flavours: unset (null), which renders
+ * one bundled placeholder icon; an explicit image URL (`url:`); and
+ * an Iconify reference (`iconify:<prefix>:<name>`), rendered from the
+ * Iconify API CDN. Legacy references from earlier models are
+ * normalized on read: `dashboard:slug` becomes its CDN image URL, and
+ * bundled generic / preset references and the retired `favicon`
+ * reference become unset.
  */
 const DASHBOARD_ICON_CDN_BASE =
   "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg";
+
+export const ICONIFY_API_BASE = "https://api.iconify.design";
+
+function isIconifyNamePart(value: string): boolean {
+  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+}
+
+export function iconifyIconReference(
+  prefix: string,
+  name: string,
+): PortalIconReference {
+  return `iconify:${prefix}:${name}`;
+}
+
+/** Splits an Iconify id ("prefix:name") or returns null when invalid. */
+export function parseIconifyId(
+  id: string,
+): { prefix: string; name: string } | null {
+  const separator = id.indexOf(":");
+  if (separator <= 0) {
+    return null;
+  }
+  const prefix = id.slice(0, separator);
+  const name = id.slice(separator + 1);
+  if (!isIconifyNamePart(prefix) || !isIconifyNamePart(name)) {
+    return null;
+  }
+  return { prefix, name };
+}
+
+export function iconifyIconUrl(id: string): string | null {
+  const parsed = parseIconifyId(id);
+  if (!parsed) {
+    return null;
+  }
+  return `${ICONIFY_API_BASE}/${parsed.prefix}/${parsed.name}.svg`;
+}
 
 function isHttpImageUrl(value: string): boolean {
   try {
@@ -58,6 +97,12 @@ export function tryNormalizeIconReference(
     return urlIconReference(
       `${DASHBOARD_ICON_CDN_BASE}/${encodeURIComponent(id.toLowerCase())}.svg`,
     );
+  }
+  if (kind === "iconify") {
+    const parsed = parseIconifyId(id.toLowerCase());
+    if (parsed) {
+      return iconifyIconReference(parsed.prefix, parsed.name);
+    }
   }
   return undefined;
 }
@@ -121,6 +166,13 @@ export function parseIconReference(value: unknown): {
   if (reference === null) {
     return { kind: "unset", id: "", reference: null };
   }
+  if (reference.startsWith("iconify:")) {
+    return {
+      kind: "iconify",
+      id: reference.slice("iconify:".length),
+      reference,
+    };
+  }
   return { kind: "url", id: reference.slice("url:".length), reference };
 }
 
@@ -136,6 +188,9 @@ export function iconReferenceLabel(value: unknown): string {
   const parsed = parseIconReference(value);
   if (parsed.kind === "url") {
     return "URLアイコン";
+  }
+  if (parsed.kind === "iconify") {
+    return "Iconifyアイコン";
   }
   return "未設定";
 }

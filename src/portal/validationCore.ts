@@ -61,6 +61,12 @@ export function isScheme(value: unknown): value is PortalServiceScheme {
   );
 }
 
+export function isUsername(value: string): boolean {
+  // ssh / RDP のユーザー名。空白と URL 区切り・コロンを除く印字可能文字。
+  // DOMAIN\user や user@domain（Microsoft アカウント）も許す。
+  return /^[A-Za-z0-9._@\\-]{1,64}$/.test(value);
+}
+
 export function isPort(value: unknown): value is number {
   return (
     typeof value === "number" &&
@@ -68,6 +74,30 @@ export function isPort(value: unknown): value is number {
     value >= 1 &&
     value <= 65_535
   );
+}
+
+/** Display order values are non-negative int32 integers. */
+export const SORT_ORDER_MAX = 2_147_483_647;
+
+export function isSortOrder(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= SORT_ORDER_MAX
+  );
+}
+
+export function sortOrderIssue(
+  value: unknown,
+  path = "sortOrder",
+): ValidationIssue | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  return isSortOrder(value)
+    ? null
+    : { path, message: "表示順は0以上の整数で入力してください" };
 }
 
 export function isPercent(value: unknown): value is number {

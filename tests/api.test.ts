@@ -16,6 +16,7 @@ import type {
   PortalApiInterface,
   PortalApiNetwork,
   PortalApiRelation,
+  PortalApiRelationName,
   PortalApiService,
   PortalSettings,
 } from "../src/portal/types";
@@ -380,7 +381,7 @@ describe("REST API v1", () => {
       .all() as Array<{ name: string }>;
     expect(
       relationNameColumns.map((column) => column.name),
-    ).toEqual(["id", "name", "color", "line_start", "line_end", "project_id"]);
+    ).toEqual(["id", "name", "color", "line_start", "line_end", "project_id", "sort_order"]);
     expect(migrated.relations).toEqual([
       expect.objectContaining({
         id: 7,
@@ -3408,6 +3409,274 @@ describe("REST API v1", () => {
       );
     } finally {
       targetDatabase.close();
+    }
+  });
+
+  it("supports ssh / rdp / none services with a username (migration 025)", async () => {
+    const device = await json<PortalApiDevice>(
+      await app.request("/api/devices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hostname: "link-kind-box",
+          category: "physical",
+          meterEnabled: false,
+        }),
+      }),
+    );
+    const iface = await json<PortalApiInterface>(
+      await app.request("/api/interfaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: device.id,
+          name: "eth0",
+          networkId: null,
+          ip: "10.9.0.2",
+        }),
+      }),
+    );
+    const base = {
+      interfaceId: iface.id,
+      petname: null,
+      description: null,
+      protocol: "tcp",
+      topPath: "/",
+      monitorPath: "/",
+      serviceUrl: null,
+      iconKey: null,
+      enabled: true,
+    };
+    const post = (body: Record<string, unknown>) =>
+      app.request("/api/services", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const sshResponse = await post({
+      ...base,
+      subdomain: "box-ssh",
+      port: 22,
+      scheme: "ssh",
+      username: "root",
+    });
+    expect(sshResponse.status).toBe(201);
+    const ssh = await json<PortalApiService>(sshResponse);
+    expect(ssh.url).toBe("ssh://root@10.9.0.2:22");
+    expect(ssh.monitorUrl).toBeNull();
+    expect(ssh.username).toBe("root");
+
+    const rdpResponse = await post({
+      ...base,
+      subdomain: "box-rdp",
+      port: 3389,
+      scheme: "rdp",
+      username: "moguno",
+    });
+    expect(rdpResponse.status).toBe(201);
+    const rdp = await json<PortalApiService>(rdpResponse);
+    expect(rdp.url).toBeNull();
+    expect(rdp.monitorUrl).toBeNull();
+    expect(rdp.username).toBe("moguno");
+
+    // scheme none could not be persisted before migration 025
+    // (the base schema CHECK only allowed http/https).
+    const noneResponse = await post({
+      ...base,
+      subdomain: "box-none",
+      port: 5432,
+      scheme: "none",
+      username: null,
+    });
+    expect(noneResponse.status).toBe(201);
+
+    const badUsername = await post({
+      ...base,
+      subdomain: "box-bad",
+      port: 22,
+      scheme: "ssh",
+      username: "bad user",
+    });
+    expect(badUsername.status).toBe(400);
+
+    const exported = await (await app.request("/api/export")).text();
+    expect(exported).toContain('username: "root"');
+    expect(exported).toContain('username: "moguno"');
+  });
+
+  it("orders devices, services, networks and relation names by display order and renumbers them (migration 026)", async () => {
+    const postDevice = (body: Record<string, unknown>) =>
+      app.request("/api/devices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const createOrdered = async (
+      hostname: string,
+      sortOrder?: number,
+    ) => {
+      const response = await postDevice({
+        hostname,
+        category: "physical",
+        meterEnabled: false,
+        ...(sortOrder !== undefined ? { sortOrder } : {}),
+      });
+      expect(response.status).toBe(201);
+      return json<PortalApiDevice>(response);
+    };
+
+    const third = await createOrdered("order-third", 30);
+    const first = await createOrdered("order-first", 10);
+    const second = await createOrdered("order-second", 20);
+    const appended = await createOrdered("order-appended");
+    // No sortOrder on create appends after the project's current max.
+    expect(appended.sortOrder).toBeGreaterThan(third.sortOrder);
+
+    const portal = await json<PortalApiData>(await app.request("/api/portal"));
+    const orderedIds = portal.devices
+      .filter((device) =>
+        ["order-first", "order-second", "order-third"].includes(
+          device.hostname,
+        ),
+      )
+      .map((device) => device.hostname);
+    expect(orderedIds).toEqual([
+      "order-first",
+      "order-second",
+      "order-third",
+    ]);
+
+    // Updating sortOrder moves the device; omitting it preserves it.
+    const moveResponse = await app.request(`/api/devices/${third.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        hostname: third.hostname,
+        petname: third.petname,
+        category: third.category,
+        sshUser: third.sshUser,
+        sshPort: third.sshPort,
+        meterEnabled: third.meterEnabled,
+        note: third.note,
+        properties: third.properties,
+        sortOrder: 5,
+      }),
+    });
+    expect(moveResponse.status).toBe(200);
+    expect((await json<PortalApiDevice>(moveResponse)).sortOrder).toBe(5);
+
+    for (const bad of [-1, 1.5, 2_147_483_648]) {
+      const response = await postDevice({
+        hostname: `order-bad-${bad}`,
+        category: "physical",
+        meterEnabled: false,
+        sortOrder: bad,
+      });
+      expect(response.status).toBe(400);
+    }
+
+    // Relation names follow the same rule.
+    const postRelationName = (body: Record<string, unknown>) =>
+      app.request("/api/relation-names", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    await postRelationName({
+      name: "順序テストB",
+      color: "#111111",
+      sortOrder: 20,
+    });
+    await postRelationName({
+      name: "順序テストA",
+      color: "#222222",
+      sortOrder: 10,
+    });
+    const names = await json<PortalApiRelationName[]>(
+      await app.request("/api/relation-names"),
+    );
+    const testNames = names
+      .filter((item) => item.name.startsWith("順序テスト"))
+      .map((item) => item.name);
+    expect(testNames).toEqual(["順序テストA", "順序テストB"]);
+
+    // Renumbering keeps the visible order and spaces the values evenly.
+    const before = await json<PortalApiData>(
+      await app.request("/api/portal"),
+    );
+    const beforeOrder = before.devices.map((device) => device.id);
+    const renumberResponse = await app.request(
+      "/api/projects/1/renumber-display-order",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ step: 5 }),
+      },
+    );
+    expect(renumberResponse.status).toBe(200);
+    const renumbered = await json<{
+      step: number;
+      counts: { devices: number };
+    }>(renumberResponse);
+    expect(renumbered.counts.devices).toBe(before.devices.length);
+
+    const after = await json<PortalApiData>(await app.request("/api/portal"));
+    expect(after.devices.map((device) => device.id)).toEqual(beforeOrder);
+    expect(after.devices.map((device) => device.sortOrder)).toEqual(
+      after.devices.map((_, index) => (index + 1) * 5),
+    );
+
+    for (const badStep of [0, 1001, 2.5]) {
+      const response = await app.request(
+        "/api/projects/1/renumber-display-order",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ step: badStep }),
+        },
+      );
+      expect(response.status).toBe(400);
+    }
+    const missingProject = await app.request(
+      "/api/projects/9999/renumber-display-order",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ step: 10 }),
+      },
+    );
+    expect(missingProject.status).toBe(404);
+
+    // The display order survives a YAML round trip (the document
+    // sequence carries it; import reassigns 10, 20, 30, ...).
+    const exported = await (await app.request("/api/export")).text();
+    const importedDatabase = new PortalDatabase({
+      seedPath: fixtureSeedPath,
+      filename: ":memory:",
+    });
+    try {
+      const importedApp = createApp(importedDatabase);
+      const importResponse = await importedApp.request("/api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/yaml" },
+        body: exported,
+      });
+      expect(importResponse.status).toBe(200);
+      const importedPortal = await json<PortalApiData>(
+        await importedApp.request("/api/portal"),
+      );
+      const projectOneDevices = importedPortal.devices.filter(
+        (device) => device.projectId === 1,
+      );
+      expect(projectOneDevices.map((device) => device.hostname)).toEqual(
+        after.devices.map((device) => device.hostname),
+      );
+      expect(projectOneDevices.map((device) => device.sortOrder)).toEqual(
+        projectOneDevices.map((_, index) => (index + 1) * 10),
+      );
+    } finally {
+      importedDatabase.close();
     }
   });
 });

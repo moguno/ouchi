@@ -15,7 +15,7 @@ import {
   deleteService,
   exportLedger,
   importLedger,
-  reorderNetworks,
+  renumberDisplayOrder,
   updateDevice,
   updateInterface,
   updateNetwork,
@@ -28,7 +28,6 @@ import {
 import type { Dispatch, SetStateAction } from "react";
 import { type DeviceMutation, type PortalEntity } from "./EntityDialog";
 import type { MemoTargetKind } from "./MemoView";
-import { sortNetworksForDisplay } from "./networkOrder";
 import {
   toDeviceInput,
   toInterfaceInput,
@@ -270,6 +269,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
             cidr: network.cidr || null,
             accent: network.accent,
             note: network.note || null,
+            sortOrder: network.sortOrder,
           };
           if (portalData.networks.some((item) => item.id === network.id)) {
             await updateNetwork(apiBaseUrl, network.id, input);
@@ -508,26 +508,13 @@ export function usePortalActions(deps: PortalActionsDeps) {
       }
     }
 
-    async function handleMoveNetwork(
-      networkId: string,
-      direction: "up" | "down",
-    ) {
-      if (demoMode) {
+    async function handleRenumberDisplayOrder(step: number) {
+      if (demoMode || !activeProject) {
         return;
       }
-      const ordered = sortNetworksForDisplay(portalData.networks);
-      const index = ordered.findIndex((item) => item.id === networkId);
-      const swapIndex = direction === "up" ? index - 1 : index + 1;
-      if (index < 0 || swapIndex < 0 || swapIndex >= ordered.length) {
-        return;
-      }
-      const next = [...ordered];
-      [next[index], next[swapIndex]] = [next[swapIndex], next[index]];
       try {
-        await reorderNetworks(
-          apiBaseUrl,
-          next.map((network) => network.id),
-        );
+        await renumberDisplayOrder(apiBaseUrl, activeProject.id, step);
+        setMessage("表示順を振りなおしました。");
         await reload();
       } catch (cause) {
         setMessage(apiFailure(cause));
@@ -622,7 +609,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
       serviceId: string,
       patch: Pick<
         PortalService,
-        "scheme" | "port" | "protocol" | "topPath" | "serviceUrl"
+        "scheme" | "port" | "protocol" | "topPath" | "serviceUrl" | "username"
       >,
     ) {
       if (demoMode) {
@@ -640,6 +627,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
           protocol: patch.protocol,
           topPath: patch.topPath || null,
           serviceUrl: patch.serviceUrl || null,
+          username: patch.username || null,
         });
         setServiceTopId(null);
         setMessage("トップを保存しました。");
@@ -685,6 +673,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
           color: relationName.color,
           lineStart: relationName.lineStart,
           lineEnd: relationName.lineEnd,
+          sortOrder: relationName.sortOrder,
         };
         if (
           portalData.relationNames.some(
@@ -716,7 +705,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
     handleSaveRelationMemo,
     handleSaveNetworkMemo,
     handleSaveNetworkDhcp,
-    handleMoveNetwork,
+    handleRenumberDisplayOrder,
     handleSaveMemoProperties,
     handleSaveServiceTop,
     handleSaveServiceIcon,

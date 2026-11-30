@@ -91,6 +91,7 @@ export interface LedgerService {
   topPath: string | null;
   monitorPath: string | null;
   serviceUrl: string | null;
+  username: string | null;
   iconKey: string | null;
   properties: PortalProperties;
   enabled: boolean;

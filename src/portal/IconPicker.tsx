@@ -1,13 +1,47 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
+  iconifyIconReference,
   iconReferenceId,
-  iconReferenceKind,
-  iconReferenceLabel,
+  parseIconifyId,
   urlIconReference,
 } from "./iconCatalog";
+import { IconifyPicker } from "./IconifyPicker";
 import { ServiceIcon } from "./icons";
 import { isHttpUrl } from "./validation";
-import type { PortalIconKind, PortalIconReference } from "./types";
+import type { PortalIconReference } from "./types";
+
+/** The editable text form of a reference: "" / the URL / "prefix:name". */
+function textFromReference(value: PortalIconReference | null): string {
+  if (value === null) {
+    return "";
+  }
+  return iconReferenceId(value);
+}
+
+/** Interprets the field text: empty = unset, http(s) = URL, else symbol. */
+function referenceFromText(text: string): PortalIconReference | null {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (isHttpUrl(trimmed)) {
+    return urlIconReference(trimmed);
+  }
+  const parsed = parseIconifyId(trimmed.toLowerCase());
+  if (parsed) {
+    return iconifyIconReference(parsed.prefix, parsed.name);
+  }
+  return null;
+}
+
+function isInvalidText(text: string): boolean {
+  const trimmed = text.trim();
+  return (
+    trimmed !== "" &&
+    !isHttpUrl(trimmed) &&
+    parseIconifyId(trimmed.toLowerCase()) === null
+  );
+}
 
 export function IconPicker({
   value,
@@ -19,38 +53,28 @@ export function IconPicker({
   serviceUrl?: string;
 }) {
   const groupId = useId();
-  const [kind, setKind] = useState<PortalIconKind>(() =>
-    iconReferenceKind(value),
-  );
-  const [urlDraft, setUrlDraft] = useState(() => iconReferenceId(value));
-  // The value this picker emitted most recently. An empty or invalid
-  // URL draft emits null (unset) while the URL option stays selected,
-  // so the sync below must not treat that null as an external change.
+  const [text, setText] = useState(() => textFromReference(value));
+  const [pickerOpen, setPickerOpen] = useState(false);
+  // The value this picker emitted most recently. An invalid draft
+  // emits null (unset) while the text stays in the field, so the sync
+  // below must not treat that null as an external change.
   const emittedRef = useRef<PortalIconReference | null>(value);
 
   useEffect(() => {
     if (value === emittedRef.current) {
       return;
     }
-    setKind(iconReferenceKind(value));
-    if (iconReferenceKind(value) === "url") {
-      setUrlDraft(iconReferenceId(value));
-    }
+    setText(textFromReference(value));
   }, [value]);
 
-  function emit(nextKind: PortalIconKind, nextDraft: string) {
-    setKind(nextKind);
-    setUrlDraft(nextDraft);
-    let next: PortalIconReference | null;
-    if (nextKind === "unset") {
-      next = null;
-    } else {
-      const trimmed = nextDraft.trim();
-      next = trimmed && isHttpUrl(trimmed) ? urlIconReference(trimmed) : null;
-    }
+  function emit(nextText: string) {
+    setText(nextText);
+    const next = referenceFromText(nextText);
     emittedRef.current = next;
     onChange(next);
   }
+
+  const invalid = isInvalidText(text);
 
   return (
     <div
@@ -61,60 +85,62 @@ export function IconPicker({
       <div className="ouchi-icon-picker-heading">
         <div>
           <span id={`${groupId}-label`}>アイコン</span>
-          <small>未設定・URL の2つから選びます。</small>
         </div>
-        <span className="ouchi-icon-picker-selected">
-          選択中: {iconReferenceLabel(value)}
+      </div>
+
+      <div className="ouchi-icon-field-row">
+        <span className="ouchi-icon-field-preview">
+          <ServiceIcon iconKey={value} serviceUrl={serviceUrl} size={32} />
         </span>
+        <input
+          aria-label="アイコン"
+          className="ouchi-icon-field-input"
+          onChange={(event) => emit(event.target.value)}
+          placeholder="mdi:server、https://example.com/icon.svg"
+          type="text"
+          value={text}
+        />
+        <button
+          aria-label="検索"
+          className="ouchi-iconify-search-button ouchi-icon-field-search"
+          onClick={() => setPickerOpen(true)}
+          type="button"
+        >
+          <svg
+            aria-hidden="true"
+            fill="none"
+            height="18"
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeWidth="2.2"
+            viewBox="0 0 24 24"
+            width="18"
+          >
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="M15.5 15.5 L21 21" />
+          </svg>
+        </button>
       </div>
+      <small className="ouchi-iconify-hint">
+        空欄 = デフォルトアイコン／ http(s):// から始まると URL アイコン ／
+        それ以外は Iconify のシンボル名。
+      </small>
+      {invalid && (
+        <p className="ouchi-iconify-note">
+          URL か シンボル名（例: mdi:server）として解釈できません。
+        </p>
+      )}
 
-      <div className="ouchi-icon-picker-current">
-        <ServiceIcon iconKey={value} serviceUrl={serviceUrl} size={42} />
-        <div>
-          <strong>{iconReferenceLabel(value)}</strong>
-          <code>{value ?? "未設定"}</code>
-        </div>
-      </div>
-
-      <div className="ouchi-icon-picker-options">
-        <label className="ouchi-icon-picker-option">
-          <input
-            checked={kind === "unset"}
-            name={`${groupId}-kind`}
-            onChange={() => emit("unset", urlDraft)}
-            type="radio"
-          />
-          <span>
-            未設定
-            <small>専用のアイコンを表示します。</small>
-          </span>
-        </label>
-        <label className="ouchi-icon-picker-option">
-          <input
-            checked={kind === "url"}
-            name={`${groupId}-kind`}
-            onChange={() => emit("url", urlDraft)}
-            type="radio"
-          />
-          <span>
-            URL
-            <small>アイコン画像の URL を直接指定します。</small>
-          </span>
-        </label>
-        {kind === "url" && (
-          <label className="ouchi-field">
-            <span>アイコン画像 URL</span>
-            <input
-              aria-label="アイコン画像URL"
-              onChange={(event) => emit("url", event.target.value)}
-              placeholder="https://example.com/icon.svg"
-              type="url"
-              value={urlDraft}
-            />
-            <small>http または https の画像 URL を入力してください。</small>
-          </label>
-        )}
-      </div>
+      {pickerOpen && (
+        <IconifyPicker
+          onClose={() => setPickerOpen(false)}
+          onConfirm={(id) => {
+            emit(id);
+            setPickerOpen(false);
+          }}
+          value={text}
+        />
+      )}
     </div>
   );
 }

@@ -42,11 +42,99 @@
   padding: 0;
 }
 
-.ouchi-project-sidebar-title {
+.ouchi-project-section-label {
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.14em;
   color: #8a90a6;
+  padding: 4px 10px 0;
+}
+
+/* View navigation at the top of the sidebar (board / launcher /
+   memo / IPAM / manage). Expanded it is icon + label rows; in the
+   rail it is an icon column above the project discs. */
+.ouchi-side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ouchi-side-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ouchi-side-nav button:hover {
+  background: #f3f0ff;
+}
+
+.ouchi-side-nav button.is-active {
+  background: #6259d8;
+}
+
+.ouchi-project-sidebar .ouchi-side-nav button {
+  color: #3d3d55;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ouchi-project-sidebar .ouchi-side-nav button.is-active {
+  color: #fff;
+}
+
+.ouchi-side-nav-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #e0dbf3;
+}
+
+.ouchi-side-nav-rail button {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.ouchi-side-nav-rail button:hover {
+  background: #f3f0ff;
+}
+
+.ouchi-side-nav-rail button.is-active {
+  background: #6259d8;
+}
+
+.ouchi-project-sidebar .ouchi-side-nav-rail button {
+  color: #3d3d55;
+}
+
+.ouchi-project-sidebar .ouchi-side-nav-rail button.is-active {
+  color: #fff;
+}
+
+/* Sub-views sit next to the sidebar inside the portal body and
+   take the remaining width. */
+.ouchi-portal-body > .ouchi-ipam-view,
+.ouchi-portal-body > .ouchi-memo-view,
+.ouchi-portal-body > .ouchi-manage-view,
+.ouchi-portal-body > .ouchi-launcher-view {
+  flex: 1;
+  min-width: 0;
 }
 
 .ouchi-project-handle {

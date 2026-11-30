@@ -26,25 +26,13 @@
 
 .ouchi-ipam-header h1 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: clamp(24px, 2.3vw, 31px);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
 }
 
-.ouchi-ipam-back {
-  padding: 5px 12px;
-  color: #222;
-  background: #fff;
-  border: 1px solid #999;
-  border-radius: 4px;
-  font: inherit;
-  cursor: pointer;
-}
 
-.ouchi-ipam-header-domain {
-  margin-left: auto;
-  color: #666;
-  font-size: 12px;
-}
 
 .ouchi-ipam-body {
   flex: 1;
@@ -164,6 +152,14 @@
 
 .ouchi-ipam-cell:hover {
   z-index: 2;
+}
+
+.ouchi-ipam-cell.is-clickable {
+  cursor: pointer;
+}
+
+.ouchi-ipam-cell.is-free:hover {
+  border-color: #1a5fb4;
 }
 
 .ouchi-ipam-cell.is-used {

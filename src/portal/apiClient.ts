@@ -16,6 +16,12 @@ import {
   type PortalSettingsInput,
   type ValidationIssue,
 } from "./types";
+import {
+  sortDevicesForDisplay,
+  sortNetworksForDisplayOrder,
+  sortRelationNamesForDisplay,
+  sortServicesForDisplay,
+} from "./displayOrder";
 import { normalizeServiceIconReference } from "./iconCatalog";
 import {
   normalizeNetworkAccent,
@@ -114,8 +120,10 @@ function serviceFrom(service: PortalApiService) {
     topPath: service.topPath ?? "/",
     monitorPath: service.monitorPath ?? "/",
     serviceUrl: service.serviceUrl ?? undefined,
+    username: service.username ?? undefined,
     iconKey: normalizeIconKey(service.iconKey),
     enabled: service.enabled,
+    sortOrder: service.sortOrder,
     url: service.url,
     monitorUrl: service.monitorUrl,
     status: service.status,
@@ -125,7 +133,7 @@ function serviceFrom(service: PortalApiService) {
 export function normalizePortalData(data: PortalApiData): PortalDataV2 {
   return {
     version: 2,
-    networks: data.networks.map((network) => ({
+    networks: sortNetworksForDisplayOrder(data.networks.map((network) => ({
       projectId: String(network.projectId),
       id: String(network.id),
       name: network.name,
@@ -135,8 +143,8 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       properties: network.properties ?? {},
       dhcpRanges: network.dhcpRanges ?? [],
       sortOrder: network.sortOrder,
-    })),
-    devices: data.devices.map((device) => ({
+    }))),
+    devices: sortDevicesForDisplay(data.devices.map((device) => ({
       projectId: String(device.projectId),
       id: String(device.id),
       name: device.hostname,
@@ -144,6 +152,7 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       properties: device.properties ?? {},
       category: device.category,
       meterEnabled: device.meterEnabled,
+      sortOrder: device.sortOrder,
       note: device.note ?? undefined,
       ssh:
         device.sshUser || device.sshPort
@@ -152,9 +161,9 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
               port: device.sshPort ?? 22,
             }
           : undefined,
-    })),
+    }))),
     interfaces: interfacesFrom(data.devices),
-    relationNames: data.relationNames.map((relationName) => ({
+    relationNames: sortRelationNamesForDisplay(data.relationNames.map((relationName) => ({
       projectId: String(relationName.projectId),
       id: String(relationName.id),
       name: relationName.name,
@@ -162,7 +171,8 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       lineStart: relationName.lineStart,
       lineEnd: relationName.lineEnd,
       relationCount: relationName.relationCount,
-    })),
+      sortOrder: relationName.sortOrder,
+    }))),
     relations: data.relations.map((relation) => ({
       projectId: String(relation.projectId),
       id: String(relation.id),
@@ -193,7 +203,7 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       lineStart: relation.lineStart,
       lineEnd: relation.lineEnd,
     })),
-    services: data.services.map(serviceFrom),
+    services: sortServicesForDisplay(data.services.map(serviceFrom)),
     settings: {
       domain: data.settings.domain,
       title: data.settings.title,
@@ -305,11 +315,29 @@ export function updateNetwork(
   });
 }
 
-export function reorderNetworks(baseUrl: string, ids: string[]) {
-  return request(baseUrl, "/api/networks/order", {
-    method: "PUT",
-    body: JSON.stringify({ ids: ids.map((id) => Number(id)) }),
-  });
+export interface RenumberDisplayOrderResult {
+  step: number;
+  counts: {
+    networks: number;
+    devices: number;
+    services: number;
+    relationNames: number;
+  };
+}
+
+export function renumberDisplayOrder(
+  baseUrl: string,
+  projectId: string,
+  step: number,
+) {
+  return request<RenumberDisplayOrderResult>(
+    baseUrl,
+    `/api/projects/${encodeURIComponent(projectId)}/renumber-display-order`,
+    {
+      method: "POST",
+      body: JSON.stringify({ step }),
+    },
+  );
 }
 
 export function deleteNetwork(baseUrl: string, id: string) {

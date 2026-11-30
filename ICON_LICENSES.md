@@ -23,3 +23,14 @@ Apache License 2.0 で提供します。
   従います。アプリ側のローカル SVG キャッシュは廃止しました。
 
 索引生成処理は `scripts/generate-dashboard-icon-index.mjs` にあります。
+
+## Iconify
+
+- 配布元: <https://iconify.design/>
+- 取得元: <https://api.iconify.design/>（検索と SVG 配信）
+- 参照形式: `iconify:<prefix>:<name>` を台帳に保存し、表示時に
+  `https://api.iconify.design/<prefix>/<name>.svg` を読みます。
+  アプリへ SVG 本体は同梱しません。
+- SVG の権利・ライセンスは各アイコンセットに従います
+  （例: Simple Icons は CC0、Material Design Icons は Apache License 2.0、
+  Lucide は ISC License）。

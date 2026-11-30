@@ -20,6 +20,7 @@ import { DevicesTab } from "./DevicesTab";
 import { NetworksTab } from "./NetworksTab";
 import { RelationsTab } from "./RelationsTab";
 import { ServicesTab } from "./ServicesTab";
+import { UtilityTab } from "./UtilityTab";
 
 interface ManageViewProps {
   activeTab: ManageTab;
@@ -27,7 +28,6 @@ interface ManageViewProps {
   portalTitle?: string;
   warning?: string;
   message?: string;
-  onBack: () => void;
   onSavePortalTitle: (title: string) => Promise<void>;
   onExportLedger: () => Promise<string>;
   onImportLedger: (yaml: string) => Promise<string>;
@@ -37,7 +37,7 @@ interface ManageViewProps {
   onDelete: (kind: EntityKind, id: string) => void;
   onNetworkMemo: (id: string) => void;
   onNetworkDhcp: (id: string) => void;
-  onMoveNetwork: (id: string, direction: "up" | "down") => void;
+  onRenumberDisplayOrder: (step: number) => void;
   onDeviceMemo: (id: string) => void;
   onServiceMemo: (id: string) => void;
   onRelationMemo: (id: string) => void;
@@ -57,6 +57,7 @@ const TAB_LABELS: Record<ManageTab, string> = {
   services: "サービス",
   relations: "関係",
   settings: "共通設定",
+  utility: "ユーティリティ",
 };
 
 export function ManageView({
@@ -65,7 +66,6 @@ export function ManageView({
   portalTitle,
   warning,
   message,
-  onBack,
   onSavePortalTitle,
   onExportLedger,
   onImportLedger,
@@ -75,7 +75,7 @@ export function ManageView({
   onDelete,
   onNetworkMemo,
   onNetworkDhcp,
-  onMoveNetwork,
+  onRenumberDisplayOrder,
   onDeviceMemo,
   onServiceMemo,
   onRelationMemo,
@@ -203,18 +203,7 @@ export function ManageView({
       role="region"
     >
       <header className="ouchi-manage-view-header">
-        <button
-          aria-label="ポータルに戻る"
-          className="ouchi-manage-back"
-          onClick={onBack}
-          type="button"
-        >
-          ← ポータルに戻る
-        </button>
         <h1>ポータルを管理</h1>
-        <span className="ouchi-manage-view-domain">
-          {data.settings?.domain ?? "ouchi.local"}
-        </span>
       </header>
 
       {savingDisabled && (
@@ -285,9 +274,15 @@ export function ManageView({
             onAdd={() => onAdd("network")}
             onDelete={(id) => onDelete("network", id)}
             onEdit={(id) => onEdit("network", id)}
-            onMoveNetwork={onMoveNetwork}
             onNetworkMemo={onNetworkMemo}
             onNetworkDhcp={onNetworkDhcp}
+            saveDisabled={savingDisabled}
+          />
+        )}
+        {activeTab === "utility" && (
+          <UtilityTab
+            data={data}
+            onRenumberDisplayOrder={onRenumberDisplayOrder}
             saveDisabled={savingDisabled}
           />
         )}

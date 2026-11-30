@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { PortalDataV2 } from "../src/portal/types";
-import { buildMonitorUrl, buildServiceUrl } from "../src/portal/urls";
+import {
+  buildMonitorUrl,
+  buildRdpFile,
+  buildServiceUrl,
+} from "../src/portal/urls";
 import {
   isCidr,
   isHttpUrl,
@@ -688,6 +692,48 @@ describe("URL assembly", () => {
     expect(buildMonitorUrl(service, iface)).toBe(
       "http://192.168.0.19:3000/api/v1/version",
     );
+  });
+
+  it("builds ssh URLs with and without a username, and no monitor URL", () => {
+    const ssh = {
+      scheme: "ssh" as const,
+      port: 22,
+      topPath: "/",
+      monitorPath: "/",
+      username: "root",
+    };
+    expect(buildServiceUrl(ssh, { ip: "192.168.0.19" })).toBe(
+      "ssh://root@192.168.0.19:22",
+    );
+    expect(
+      buildServiceUrl({ ...ssh, username: undefined }, { ip: "192.168.0.19" }),
+    ).toBe("ssh://192.168.0.19:22");
+    expect(buildMonitorUrl(ssh, { ip: "192.168.0.19" })).toBeNull();
+  });
+
+  it("builds .rdp file contents for scheme rdp and no URL", () => {
+    const rdp = {
+      scheme: "rdp" as const,
+      port: 3389,
+      topPath: "/",
+      monitorPath: "/",
+      username: "moguno",
+      subdomain: "winbox",
+      petname: "Windows機",
+    };
+    expect(buildServiceUrl(rdp, { ip: "192.168.0.12" })).toBeNull();
+    expect(buildMonitorUrl(rdp, { ip: "192.168.0.12" })).toBeNull();
+    expect(buildRdpFile(rdp, { ip: "192.168.0.12" })).toEqual({
+      filename: "Windows機.rdp",
+      content: "full address:s:192.168.0.12:3389\r\nusername:s:moguno\r\n",
+    });
+    expect(
+      buildRdpFile({ ...rdp, username: undefined }, { ip: "192.168.0.12" }),
+    ).toEqual({
+      filename: "Windows機.rdp",
+      content: "full address:s:192.168.0.12:3389\r\n",
+    });
+    expect(buildRdpFile(rdp, { ip: "" })).toBeNull();
   });
 
   it("returns null for scheme none, even with an IP and explicit URL", () => {

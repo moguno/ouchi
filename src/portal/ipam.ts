@@ -66,6 +66,8 @@ export interface IpamInterval {
 export interface IpamUsedEntry {
   ip: number;
   ipText: string;
+  deviceId: string;
+  interfaceId: string;
   deviceName: string;
   interfaceName: string;
   category: PortalDeviceCategory;
@@ -150,6 +152,8 @@ export function summarizeIpam(
       usedByIp.set(parsed.value, {
         ip: parsed.value,
         ipText: iface.ip,
+        deviceId: iface.deviceId,
+        interfaceId: iface.id,
         deviceName: device ? device.petname || device.name : iface.deviceId,
         interfaceName: iface.name,
         category: device?.category ?? "physical",

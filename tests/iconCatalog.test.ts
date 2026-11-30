@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  iconifyIconUrl,
   iconReferenceId,
   iconReferenceKind,
   iconReferenceLabel,
@@ -29,6 +30,33 @@ describe("icon catalog", () => {
     expect(isIconReference("url:not-a-url")).toBe(false);
     expect(isIconReference(null)).toBe(false);
     expect(isIconReference("not-valid")).toBe(false);
+  });
+
+  it("accepts Iconify references and builds their CDN URLs", () => {
+    expect(tryNormalizeIconReference("iconify:simple-icons:github")).toBe(
+      "iconify:simple-icons:github",
+    );
+    expect(tryNormalizeIconReference("iconify:MDI:Server")).toBe(
+      "iconify:mdi:server",
+    );
+    expect(isIconReference("iconify:mdi:server")).toBe(true);
+    expect(tryNormalizeIconReference("iconify:bad_prefix:server")).toBeUndefined();
+    expect(tryNormalizeIconReference("iconify:mdi:")).toBeUndefined();
+    expect(tryNormalizeIconReference("iconify::server")).toBeUndefined();
+    expect(tryNormalizeIconReference("iconify:mdi:server:extra")).toBeUndefined();
+    expect(iconReferenceKind("iconify:mdi:server")).toBe("iconify");
+    expect(iconReferenceId("iconify:mdi:server")).toBe("mdi:server");
+    expect(iconReferenceLabel("iconify:mdi:server")).toBe("Iconifyアイコン");
+    expect(normalizeServiceIconReference("iconify:mdi:server")).toBe(
+      "iconify:mdi:server",
+    );
+    expect(iconifyIconUrl("mdi:server")).toBe(
+      "https://api.iconify.design/mdi/server.svg",
+    );
+    expect(iconifyIconUrl("simple-icons:github")).toBe(
+      "https://api.iconify.design/simple-icons/github.svg",
+    );
+    expect(iconifyIconUrl("not-an-icon")).toBeNull();
   });
 
   it("converts legacy dashboard references to their CDN image URL", () => {

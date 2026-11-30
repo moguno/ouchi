@@ -45,6 +45,7 @@ export type DeviceRow = {
   meter_enabled: number;
   note: string | null;
   properties: string;
+  sort_order: number;
 };
 
 export type InterfaceRow = {
@@ -71,11 +72,13 @@ export type ServiceRow = {
   top_path: string | null;
   monitor_path: string | null;
   service_url: string | null;
+  username: string | null;
   icon_key: string | null;
   favicon_url: string | null;
   enabled: number;
   ip: string | null;
   properties: string;
+  sort_order: number;
 };
 
 export type RelationRow = {
@@ -113,6 +116,7 @@ export type RelationNameRow = {
   line_start: PortalLineEndpointShape;
   line_end: PortalLineEndpointShape;
   relation_count: number;
+  sort_order: number;
 };
 
 export function asNumber(value: number | bigint): number {
@@ -228,6 +232,7 @@ export function toApiDevice(
     meterEnabled: Boolean(row.meter_enabled),
     note: row.note,
     properties: parseProperties(row.properties),
+    sortOrder: asNumber(row.sort_order),
     interfaces,
   };
 }
@@ -239,6 +244,7 @@ export function toApiService(row: ServiceRow): PortalApiService {
     topPath: row.top_path ?? "",
     monitorPath: row.monitor_path ?? "",
     serviceUrl: row.service_url ?? "",
+    username: row.username ?? "",
   };
   return {
     id: asNumber(row.id),
@@ -254,8 +260,10 @@ export function toApiService(row: ServiceRow): PortalApiService {
     topPath: row.top_path,
     monitorPath: row.monitor_path,
     serviceUrl: row.service_url,
+    username: row.username,
     iconKey: normalizeServiceIconReference(row.icon_key, row.favicon_url),
     enabled: Boolean(row.enabled),
+    sortOrder: asNumber(row.sort_order),
     url: buildServiceUrl(base, { ip: row.ip ?? "" }),
     monitorUrl: buildMonitorUrl(base, { ip: row.ip ?? "" }),
   };
@@ -303,6 +311,7 @@ export function toApiRelationName(row: RelationNameRow): PortalApiRelationName {
     lineStart: row.line_start,
     lineEnd: row.line_end,
     relationCount: asNumber(row.relation_count),
+    sortOrder: asNumber(row.sort_order),
   };
 }
 
@@ -331,7 +340,7 @@ export const RELATION_SELECT = `
 
 export const RELATION_NAME_SELECT = `
   SELECT n.id, n.project_id, n.name, n.color, n.line_start, n.line_end,
-         COUNT(r.id) AS relation_count
+         COUNT(r.id) AS relation_count, n.sort_order
   FROM relation_names n
   LEFT JOIN relations r ON r.relation_name_id = n.id
 `;

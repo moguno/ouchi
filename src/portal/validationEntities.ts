@@ -24,6 +24,7 @@ import {
   isStatus,
   MAX_RELATION_LABEL_LENGTH,
   relationPortIssues,
+  sortOrderIssue,
 } from "./validationCore";
 import {
   accentColorIssue,
@@ -64,6 +65,10 @@ export function validateNetwork(
   const accentIssue = accentColorIssue(input.accent, `${path}.accent`);
   if (accentIssue) {
     issues.push(accentIssue);
+  }
+  const networkSortIssue = sortOrderIssue(input.sortOrder, `${path}.sortOrder`);
+  if (networkSortIssue) {
+    issues.push(networkSortIssue);
   }
   if (input.properties !== undefined) {
     issues.push(
@@ -129,6 +134,10 @@ export function validateDevice(
         message: "ディスク使用率は0〜100で指定してください",
       });
     }
+  }
+  const deviceSortIssue = sortOrderIssue(input.sortOrder, `${path}.sortOrder`);
+  if (deviceSortIssue) {
+    issues.push(deviceSortIssue);
   }
   if (input.properties !== undefined) {
     issues.push(
@@ -309,6 +318,13 @@ export function validateRelationName(
       message: "使用件数が不正です",
     });
   }
+  const relationNameSortIssue = sortOrderIssue(
+    input.sortOrder,
+    `${path}.sortOrder`,
+  );
+  if (relationNameSortIssue) {
+    issues.push(relationNameSortIssue);
+  }
   return issues;
 }
 
@@ -389,6 +405,10 @@ export function validateService(
   }
   if (typeof input.enabled !== "boolean") {
     issues.push({ path: `${path}.enabled`, message: "有効フラグが不正です" });
+  }
+  const serviceSortIssue = sortOrderIssue(input.sortOrder, `${path}.sortOrder`);
+  if (serviceSortIssue) {
+    issues.push(serviceSortIssue);
   }
   if (input.properties !== undefined) {
     issues.push(

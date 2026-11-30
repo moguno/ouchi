@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { sortRelationNamesForDisplay } from "./displayOrder";
 import { ManageTable, type ManageTableColumn } from "./ManageTable";
 import { RelationNameDialog } from "./RelationNameDialog";
 import type {
@@ -19,6 +20,7 @@ interface RelationsTabProps {
 }
 
 const relationNameColumns: ManageTableColumn[] = [
+  { key: "sortOrder", label: "表示順", numeric: true },
   { key: "name", label: "名前" },
   { key: "color", label: "色" },
   { key: "count", label: "使用数", numeric: true },
@@ -47,11 +49,14 @@ export function RelationsTab({
     editingId?: string;
   } | null>(null);
 
-  const relationNameRows = data.relationNames.map((relationName) => {
+  const relationNameRows = sortRelationNamesForDisplay(
+    data.relationNames,
+  ).map((relationName) => {
     const inUse = relationName.relationCount > 0;
     return {
       id: relationName.id,
       cells: {
+        sortOrder: relationName.sortOrder ?? "—",
         name: relationName.name,
         color: (
           <>

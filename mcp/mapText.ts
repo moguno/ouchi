@@ -50,10 +50,20 @@ function serviceLine(service: PortalApiService): string {
       description
     );
   }
+  if (service.scheme === "rdp") {
+    const user = service.username ? `, username=${service.username}` : "";
+    return (
+      `${service.subdomain}${petname} (id=${service.id}, ` +
+      `rdp:${service.port}${user}, ` +
+      `url=(.rdpファイルのダウンロード), properties=${JSON.stringify(service.properties ?? {})})` +
+      description
+    );
+  }
   const url = service.url ?? "(URL未解決)";
+  const path = service.scheme === "ssh" ? "" : (service.topPath ?? "");
   return (
     `${service.subdomain}${petname} (id=${service.id}, ` +
-    `${service.scheme}:${service.port}${service.topPath ?? ""}, ` +
+    `${service.scheme}:${service.port}${path}, ` +
     `url=${url}, properties=${JSON.stringify(service.properties ?? {})})` +
     description
   );
