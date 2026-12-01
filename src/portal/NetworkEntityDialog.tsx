@@ -4,21 +4,37 @@ import {
   type RefObject,
 } from "react";
 import type {
+  PortalDhcpRange,
   PortalNetwork,
   ValidationIssue,
 } from "./types";
 import { ColorField } from "./ColorField";
 import {
   generateId,
+  normalizeProperties,
+  validateDhcpRangesPayload,
   validateNetworkInput,
+  validatePropertyEntries,
 } from "./validation";
 import {
   FieldError,
   FormActions,
   FormNotice,
+  PropertiesEditor,
+  propertiesFromDrafts,
+  propertyDraftsFrom,
   setIssues,
 } from "./EntityFormParts";
-import type { EntityFormProps } from "./entityDialogTypes";
+import { SettingsPane, SettingsTabs } from "./SettingsTabs";
+import type {
+  EntityFormProps,
+  PropertyDraft,
+} from "./entityDialogTypes";
+
+interface DhcpRangeDraft {
+  start: string;
+  end: string;
+}
 
 export function NetworkEntityDialog({
   data,
@@ -36,6 +52,24 @@ export function NetworkEntityDialog({
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formIssues, setFormIssues] = useState<ValidationIssue[]>([]);
+  const [activeTab, setActiveTab] = useState("base");
+  const [dhcpDrafts, setDhcpDrafts] = useState<DhcpRangeDraft[]>(() =>
+    (editing?.dhcpRanges ?? []).map((range) => ({
+      start: range.start,
+      end: range.end,
+    })),
+  );
+  const [propertyDrafts, setPropertyDrafts] = useState<PropertyDraft[]>(
+    () => propertyDraftsFrom(editing?.properties),
+  );
+
+  function updateDhcpDraft(index: number, patch: Partial<DhcpRangeDraft>) {
+    setDhcpDrafts((current) =>
+      current.map((draft, i) =>
+        i === index ? { ...draft, ...patch } : draft,
+      ),
+    );
+  }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,6 +88,45 @@ export function NetworkEntityDialog({
     if (issues.length > 0) {
       setIssues(issues, setErrors);
       setFormIssues(issues);
+      setActiveTab("base");
+      return;
+    }
+
+    const halfFilled = dhcpDrafts.some(
+      (draft) => (draft.start.trim() === "") !== (draft.end.trim() === ""),
+    );
+    const ranges: PortalDhcpRange[] = dhcpDrafts
+      .filter(
+        (draft) => draft.start.trim() !== "" && draft.end.trim() !== "",
+      )
+      .map((draft) => ({
+        start: draft.start.trim(),
+        end: draft.end.trim(),
+      }));
+    const dhcpIssues = validateDhcpRangesPayload(
+      ranges,
+      cidr.trim() || undefined,
+    );
+    if (halfFilled) {
+      dhcpIssues.unshift({
+        path: "dhcpRanges",
+        message: "開始IPと終了IPの両方を入力してください",
+      });
+    }
+    if (dhcpIssues.length > 0) {
+      setErrors({});
+      setFormIssues(dhcpIssues);
+      setActiveTab("dhcp");
+      return;
+    }
+
+    const propertyIssues = validatePropertyEntries(
+      propertyDrafts.map((draft) => [draft.key, draft.value]),
+    );
+    if (propertyIssues.length > 0) {
+      setErrors({});
+      setFormIssues(propertyIssues);
+      setActiveTab("memo");
       return;
     }
 
@@ -64,6 +137,11 @@ export function NetworkEntityDialog({
       name: name.trim(),
       cidr: cidr.trim() || undefined,
       accent: accent.trim(),
+      note: editing?.note,
+      properties: normalizeProperties(
+        propertiesFromDrafts(propertyDrafts),
+      ),
+      dhcpRanges: ranges,
       sortOrder: parsedSortOrder,
     });
   }
@@ -71,6 +149,18 @@ export function NetworkEntityDialog({
   return (
     <form className="ouchi-entity-form" onSubmit={handleSubmit}>
       <FormNotice issues={formIssues} />
+      <SettingsTabs
+        activeTab={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          { id: "base", label: "基本" },
+          { id: "dhcp", label: "DHCP" },
+          { id: "memo", label: "メモ" },
+        ]}
+      />
+      <div className="ouchi-settings-panes">
+      <SettingsPane active={activeTab === "base"}>
+        <>
       <label className="ouchi-field">
         <span>ネットワーク名</span>
         <input
@@ -138,6 +228,67 @@ export function NetworkEntityDialog({
           {errors.sortOrder}
         </FieldError>
       </label>
+        </>
+      </SettingsPane>
+      <SettingsPane active={activeTab === "dhcp"}>
+        <div className="ouchi-dhcp-rows">
+          {dhcpDrafts.map((draft, index) => (
+            <div className="ouchi-dhcp-row" key={index}>
+              <input
+                aria-label="開始IP"
+                onChange={(event) =>
+                  updateDhcpDraft(index, { start: event.target.value })
+                }
+                placeholder="開始IP"
+                value={draft.start}
+              />
+              <span aria-hidden="true">–</span>
+              <input
+                aria-label="終了IP"
+                onChange={(event) =>
+                  updateDhcpDraft(index, { end: event.target.value })
+                }
+                placeholder="終了IP"
+                value={draft.end}
+              />
+              <button
+                aria-label={`${index + 1}番目のDHCP範囲を削除`}
+                onClick={() =>
+                  setDhcpDrafts((current) =>
+                    current.filter((_, i) => i !== index),
+                  )
+                }
+                type="button"
+              >
+                削除
+              </button>
+            </div>
+          ))}
+          <button
+            className="ouchi-dhcp-add"
+            onClick={() =>
+              setDhcpDrafts((current) => [
+                ...current,
+                { start: "", end: "" },
+              ])
+            }
+            type="button"
+          >
+            ＋ 範囲を追加
+          </button>
+          <p className="ouchi-dhcp-note">
+            範囲は複数設定できます。設定した範囲は IPアドレス管理
+            の空き計算から除外されます。
+          </p>
+        </div>
+      </SettingsPane>
+      <SettingsPane active={activeTab === "memo"}>
+        <PropertiesEditor
+          drafts={propertyDrafts}
+          setDrafts={setPropertyDrafts}
+        />
+      </SettingsPane>
+      </div>
 
       <FormActions
         disabled={saveDisabled}

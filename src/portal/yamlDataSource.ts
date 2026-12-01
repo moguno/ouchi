@@ -42,6 +42,7 @@ import {
   upgradeV14Document,
   upgradeV15Document,
   upgradeV16Document,
+  upgradeV17Document,
   upgradeV2Document,
   upgradeV3Document,
   upgradeV4Document,
@@ -78,7 +79,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     );
   }
 
-  const root = upgradeV16Document(
+  const root = upgradeV17Document(
+    upgradeV16Document(
     upgradeV15Document(
     upgradeV14Document(
     upgradeV13Document(
@@ -99,6 +101,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
           ),
         ),
       ),
+    ),
     ),
     ),
     ),
@@ -147,7 +150,14 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
   });
 
   const networkByName = new Map<string, PortalNetwork>();
+  const networkByDocId = new Map<number, PortalNetwork>();
   for (const [index, network] of networks.entries()) {
+    const docId = nullableNumber(
+      (networksRaw[index] as Record<string, unknown> | undefined)?.id,
+    );
+    if (docId !== undefined && !networkByDocId.has(docId)) {
+      networkByDocId.set(docId, network);
+    }
     if (!network.name) {
       continue;
     }
@@ -164,7 +174,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
   const devices: PortalDevice[] = [];
   const interfaces: PortalInterface[] = [];
   const deviceByName = new Map<string, PortalDevice>();
-  const interfaceByNaturalKey = new Map<string, PortalInterface>();
+  const interfaceByDocId = new Map<number, PortalInterface>();
+  const interfaceNameKeys = new Set<string>();
 
   devicesRaw.forEach((item, index) => {
     const path = `devices[${index}]`;
@@ -235,14 +246,15 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
           message: "インターフェース名は必須です",
         });
       }
-      const networkName = text(iface.network);
-      const network = networkName
-        ? networkByName.get(networkName)
-        : undefined;
-      if (networkName && !network) {
+      const networkDocId = nullableNumber(iface.network);
+      const network =
+        networkDocId !== undefined
+          ? networkByDocId.get(networkDocId)
+          : undefined;
+      if (networkDocId !== undefined && !network) {
         issues.push({
           path: `${interfacePath}.network`,
-          message: `ネットワーク「${networkName}」が存在しません`,
+          message: `ネットワークID ${networkDocId} が存在しません`,
         });
       }
       if (iface.properties !== undefined) {
@@ -265,15 +277,19 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
         properties: normalizeProperties(iface.properties),
       };
       interfaces.push(portalInterface);
+      const interfaceDocId = nullableNumber(iface.id);
+      if (interfaceDocId !== undefined && !interfaceByDocId.has(interfaceDocId)) {
+        interfaceByDocId.set(interfaceDocId, portalInterface);
+      }
       if (hostname && interfaceName) {
         const key = interfaceKey(hostname, interfaceName);
-        if (interfaceByNaturalKey.has(key)) {
+        if (interfaceNameKeys.has(key)) {
           issues.push({
             path: interfacePath,
             message: `${hostname} のインターフェース ${interfaceName} が重複しています`,
           });
         } else {
-          interfaceByNaturalKey.set(key, portalInterface);
+          interfaceNameKeys.add(key);
         }
       }
     }
@@ -314,20 +330,31 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     },
   );
 
-  const serviceBySubdomain = new Map<
-    string,
+  const relationNameByDocId = new Map<number, PortalRelationName>();
+  relationNames.forEach((portalRelationName, index) => {
+    const docId = nullableNumber(
+      (relationNamesRaw[index] as Record<string, unknown> | undefined)?.id,
+    );
+    if (docId !== undefined && !relationNameByDocId.has(docId)) {
+      relationNameByDocId.set(docId, portalRelationName);
+    }
+  });
+
+  const serviceByDocId = new Map<
+    number,
     { id: string; deviceId: string }
   >();
   servicesRaw.forEach((item, index) => {
     if (!isRecord(item)) {
       return;
     }
-    const subdomain = text(item.subdomain);
-    const hostInterface = interfaceByNaturalKey.get(
-      interfaceKey(text(item.device), text(item.interface)),
-    );
-    if (subdomain && hostInterface && !serviceBySubdomain.has(subdomain)) {
-      serviceBySubdomain.set(subdomain, {
+    const docId = nullableNumber(item.id);
+    const hostInterface =
+      typeof item.interface === "number"
+        ? interfaceByDocId.get(item.interface)
+        : undefined;
+    if (docId !== undefined && hostInterface && !serviceByDocId.has(docId)) {
+      serviceByDocId.set(docId, {
         id: `service-${index + 1}`,
         deviceId: hostInterface.deviceId,
       });
@@ -338,19 +365,29 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     const path = `relations[${index}]`;
     const relation = requiredRecord(item, path, issues);
     type YamlRelationEndpoint =
-      | { service: string }
-      | { device: string; interface: string };
+      | { service: number }
+      | { device: number; interface: number };
     const endpoint = (value: unknown): YamlRelationEndpoint =>
-      isRecord(value) && text(value.service)
-        ? { service: text(value.service) }
+      isRecord(value) && typeof value.service === "number"
+        ? { service: value.service }
         : {
-            device: isRecord(value) ? text(value.device) : "",
-            interface: isRecord(value) ? text(value.interface) : "",
+            device:
+              isRecord(value) && typeof value.device === "number"
+                ? value.device
+                : 0,
+            interface:
+              isRecord(value) && typeof value.interface === "number"
+                ? value.interface
+                : 0,
           };
     const from = endpoint(relation.from);
     const to = endpoint(relation.to);
-    const relationNameText = text(relation.relationName);
-    const relationName = relationNameByName.get(relationNameText);
+    const relationNameDocId = nullableNumber(relation.relationName);
+    const relationName =
+      relationNameDocId !== undefined
+        ? relationNameByDocId.get(relationNameDocId)
+        : undefined;
+    const relationNameText = relationName?.name ?? "";
     const fromLabel = text(relation.fromLabel);
     const toLabel = text(relation.toLabel);
     const resolveEndpoint = (
@@ -358,11 +395,11 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       side: "from" | "to",
     ): { deviceId: string; interfaceId: string | null; serviceId: string | null } => {
       if ("service" in value) {
-        const service = serviceBySubdomain.get(value.service);
+        const service = serviceByDocId.get(value.service);
         if (!service) {
           issues.push({
             path: `${path}.${side}.service`,
-            message: `サービス「${value.service}」が存在しません`,
+            message: `サービスID ${value.service} が存在しません`,
           });
           return { deviceId: "", interfaceId: null, serviceId: null };
         }
@@ -372,30 +409,22 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
           serviceId: service.id,
         };
       }
-      const device = deviceByName.get(value.device);
-      const iface = interfaceByNaturalKey.get(
-        interfaceKey(value.device, value.interface),
-      );
-      if (!device) {
-        issues.push({
-          path: `${path}.${side}.device`,
-          message: `デバイス「${value.device}」が存在しません`,
-        });
-      } else if (!iface) {
+      const iface = interfaceByDocId.get(value.interface);
+      if (!iface) {
         issues.push({
           path: `${path}.${side}.interface`,
-          message: `インターフェース「${value.device} / ${value.interface}」が存在しません`,
+          message: `インターフェースID ${value.interface} が存在しません`,
         });
       }
       return {
-        deviceId: device?.id ?? "",
+        deviceId: iface?.deviceId ?? "",
         interfaceId: iface?.id ?? null,
         serviceId: null,
       };
     };
     const fromResolved = resolveEndpoint(from, "from");
     const toResolved = resolveEndpoint(to, "to");
-    if (!relationNameText) {
+    if (relationNameDocId === undefined) {
       issues.push({
         path: `${path}.relationName`,
         message: "関係名は必須です",
@@ -403,7 +432,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     } else if (!relationName) {
       issues.push({
         path: `${path}.relationName`,
-        message: `関係名「${relationNameText}」が存在しません`,
+        message: `関係名ID ${relationNameDocId} が存在しません`,
       });
     }
     if (relationNameText) {
@@ -452,27 +481,20 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
   const services: PortalService[] = servicesRaw.map((item, index) => {
     const path = `services[${index}]`;
     const service = requiredRecord(item, path, issues);
-    const deviceName = text(service.device);
-    const interfaceName = text(service.interface);
-    const iface = interfaceByNaturalKey.get(
-      interfaceKey(deviceName, interfaceName),
-    );
-    if (!deviceName) {
-      issues.push({
-        path: `${path}.device`,
-        message: "deviceの自然キーは必須です",
-      });
-    }
-    if (!interfaceName) {
+    const interfaceDocId = nullableNumber(service.interface);
+    const iface =
+      interfaceDocId !== undefined
+        ? interfaceByDocId.get(interfaceDocId)
+        : undefined;
+    if (interfaceDocId === undefined) {
       issues.push({
         path: `${path}.interface`,
-        message: "interfaceの自然キーは必須です",
+        message: "interfaceのIDは必須です",
       });
-    }
-    if (deviceName && interfaceName && !iface) {
+    } else if (!iface) {
       issues.push({
-        path,
-        message: `${deviceName} のインターフェース ${interfaceName} が存在しません`,
+        path: `${path}.interface`,
+        message: `インターフェースID ${interfaceDocId} が存在しません`,
       });
     }
     if (service.properties !== undefined) {
@@ -488,8 +510,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       id: `service-${index + 1}`,
       projectId: "project-1",
       interfaceId: iface?.id ?? "",
-      subdomain: text(service.subdomain).toLowerCase(),
-      petname: nullableText(service.petname),
+      petname: text(service.petname),
       description: nullableText(service.description),
       properties: normalizeProperties(service.properties),
       scheme: text(service.scheme) as PortalServiceScheme,
@@ -503,7 +524,6 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
         service.iconKey,
         service.faviconUrl,
       ),
-      enabled: service.enabled === true,
       url: null,
       monitorUrl: null,
     };

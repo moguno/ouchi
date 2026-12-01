@@ -7,7 +7,6 @@ import {
   generateId,
   issuesToRecord,
   MAX_PROPERTY_KEY_LENGTH,
-  PLAINTEXT_SECRET_WARNING,
 } from "./validation";
 import type { PropertyDraft } from "./entityDialogTypes";
 
@@ -125,9 +124,6 @@ export function PropertiesEditor({
           プロパティを追加
         </button>
       </header>
-      <p className="ouchi-properties-warning" role="note">
-        {PLAINTEXT_SECRET_WARNING}。
-      </p>
       {drafts.length === 0 ? (
         <p className="ouchi-inline-hint">
           プロパティは未設定です。必要に応じて行を追加してください。

@@ -344,7 +344,6 @@ export function validateRelationNameInput(
 export function validateServiceInput(
   input: Pick<
     PortalService,
-    | "subdomain"
     | "petname"
     | "description"
     | "interfaceId"
@@ -356,26 +355,16 @@ export function validateServiceInput(
     | "serviceUrl"
     | "username"
     | "iconKey"
-    | "enabled"
     | "properties"
     | "sortOrder"
   >,
   data: PortalDataV2,
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  if (!input.subdomain.trim()) {
+  if (!input.petname.trim()) {
     issues.push({
-      path: "subdomain",
-      message: "サブドメインを入力してください",
-    });
-  } else if (
-    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(
-      input.subdomain.trim(),
-    )
-  ) {
-    issues.push({
-      path: "subdomain",
-      message: "サブドメインは英数字とハイフンで入力してください",
+      path: "petname",
+      message: "名前を入力してください",
     });
   }
   if (
@@ -430,9 +419,7 @@ export function validateServiceInput(
   if (!isIconKey(input.iconKey)) {
     issues.push({ path: "iconKey", message: "アイコンを選択してください" });
   }
-  if (typeof input.enabled !== "boolean") {
-    issues.push({ path: "enabled", message: "有効状態が不正です" });
-  }
+
   if (input.properties !== undefined) {
     issues.push(...validatePropertiesPayload(input.properties));
   }

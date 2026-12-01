@@ -57,7 +57,7 @@ function endpointSummary(
       return fallback;
     }
     const host = interfaces.find((iface) => iface.id === service.interfaceId);
-    const label = service.petname?.trim() || service.subdomain;
+    const label = service.petname.trim();
     return `${deviceLabel(devices, host?.deviceId)} / サービス: ${label}`;
   }
   const iface = interfaces.find((candidate) => candidate.id === interfaceId);
@@ -137,7 +137,7 @@ export function RelationEditor({
         >
           {deviceServices.map((service) => (
             <option key={service.id} value={service.id}>
-              {device.name} / {service.petname?.trim() || service.subdomain}
+              {device.name} / {service.petname.trim()}
             </option>
           ))}
         </optgroup>

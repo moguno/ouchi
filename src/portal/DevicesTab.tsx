@@ -10,7 +10,6 @@ interface DevicesTabProps {
   onAdd: () => void;
   onDelete: (id: string) => void;
   onEdit: (id: string) => void;
-  onDeviceMemo: (id: string) => void;
   saveDisabled?: boolean;
 }
 
@@ -27,7 +26,6 @@ export function DevicesTab({
   onAdd,
   onDelete,
   onEdit,
-  onDeviceMemo,
   saveDisabled = false,
 }: DevicesTabProps) {
   const addDisabled = data.networks.length === 0;
@@ -51,13 +49,6 @@ export function DevicesTab({
       },
       editLabel: `${displayName}を編集`,
       deleteLabel: `${displayName}を削除`,
-      actions: [
-        {
-          label: "メモ",
-          ariaLabel: `${displayName}のメモ`,
-          onClick: () => onDeviceMemo(device.id),
-        },
-      ],
       onEdit: () => onEdit(device.id),
       onDelete: () => onDelete(device.id),
     };

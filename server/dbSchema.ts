@@ -31,6 +31,7 @@ export type DbOptions = {
   networkDhcpRangesMigrationPath?: string;
   serviceSshRdpMigrationPath?: string;
   displayOrderMigrationPath?: string;
+  serviceDropSubdomainMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -495,6 +496,23 @@ export function applySchemaAndMigrations(
             "026_display_order.sql",
           );
         database.exec(readFileSync(displayOrderMigrationPath, "utf8"));
+      }
+
+      const serviceColumnsForDrop = database
+        .prepare("PRAGMA table_info(services)")
+        .all() as Array<{ name: string }>;
+      if (serviceColumnsForDrop.some((column) => column.name === "subdomain")) {
+        const serviceDropSubdomainMigrationPath =
+          options.serviceDropSubdomainMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "027_service_drop_subdomain.sql",
+          );
+        database.exec(
+          readFileSync(serviceDropSubdomainMigrationPath, "utf8"),
+        );
       }
 
       // The seed is a first-run convenience only. Once a ledger has

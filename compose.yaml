@@ -7,6 +7,10 @@ services:
       - "3000:3000"
     volumes:
       - ouchi-data:/app/data
+    environment:
+      OUCHI_ICONIFY_URL: http://iconify:3000
+    depends_on:
+      - iconify
 
   ouchi-mcp:
     image: ghcr.io/moguno/ouchi:latest
@@ -22,5 +26,17 @@ services:
     depends_on:
       - ouchi-portal
 
+  # Iconify API (third-party, https://iconify.design): serves the
+  # service icons and the icon picker search on the local network, so
+  # the portal never depends on the public API's rate limits. The
+  # portal proxies it under /iconify; no port is published. The cache
+  # volume keeps the downloaded icon data across recreations.
+  iconify:
+    image: iconify/api:3.2.0
+    restart: unless-stopped
+    volumes:
+      - iconify-cache:/data/iconify-api/cache
+
 volumes:
   ouchi-data:
+  iconify-cache:

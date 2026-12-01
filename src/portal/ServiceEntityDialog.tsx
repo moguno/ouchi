@@ -1,10 +1,10 @@
 import {
+  useRef,
   useState,
   type FormEvent,
   type RefObject,
 } from "react";
 import {
-  PORTAL_SERVICE_SCHEMES,
   type PortalIconReference,
   type PortalService,
   type PortalServiceProtocol,
@@ -13,16 +13,84 @@ import {
 } from "./types";
 import {
   generateId,
+  normalizeProperties,
+  validatePropertyEntries,
   validateServiceInput,
 } from "./validation";
+import { buildRdpFile, buildServiceUrl } from "./urls";
 import {
   FieldError,
   FormActions,
   FormNotice,
+  PropertiesEditor,
+  propertiesFromDrafts,
+  propertyDraftsFrom,
   setIssues,
 } from "./EntityFormParts";
-import type { EntityFormProps } from "./entityDialogTypes";
+import { IconPicker } from "./IconPicker";
+import { SettingsPane, SettingsTabs } from "./SettingsTabs";
+import type {
+  EntityFormProps,
+  PropertyDraft,
+} from "./entityDialogTypes";
 
+type LinkKind = "none" | "web" | "ssh" | "rdp";
+
+const LINK_KIND_OPTIONS: Array<{
+  kind: LinkKind;
+  label: string;
+  description: string;
+}> = [
+  {
+    kind: "none",
+    label: "リンクなし",
+    description: "タイルは表示のみ。ポートとプロトコルだけ出ます",
+  },
+  {
+    kind: "web",
+    label: "Web（http / https）",
+    description: "ブラウザで開くリンク",
+  },
+  {
+    kind: "ssh",
+    label: "SSH",
+    description: "ターミナルで接続するリンク",
+  },
+  {
+    kind: "rdp",
+    label: "リモートデスクトップ（RDP）",
+    description: "クリックで .rdp ファイルをダウンロード",
+  },
+];
+
+function kindOfScheme(scheme: PortalServiceScheme): LinkKind {
+  if (scheme === "http" || scheme === "https") {
+    return "web";
+  }
+  return scheme;
+}
+
+function defaultPort(kind: LinkKind, webScheme: "http" | "https"): number {
+  if (kind === "ssh") {
+    return 22;
+  }
+  if (kind === "rdp") {
+    return 3389;
+  }
+  if (kind === "web") {
+    return webScheme === "https" ? 443 : 80;
+  }
+  return 80;
+}
+
+/**
+ * The one service settings dialog: the basic fields (name,
+ * description, interface, display order) and the link settings
+ * (kind, scheme, port, protocol, paths, username) live on the
+ * 基本 tab, the icon on the アイコン tab and the memo
+ * (properties) on the メモ tab. Everything is saved together by
+ * the one submit.
+ */
 export function ServiceEntityDialog({
   data,
   editing,
@@ -31,7 +99,6 @@ export function ServiceEntityDialog({
   onSave,
   saveDisabled = false,
 }: EntityFormProps<PortalService>) {
-  const [subdomain, setSubdomain] = useState(editing?.subdomain ?? "");
   const [petname, setPetname] = useState(editing?.petname ?? "");
   const [description, setDescription] = useState(
     editing?.description ?? "",
@@ -39,8 +106,14 @@ export function ServiceEntityDialog({
   const [interfaceId, setInterfaceId] = useState(
     editing?.interfaceId ?? data.interfaces[0]?.id ?? "",
   );
-  const [scheme, setScheme] = useState<PortalServiceScheme>(
-    editing?.scheme ?? "http",
+  const initialKind: LinkKind = editing
+    ? kindOfScheme(editing.scheme)
+    : "web";
+  const initialWebScheme: "http" | "https" =
+    editing?.scheme === "https" ? "https" : "http";
+  const [kind, setKind] = useState<LinkKind>(initialKind);
+  const [webScheme, setWebScheme] = useState<"http" | "https">(
+    initialWebScheme,
   );
   const [protocol, setProtocol] = useState<PortalServiceProtocol>(
     editing?.protocol ?? "tcp",
@@ -50,17 +123,60 @@ export function ServiceEntityDialog({
   // 監視パスは後のマイルストーンのためUIを持たない。保存時は既存値を保持する。
   const monitorPath = editing?.monitorPath ?? "/";
   const [serviceUrl, setServiceUrl] = useState(editing?.serviceUrl ?? "");
-  // アイコンはアイコンダイアログが所有する。ここでは既存値を保持し、
-  // 新規作成時は未設定にする。
+  const [username, setUsername] = useState(editing?.username ?? "");
+  // アイコンはアイコンタブで編集する（新規作成時は未設定）。
   const [iconKey, setIconKey] = useState<PortalIconReference | null>(
     editing ? editing.iconKey : null,
   );
-  const [enabled, setEnabled] = useState(editing?.enabled ?? true);
+  const [activeTab, setActiveTab] = useState("base");
+  const [propertyDrafts, setPropertyDrafts] = useState<PropertyDraft[]>(
+    () => propertyDraftsFrom(editing?.properties),
+  );
   const [sortOrder, setSortOrder] = useState(
     editing?.sortOrder !== undefined ? String(editing.sortOrder) : "",
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formIssues, setFormIssues] = useState<ValidationIssue[]>([]);
+  // 種類を切り替えたとき、ポートが前の種類の既定値のままなら
+  // 新しい種類の既定値に寄せる。手で変えたポートはそのまま残す。
+  const lastDefaultRef = useRef(
+    defaultPort(initialKind, initialWebScheme),
+  );
+
+  const scheme: PortalServiceScheme = kind === "web" ? webScheme : kind;
+  const usesUsername = kind === "ssh" || kind === "rdp";
+  const effectiveUsername = usesUsername
+    ? username.trim()
+    : (editing?.username ?? "");
+
+  function switchContext(nextKind: LinkKind, nextWebScheme: "http" | "https") {
+    const nextDefault = defaultPort(nextKind, nextWebScheme);
+    if (port.trim() === "" || port === String(lastDefaultRef.current)) {
+      setPort(String(nextDefault));
+    }
+    lastDefaultRef.current = nextDefault;
+    setKind(nextKind);
+    setWebScheme(nextWebScheme);
+  }
+
+  const selectedIface = data.interfaces.find(
+    (item) => item.id === interfaceId,
+  );
+  const candidate = {
+    scheme,
+    port: Number(port),
+    topPath,
+    serviceUrl: serviceUrl.trim() || undefined,
+    username: effectiveUsername || undefined,
+    petname,
+  };
+  const servicePreview = selectedIface
+    ? buildServiceUrl(candidate, selectedIface)
+    : "";
+  const rdpPreview =
+    kind === "rdp" && selectedIface
+      ? buildRdpFile(candidate, selectedIface)
+      : null;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -68,7 +184,6 @@ export function ServiceEntityDialog({
       return;
     }
     const input = {
-      subdomain,
       petname,
       description,
       interfaceId,
@@ -78,10 +193,8 @@ export function ServiceEntityDialog({
       topPath: topPath.trim(),
       monitorPath: monitorPath.trim(),
       serviceUrl: serviceUrl.trim() || undefined,
-      // ユーザー名はトップダイアログが所有する。保存時は既存値を保持する。
-      username: editing?.username,
+      username: effectiveUsername || undefined,
       iconKey,
-      enabled,
       sortOrder:
         sortOrder.trim() === "" ? undefined : Number(sortOrder),
     };
@@ -89,6 +202,23 @@ export function ServiceEntityDialog({
     if (issues.length > 0) {
       setIssues(issues, setErrors);
       setFormIssues(issues);
+      // Base fields are validated first; anything else from this
+      // validator (link kind onward, icon) lives on the launcher tab.
+      const basePaths = new Set(["petname", "interfaceId", "sortOrder"]);
+      setActiveTab(
+        issues.some((issue) => basePaths.has(issue.path))
+          ? "base"
+          : "launcher",
+      );
+      return;
+    }
+    const propertyIssues = validatePropertyEntries(
+      propertyDrafts.map((draft) => [draft.key, draft.value]),
+    );
+    if (propertyIssues.length > 0) {
+      setErrors({});
+      setFormIssues(propertyIssues);
+      setActiveTab("memo");
       return;
     }
 
@@ -96,11 +226,11 @@ export function ServiceEntityDialog({
     setFormIssues([]);
     onSave("service", {
       id: editing?.id ?? generateId("service"),
-      subdomain: subdomain.trim().toLowerCase(),
-      petname: petname.trim() || undefined,
+      petname: petname.trim(),
       description: description.trim() || undefined,
-      // プロパティはメモダイアログが所有する。保存時は既存値を保持する。
-      properties: editing?.properties ?? {},
+      properties: normalizeProperties(
+        propertiesFromDrafts(propertyDrafts),
+      ),
       interfaceId,
       scheme,
       port: Number(port),
@@ -108,45 +238,87 @@ export function ServiceEntityDialog({
       topPath: topPath.trim(),
       monitorPath: monitorPath.trim(),
       serviceUrl: serviceUrl.trim() || undefined,
-      username: editing?.username,
+      username: effectiveUsername || undefined,
       iconKey,
-      enabled,
       sortOrder:
         sortOrder.trim() === "" ? undefined : Number(sortOrder),
     });
   }
 
+  const portField = (
+    <label className="ouchi-field">
+      <span>ポート</span>
+      <input
+        aria-describedby={errors.port ? "service-port-error" : undefined}
+        aria-invalid={Boolean(errors.port)}
+        inputMode="numeric"
+        onChange={(event) => setPort(event.target.value)}
+        value={port}
+      />
+      <FieldError id="service-port-error">{errors.port}</FieldError>
+    </label>
+  );
+  const protocolField = (
+    <label className="ouchi-field">
+      <span>プロトコル</span>
+      <select
+        onChange={(event) =>
+          setProtocol(event.target.value as PortalServiceProtocol)
+        }
+        value={protocol}
+      >
+        <option value="tcp">TCP</option>
+        <option value="udp">UDP</option>
+      </select>
+    </label>
+  );
+  const usernameField = (
+    <label className="ouchi-field">
+      <span>ユーザー名</span>
+      <input
+        aria-describedby={errors.username ? "service-username-error" : undefined}
+        aria-invalid={Boolean(errors.username)}
+        onChange={(event) => setUsername(event.target.value)}
+        placeholder={
+          kind === "rdp" ? "空欄なら接続時に入力" : "空欄ならクライアント側の既定ユーザー"
+        }
+        value={username}
+      />
+      <FieldError id="service-username-error">{errors.username}</FieldError>
+    </label>
+  );
+
   return (
     <form className="ouchi-entity-form" onSubmit={handleSubmit}>
       <FormNotice issues={formIssues} />
+      <SettingsTabs
+        activeTab={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          { id: "base", label: "基本" },
+          { id: "launcher", label: "ランチャー" },
+          { id: "memo", label: "メモ" },
+        ]}
+      />
+      <div className="ouchi-settings-panes">
+      <SettingsPane active={activeTab === "base"}>
+        <>
       <label className="ouchi-field">
         <span id="service-petname-label">名前</span>
         <input
           aria-labelledby="service-petname-label"
+          aria-describedby={
+            errors.petname ? "service-petname-error" : undefined
+          }
+          aria-invalid={Boolean(errors.petname)}
           onChange={(event) => setPetname(event.target.value)}
           placeholder="例: おうちGit"
           ref={firstFieldRef as RefObject<HTMLInputElement | null>}
+          required
           value={petname}
         />
-        <small>未入力ならサブドメインを表示します。</small>
-      </label>
-
-      <label className="ouchi-field">
-        <span>サブドメイン</span>
-        <input
-          aria-label="サブドメイン"
-          aria-describedby={
-            errors.subdomain ? "service-subdomain-error" : undefined
-          }
-          aria-invalid={Boolean(errors.subdomain)}
-          onChange={(event) => setSubdomain(event.target.value)}
-          placeholder="例: gitea"
-          required
-          value={subdomain}
-        />
-        <small>`ouchi.local/&lt;サブドメイン&gt;` のパス名になります。</small>
-        <FieldError id="service-subdomain-error">
-          {errors.subdomain}
+        <FieldError id="service-petname-error">
+          {errors.petname}
         </FieldError>
       </label>
 
@@ -211,19 +383,133 @@ export function ServiceEntityDialog({
           {errors.sortOrder}
         </FieldError>
       </label>
+        </>
+      </SettingsPane>
+      <SettingsPane active={activeTab === "launcher"}>
+        <>
+      <div className="ouchi-field">
+        <span>リンクの種類</span>
+        <div className="ouchi-icon-picker-options">
+          {LINK_KIND_OPTIONS.map((option) => (
+            <label className="ouchi-icon-picker-option" key={option.kind}>
+              <input
+                checked={kind === option.kind}
+                name="service-link-kind"
+                onChange={() => switchContext(option.kind, webScheme)}
+                type="radio"
+              />
+              <span>
+                <strong>{option.label}</strong>
+                <small>{option.description}</small>
+              </span>
+            </label>
+          ))}
+        </div>
+      </div>
 
-      <div className="ouchi-form-grid">
-        <label className="ouchi-checkbox-field">
-          <input
-            checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
-            type="checkbox"
-          />
-          <span>
-            <strong>サービスを有効にする</strong>
-            <small>リダイレクトの対象にします。</small>
-          </span>
-        </label>
+      {kind === "web" && (
+        <div className="ouchi-field">
+          <span>スキーム</span>
+          <div className="ouchi-inline-radios">
+            {(["http", "https"] as const).map((value) => (
+              <label key={value}>
+                <input
+                  checked={webScheme === value}
+                  name="service-web-scheme"
+                  onChange={() => switchContext("web", value)}
+                  type="radio"
+                />
+                {value.toUpperCase()}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {kind === "web" && (
+        <>
+          <div className="ouchi-form-grid ouchi-form-grid--url">
+            {portField}
+            {protocolField}
+          </div>
+          <label className="ouchi-field">
+            <span>トップパス</span>
+            <input
+              aria-describedby={
+                errors.topPath ? "service-top-path-error" : undefined
+              }
+              aria-invalid={Boolean(errors.topPath)}
+              onChange={(event) => setTopPath(event.target.value)}
+              placeholder="/"
+              value={topPath}
+            />
+            <FieldError id="service-top-path-error">
+              {errors.topPath}
+            </FieldError>
+          </label>
+          <label className="ouchi-field">
+            <span>サービスURL（任意）</span>
+            <input
+              aria-describedby={
+                errors.serviceUrl ? "service-url-error" : "service-url-help"
+              }
+              aria-invalid={Boolean(errors.serviceUrl)}
+              onChange={(event) => setServiceUrl(event.target.value)}
+              placeholder="空欄なら所属IPから自動生成"
+              type="url"
+              value={serviceUrl}
+            />
+            <small id="service-url-help">
+              空欄の場合はスキーム、IP、ポート、トップパスから生成します。
+            </small>
+            <FieldError id="service-url-error">{errors.serviceUrl}</FieldError>
+          </label>
+        </>
+      )}
+
+      {kind === "none" && (
+        <div className="ouchi-form-grid ouchi-form-grid--url">
+          {portField}
+          {protocolField}
+        </div>
+      )}
+
+      {usesUsername && (
+        <div className="ouchi-form-grid ouchi-form-grid--url">
+          {portField}
+          {usernameField}
+        </div>
+      )}
+
+      {selectedIface && kind !== "rdp" && (
+        <div className="ouchi-url-preview">
+          <span>サービス</span>
+          <code>{servicePreview ?? "（リンクなし）"}</code>
+        </div>
+      )}
+      {kind === "rdp" && (
+        <div className="ouchi-url-preview">
+          <span>ダウンロード</span>
+          <code>
+            {rdpPreview
+              ? `${rdpPreview.filename}\n${rdpPreview.content.trim()}`
+              : "（IPが未設定のため生成できません）"}
+          </code>
+        </div>
+      )}
+        <IconPicker
+          onChange={setIconKey}
+          serviceUrl={servicePreview || undefined}
+          value={iconKey}
+        />
+        </>
+      </SettingsPane>
+      <SettingsPane active={activeTab === "memo"}>
+        <PropertiesEditor
+          drafts={propertyDrafts}
+          setDrafts={setPropertyDrafts}
+        />
+      </SettingsPane>
       </div>
 
       <FormActions

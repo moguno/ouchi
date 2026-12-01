@@ -18,7 +18,6 @@ import type {
   PortalService,
 } from "../src/portal/types";
 import { EntityDialog } from "../src/portal/EntityDialog";
-import { ServiceIconDialog } from "../src/portal/ServiceIconDialog";
 import { ServiceIcon } from "../src/portal/icons";
 import { colorValueForInput } from "../src/portal/colorValue";
 import { ledgerYamlToPortalData } from "../src/portal/yamlDataSource";
@@ -52,7 +51,6 @@ const service = (
 ): PortalService => ({
   id: "1",
   interfaceId: "11",
-  subdomain: "gitea",
   petname: "おうちGit",
   description: "Gitサーバ",
   scheme: "http",
@@ -61,7 +59,6 @@ const service = (
   topPath: "/",
   monitorPath: "/api/v1/version",
   iconKey: null,
-  enabled: true,
   url: "http://192.168.0.19:3000/",
   monitorUrl: "http://192.168.0.19:3000/api/v1/version",
   ...overrides,
@@ -178,7 +175,6 @@ const portalData: PortalDataV2 = {
     service({
       id: "2",
       interfaceId: "13",
-      subdomain: "notion",
       petname: "Notion",
       description: "外部SaaS",
       scheme: "https",
@@ -240,8 +236,7 @@ const apiData: PortalApiData = {
     id: index + 1,
     projectId: 1,
     interfaceId: Number(item.interfaceId),
-    subdomain: item.subdomain,
-    petname: item.petname ?? null,
+    petname: item.petname,
     description: item.description ?? null,
     properties: item.properties ?? {},
     port: item.port,
@@ -252,7 +247,6 @@ const apiData: PortalApiData = {
     serviceUrl: item.serviceUrl ?? null,
     username: item.username ?? null,
     iconKey: item.iconKey,
-    enabled: item.enabled,
     sortOrder: (index + 1) * 10,
     url: item.url ?? null,
     monitorUrl: item.monitorUrl ?? null,
@@ -293,8 +287,6 @@ const apiData: PortalApiData = {
       relation.toServiceId === null ? null : Number(relation.toServiceId),
     fromServiceName: null,
     toServiceName: null,
-    fromServiceSubdomain: null,
-    toServiceSubdomain: null,
     fromLabel: relation.fromLabel,
     toLabel: relation.toLabel,
     port: relation.port,
@@ -640,9 +632,10 @@ describe("OuchiPortal", () => {
     );
 
     await user.click(
-      within(view).getByRole("button", { name: "L3 Switchのメモ" }),
+      within(view).getByRole("button", { name: "L3 Switchを編集" }),
     );
-    dialog = screen.getByRole("dialog", { name: "L3 Switchのメモ" });
+    dialog = screen.getByRole("dialog", { name: "デバイスを編集" });
+    await user.click(within(dialog).getByRole("tab", { name: "メモ" }));
     expect(
       within(dialog).getByRole("button", { name: "プロパティを追加" }),
     ).toBeEnabled();
@@ -656,12 +649,11 @@ describe("OuchiPortal", () => {
     await user.click(within(view).getByRole("tab", { name: /サービス/ }));
     await user.click(
       within(view).getByRole("button", {
-        name: "ホームダッシュボードのアイコン",
+        name: "ホームダッシュボードを編集",
       }),
     );
-    dialog = screen.getByRole("dialog", {
-      name: "ホームダッシュボードのアイコン",
-    });
+    dialog = screen.getByRole("dialog", { name: "サービスを編集" });
+    await user.click(within(dialog).getByRole("tab", { name: "ランチャー" }));
     expect(
       within(dialog).getByRole("textbox", { name: "アイコン" }),
     ).toBeEnabled();
@@ -1239,6 +1231,7 @@ describe("OuchiPortal", () => {
         toLabel: "親ホスト",
         port: null,
         protocol: null,
+        properties: {},
       });
     });
   });
@@ -1346,6 +1339,7 @@ describe("OuchiPortal", () => {
         toLabel: "",
         port: null,
         protocol: null,
+        properties: {},
       });
     });
 
@@ -1658,8 +1652,8 @@ describe("OuchiPortal", () => {
         },
       ],
       services: [
-        service({ id: "s1", interfaceId: "11", subdomain: "appa" }),
-        service({ id: "s2", interfaceId: "12", subdomain: "appb" }),
+        service({ id: "s1", interfaceId: "11", petname: "appa" }),
+        service({ id: "s2", interfaceId: "12", petname: "appb" }),
       ],
       settings: { domain: "ouchi.local", title: "タイル確認" },
     };
@@ -2216,7 +2210,7 @@ describe("OuchiPortal", () => {
     ).toBeTruthy();
   });
 
-  it("uses plain service tables and keeps icon selection in the dialog", async () => {
+  it("shows service icons in the table and keeps icon selection in the dialog", async () => {
     const user = userEvent.setup();
     render(<OuchiPortal data={portalData} />);
 
@@ -2235,20 +2229,24 @@ describe("OuchiPortal", () => {
     // The display-order column leads the table; YAML-loaded data
     // carries no stored order, so the cell shows a dash.
     expect(giteaCells[0]).toHaveTextContent(/^—$/);
-    expect(giteaCells[2]).toHaveTextContent(/^gitea$/);
+    expect(giteaCells[2]).toHaveTextContent(/^おうちGit$/);
     expect(giteaCells[3]).toHaveTextContent(/^nanopi-r2s$/);
     expect(giteaCells[3]).not.toHaveTextContent("192.168.0.19");
-    expect(giteaCells[4]).toHaveTextContent("http://192.168.0.19:3000/");
+    expect(giteaCells[4]).toHaveTextContent(/^eth0$/);
+    expect(giteaCells[5]).toHaveTextContent("http://192.168.0.19:3000/");
 
     const serviceRow = within(view)
       .getByText("Notion", { exact: true })
       .closest("tr") as HTMLElement;
-    expect(serviceRow.querySelector(".ouchi-service-mark")).toBeNull();
+    expect(
+      serviceRow.querySelector(".ouchi-service-mark"),
+    ).not.toBeNull();
 
     await user.click(
-      within(view).getByRole("button", { name: "Notionのアイコン" }),
+      within(view).getByRole("button", { name: "Notionを編集" }),
     );
-    const dialog = screen.getByRole("dialog", { name: "Notionのアイコン" });
+    const dialog = screen.getByRole("dialog", { name: "サービスを編集" });
+    await user.click(within(dialog).getByRole("tab", { name: "ランチャー" }));
     expect(
       dialog.querySelector(
         ".ouchi-icon-field-preview .ouchi-service-mark--url",
@@ -2435,7 +2433,7 @@ describe("OuchiPortal", () => {
     ).toBeVisible();
   });
 
-  it("adds a service with basic fields only and no status input", async () => {
+  it("adds a service with the merged form and no status input", async () => {
     const user = userEvent.setup();
     render(<OuchiPortal data={portalData} />);
 
@@ -2447,11 +2445,19 @@ describe("OuchiPortal", () => {
     const dialog = screen.getByRole("dialog", { name: "サービスを追加" });
 
     expect(
-      within(dialog).getByRole("textbox", { name: "サブドメイン" }),
+      within(dialog).getByRole("textbox", { name: "名前" }),
     ).toBeInTheDocument();
     expect(
-      within(dialog).queryByRole("combobox", { name: "プロトコル" }),
+      within(dialog).queryByRole("textbox", { name: "サブドメイン" }),
     ).not.toBeInTheDocument();
+    // The link settings live in this one form, on the launcher tab.
+    await user.click(within(dialog).getByRole("tab", { name: "ランチャー" }));
+    expect(
+      within(dialog).getByRole("radio", { name: /Web/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("combobox", { name: "プロトコル" }),
+    ).toBeInTheDocument();
     expect(
       within(dialog).queryByRole("searchbox", { name: "アイコンを検索" }),
     ).not.toBeInTheDocument();
@@ -2463,18 +2469,50 @@ describe("OuchiPortal", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("can unset the icon from the icon dialog", async () => {
+  it("edits link settings in the same dialog, with port following the kind", async () => {
+    const user = userEvent.setup();
+    render(<OuchiPortal data={portalData} />);
+
+    await user.click(screen.getByRole("button", { name: "管理" }));
+    const view = screen.getByRole("region", { name: "ポータルを管理" });
+    await user.click(within(view).getByRole("tab", { name: /サービス/ }));
+    await user.click(
+      within(view).getByRole("button", { name: "おうちGitを編集" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "サービスを編集" });
+
+    await user.click(within(dialog).getByRole("tab", { name: "ランチャー" }));
+    // Web by default: the port is the service's own 3000.
+    expect(
+      within(dialog).getByRole("textbox", { name: "ポート" }),
+    ).toHaveValue("3000");
+    await user.click(within(dialog).getByRole("radio", { name: /SSH/ }));
+    // 3000 is a hand-set port (not the web default), so it does not
+    // follow the kind; the username field appears and the preview
+    // turns into an ssh URL on the same port.
+    expect(
+      within(dialog).getByRole("textbox", { name: "ポート" }),
+    ).toHaveValue("3000");
+    expect(
+      within(dialog).getByRole("textbox", { name: "ユーザー名" }),
+    ).toBeInTheDocument();
+    expect(dialog.textContent).toContain("ssh://192.168.0.19:3000");
+  });
+
+  it("can unset the icon from the launcher tab", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn();
     render(
-      <ServiceIconDialog
+      <EntityDialog
         data={portalData}
+        editingId={portalData.services[0].id}
+        kind="service"
         onClose={() => undefined}
         onSave={onSave}
-        service={portalData.services[0]}
       />,
     );
-    const dialog = screen.getByRole("dialog", { name: "おうちGitのアイコン" });
+    const dialog = screen.getByRole("dialog", { name: "サービスを編集" });
+    await user.click(within(dialog).getByRole("tab", { name: "ランチャー" }));
 
     await user.clear(
       within(dialog).getByRole("textbox", { name: "アイコン" }),
@@ -2482,21 +2520,29 @@ describe("OuchiPortal", () => {
     await user.click(
       within(dialog).getByRole("button", { name: "保存" }),
     );
-    expect(onSave).toHaveBeenCalledWith(portalData.services[0].id, null);
+    expect(onSave).toHaveBeenCalledWith(
+      "service",
+      expect.objectContaining({
+        id: portalData.services[0].id,
+        iconKey: null,
+      }),
+    );
   });
 
-  it("can enter an explicit image URL", async () => {
+  it("can enter an explicit image URL in the launcher tab", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn();
     render(
-      <ServiceIconDialog
+      <EntityDialog
         data={portalData}
+        editingId={portalData.services[1].id}
+        kind="service"
         onClose={() => undefined}
         onSave={onSave}
-        service={portalData.services[1]}
       />,
     );
-    const dialog = screen.getByRole("dialog", { name: "Notionのアイコン" });
+    const dialog = screen.getByRole("dialog", { name: "サービスを編集" });
+    await user.click(within(dialog).getByRole("tab", { name: "ランチャー" }));
 
     await user.clear(
       within(dialog).getByRole("textbox", { name: "アイコン" }),
@@ -2509,8 +2555,11 @@ describe("OuchiPortal", () => {
       within(dialog).getByRole("button", { name: "保存" }),
     );
     expect(onSave).toHaveBeenCalledWith(
-      portalData.services[1].id,
-      "url:https://icons.example/service.svg",
+      "service",
+      expect.objectContaining({
+        id: portalData.services[1].id,
+        iconKey: "url:https://icons.example/service.svg",
+      }),
     );
   });
 
@@ -2587,7 +2636,7 @@ describe("OuchiPortal", () => {
     ).toBeTruthy();
   });
 
-  it("loads every device property in the memo dialog and sends the complete map on save", async () => {
+  it("loads every device property in the memo tab and sends the complete map on save", async () => {
     const user = userEvent.setup();
     const propertyData: PortalDataV2 = {
       ...portalData,
@@ -2615,21 +2664,16 @@ describe("OuchiPortal", () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(screen.getByRole("tab", { name: /デバイス/ }));
     await user.click(
-      screen.getByRole("button", { name: "nanopi-r2sのメモ" }),
+      screen.getByRole("button", { name: "nanopi-r2sを編集" }),
     );
-    const dialog = screen.getByRole("dialog", { name: "nanopi-r2sのメモ" });
+    const dialog = screen.getByRole("dialog", { name: "デバイスを編集" });
+    await user.click(within(dialog).getByRole("tab", { name: "メモ" }));
     expect(
       within(dialog).getByRole("textbox", { name: "プロパティキー 1" }),
     ).toHaveValue("vault_path");
     expect(
       within(dialog).getByRole("textbox", { name: "プロパティ値 1" }),
     ).toHaveValue("sops/devices/nanopi");
-    expect(
-      within(dialog).getByText(
-        /平文の秘密情報は入力しないこと。必要な場合は SOPS などで暗号化した文字列を入れること/,
-      ),
-    ).toBeVisible();
-
     await user.click(
       within(dialog).getByRole("button", { name: "プロパティを追加" }),
     );
@@ -2660,7 +2704,7 @@ describe("OuchiPortal", () => {
     });
   });
 
-  it("loads every service property in the memo dialog and sends the complete map on save", async () => {
+  it("loads every service property in the memo tab and sends the complete map on save", async () => {
     const user = userEvent.setup();
     const propertyData: PortalDataV2 = {
       ...portalData,
@@ -2688,9 +2732,10 @@ describe("OuchiPortal", () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(screen.getByRole("tab", { name: /サービス/ }));
     await user.click(
-      screen.getByRole("button", { name: "おうちGitのメモ" }),
+      screen.getByRole("button", { name: "おうちGitを編集" }),
     );
-    const dialog = screen.getByRole("dialog", { name: "おうちGitのメモ" });
+    const dialog = screen.getByRole("dialog", { name: "サービスを編集" });
+    await user.click(within(dialog).getByRole("tab", { name: "メモ" }));
     expect(
       within(dialog).getByRole("textbox", { name: "プロパティキー 1" }),
     ).toHaveValue("sops_key");
@@ -2798,6 +2843,8 @@ describe("OuchiPortal", () => {
       cidr: null,
       accent: "#4ba755",
       note: null,
+      properties: {},
+      dhcpRanges: [],
       projectId: 1,
     });
   });

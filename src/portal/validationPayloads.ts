@@ -399,17 +399,10 @@ export function validateServicePayload(input: unknown): ValidationIssue[] {
       message: "インターフェースIDが不正です",
     });
   }
-  if (!isNonEmptyString(input.subdomain)) {
-    issues.push({ path: "subdomain", message: "サブドメインは必須です" });
-  } else if (
-    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(input.subdomain.trim())
-  ) {
-    issues.push({
-      path: "subdomain",
-      message: "サブドメインは英数字とハイフンで入力してください",
-    });
+  if (!isNonEmptyString(input.petname)) {
+    issues.push({ path: "petname", message: "名前は必須です" });
   }
-  for (const field of ["petname", "description", "iconKey"] as const) {
+  for (const field of ["description", "iconKey"] as const) {
     if (input[field] !== undefined && !isNullableString(input[field])) {
       issues.push({ path: field, message: `${field}が不正です` });
     }
@@ -459,9 +452,6 @@ export function validateServicePayload(input: unknown): ValidationIssue[] {
       path: "serviceUrl",
       message: "サービスURLはHTTPまたはHTTPSで入力してください",
     });
-  }
-  if (typeof input.enabled !== "boolean") {
-    issues.push({ path: "enabled", message: "有効フラグが不正です" });
   }
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));

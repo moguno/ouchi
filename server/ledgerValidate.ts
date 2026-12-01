@@ -52,6 +52,13 @@ import {
   uniqueMap,
 } from "./ledgerValues";
 
+/** A document id: a positive integer, or 0 when absent/invalid. */
+function idValue(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : 0;
+}
+
 function validateSshKey(
   input: unknown,
   index: number,
@@ -64,6 +71,9 @@ function validateSshKey(
   }
 
   const issues: ValidationIssue[] = [];
+  if (idValue(input.id) === 0) {
+    issues.push({ path: `${path}.id`, message: "idは必須です" });
+  }
   for (const field of ["owner", "purpose", "keyType", "publicKey"] as const) {
     if (!textValue(input[field])) {
       issues.push({ path: `${path}.${field}`, message: `${field}は必須です` });
@@ -89,6 +99,7 @@ function validateSshKey(
   }
 
   return {
+    id: idValue(input.id),
     owner: textValue(input.owner),
     purpose: textValue(input.purpose),
     keyType: textValue(input.keyType),
@@ -192,7 +203,14 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     if (!isRecord(item)) {
       return;
     }
+    if (idValue(item.id) === 0) {
+      issues.push({
+        path: `networks[${index}].id`,
+        message: "idは必須です",
+      });
+    }
     networks.push({
+      id: idValue(item.id),
       name: textValue(item.name),
       cidr: nullableText(item.cidr),
       accent: textValue(item.accent),
@@ -215,6 +233,12 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       ...issue,
       path: `devices[${index}]${issue.path === "root" ? "" : `.${issue.path}`}`,
     })));
+    if (idValue(item.id) === 0) {
+      issues.push({
+        path: `devices[${index}].id`,
+        message: "idは必須です",
+      });
+    }
     if (!Array.isArray(item.interfaces)) {
       issues.push({
         path: `devices[${index}].interfaces`,
@@ -232,11 +256,27 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         });
         return;
       }
+      if (idValue(iface.id) === 0) {
+        issues.push({
+          path: `${interfacePath}.id`,
+          message: "idは必須です",
+        });
+      }
+      if (
+        iface.network !== null &&
+        iface.network !== undefined &&
+        idValue(iface.network) === 0
+      ) {
+        issues.push({
+          path: `${interfacePath}.network`,
+          message: "networkのIDが不正です",
+        });
+      }
       const synthetic: PortalInterfaceInput = {
         deviceId: index + 1,
         name: textValue(iface.name),
         networkId:
-          nullableText(iface.network) === null ? null : interfaceIndex + 1,
+          typeof iface.network === "number" ? iface.network : null,
         ip: nullableText(iface.ip),
         mac: nullableText(iface.mac),
         ...(iface.properties !== undefined
@@ -248,14 +288,16 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         path: `${interfacePath}.${issue.path}`,
       })));
       interfaces.push({
+        id: idValue(iface.id),
         name: textValue(iface.name),
-        network: nullableText(iface.network),
+        network: typeof iface.network === "number" ? iface.network : null,
         ip: nullableText(iface.ip),
         mac: nullableText(iface.mac),
         properties: normalizeProperties(iface.properties),
       });
     });
     devices.push({
+      id: idValue(item.id),
       hostname: textValue(item.hostname),
       petname: nullablePetname(item.petname),
       category: item.category as PortalDeviceInput["category"],
@@ -284,7 +326,14 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         path: `relationNames[${index}].${issue.path}`,
       })),
     );
+    if (idValue(item.id) === 0) {
+      issues.push({
+        path: `relationNames[${index}].id`,
+        message: "idは必須です",
+      });
+    }
     relationNames.push({
+      id: idValue(item.id),
       name: textValue(item.name),
       color: textValue(item.color),
       lineStart: isLineEndpointShape(item.lineStart)
@@ -304,16 +353,16 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       return;
     }
     const endpoint = (value: unknown): LedgerRelationEndpoint =>
-      isRecord(value) && textValue(value.service)
-        ? { service: textValue(value.service) }
+      isRecord(value) && typeof value.service === "number"
+        ? { service: value.service }
         : {
-            device: isRecord(value) ? textValue(value.device) : "",
-            interface: isRecord(value) ? textValue(value.interface) : "",
+            device: isRecord(value) ? idValue(value.device) : 0,
+            interface: isRecord(value) ? idValue(value.interface) : 0,
           };
     const from = endpoint(item.from);
     const to = endpoint(item.to);
     const synthetic: PortalRelationInput = {
-      relationName: textValue(item.relationName),
+      relationName: String(idValue(item.relationName)),
       fromInterfaceId: "service" in from ? null : index + 1,
       fromServiceId: "service" in from ? index + 1 : null,
       toInterfaceId: "service" in to ? null : index + 2,
@@ -338,17 +387,17 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       if (!value.device) {
         issues.push({
           path: `relations[${index}].${field}.device`,
-          message: "deviceのホスト名は必須です",
+          message: "deviceのIDは必須です",
         });
       }
       if (!value.interface) {
         issues.push({
           path: `relations[${index}].${field}.interface`,
-          message: "interface名は必須です",
+          message: "interfaceのIDは必須です",
         });
       }
     }
-    if (!textValue(item.relationName)) {
+    if (idValue(item.relationName) === 0) {
       issues.push({
         path: `relations[${index}].relationName`,
         message: "relationNameは必須です",
@@ -357,7 +406,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     relations.push({
       from,
       to,
-      relationName: textValue(item.relationName),
+      relationName: idValue(item.relationName),
       fromLabel: textValue(item.fromLabel),
       toLabel: textValue(item.toLabel),
       ...(typeof item.port === "number" ? { port: item.port } : {}),
@@ -383,8 +432,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     );
     const synthetic: PortalServiceInput = {
       interfaceId: index + 1,
-      subdomain: textValue(item.subdomain),
-      petname: nullablePetname(item.petname),
+      petname: textValue(item.petname),
       description: nullableText(item.description),
       port: item.port as number,
       protocol: item.protocol as PortalServiceInput["protocol"],
@@ -395,17 +443,22 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       username: nullableText(item.username),
       iconKey,
       properties: normalizeProperties(item.properties),
-      enabled: item.enabled as boolean,
     };
     issues.push(...validateServicePayload(synthetic).map((issue) => ({
       ...issue,
       path: `services[${index}].${issue.path}`,
     })));
+    if (idValue(item.id) === 0) {
+      issues.push({
+        path: `services[${index}].id`,
+        message: "idは必須です",
+      });
+    }
     for (const field of ["device", "interface"] as const) {
-      if (!textValue(item[field])) {
+      if (idValue(item[field]) === 0) {
         issues.push({
           path: `services[${index}].${field}`,
-          message: `${field}の自然キーは必須です`,
+          message: `${field}のIDは必須です`,
         });
       }
     }
@@ -420,10 +473,10 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       });
     }
     services.push({
-      subdomain: textValue(item.subdomain).toLowerCase(),
-      device: textValue(item.device),
-      interface: textValue(item.interface),
-      petname: nullablePetname(item.petname),
+      id: idValue(item.id),
+      device: idValue(item.device),
+      interface: idValue(item.interface),
+      petname: textValue(item.petname),
       description: nullableText(item.description),
       port: item.port as number,
       protocol: item.protocol as PortalServiceInput["protocol"],
@@ -434,7 +487,6 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       username: nullableText(item.username),
       iconKey,
       properties: normalizeProperties(item.properties),
-      enabled: item.enabled as boolean,
     });
   });
 
@@ -461,21 +513,21 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       issues.push({ path, message: "デバイス鍵の形式が不正です" });
       return;
     }
-    if (!textValue(item.device)) {
+    if (idValue(item.device) === 0) {
       issues.push({
         path: `${path}.device`,
-        message: "deviceのホスト名は必須です",
+        message: "deviceのIDは必須です",
       });
     }
-    if (!textValue(item.publicKey)) {
+    if (idValue(item.sshKey) === 0) {
       issues.push({
-        path: `${path}.publicKey`,
-        message: "publicKeyは必須です",
+        path: `${path}.sshKey`,
+        message: "sshKeyのIDは必須です",
       });
     }
     deviceKeys.push({
-      device: textValue(item.device),
-      publicKey: textValue(item.publicKey),
+      device: idValue(item.device),
+      sshKey: idValue(item.sshKey),
     });
   });
 
@@ -483,14 +535,17 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     throw new LedgerValidationError(issues);
   }
 
-  const networkByName = uniqueMap(
+  // Name uniqueness still applies (the database constrains network
+  // names, hostnames, relation names and public keys); only the
+  // cross-references moved to ids.
+  uniqueMap(
     networks,
     (network) => network.name,
     (network) => "networks",
     "ネットワーク名",
     issues,
   );
-  const deviceByName = uniqueMap(
+  uniqueMap(
     devices,
     (device) => device.hostname,
     (device) => "devices",
@@ -498,20 +553,13 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     issues,
   );
   uniqueMap(
-    services,
-    (service) => service.subdomain,
-    (service) => "services",
-    "サブドメイン",
-    issues,
-  );
-  const sshKeyByPublicKey = uniqueMap(
     sshKeys,
     (key) => key.publicKey,
     (key) => "sshKeys",
     "公開鍵",
     issues,
   );
-  const relationNameByName = uniqueMap(
+  uniqueMap(
     relationNames,
     (relationName) => relationName.name,
     (relationName) =>
@@ -519,6 +567,31 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     "関係名",
     issues,
   );
+
+  const indexById = <T extends { id: number }>(
+    items: T[],
+    collection: string,
+  ): Map<number, T> => {
+    const map = new Map<number, T>();
+    items.forEach((item, index) => {
+      if (item.id === 0) {
+        return;
+      }
+      if (map.has(item.id)) {
+        issues.push({
+          path: `${collection}[${index}].id`,
+          message: `ID ${item.id} が重複しています`,
+        });
+      }
+      map.set(item.id, item);
+    });
+    return map;
+  };
+  const networkById = indexById(networks, "networks");
+  const deviceById = indexById(devices, "devices");
+  const relationNameById = indexById(relationNames, "relationNames");
+  const serviceById = indexById(services, "services");
+  const sshKeyById = indexById(sshKeys, "sshKeys");
 
   const cidrs = new Set<string>();
   networks.forEach((network, index) => {
@@ -539,18 +612,31 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     cidrs.add(network.cidr);
   });
 
-  const interfaceKeys = new Set<string>();
+  const interfaceById = new Map<
+    number,
+    { device: LedgerDevice; iface: LedgerInterface }
+  >();
+  const interfaceNameKeys = new Set<string>();
   const ipOwners = new Map<string, string>();
   devices.forEach((device, deviceIndex) => {
     device.interfaces.forEach((iface, interfaceIndex) => {
       const path =
         `devices[${deviceIndex}].interfaces[${interfaceIndex}]`;
+      if (iface.id !== 0) {
+        if (interfaceById.has(iface.id)) {
+          issues.push({
+            path: `${path}.id`,
+            message: `ID ${iface.id} が重複しています`,
+          });
+        }
+        interfaceById.set(iface.id, { device, iface });
+      }
       if (iface.network !== null) {
-        const network = networkByName.get(iface.network);
+        const network = networkById.get(iface.network);
         if (!network) {
           issues.push({
             path: `${path}.network`,
-            message: `ネットワーク「${iface.network}」が存在しません`,
+            message: `ネットワークID ${iface.network} が存在しません`,
           });
         } else if (
           iface.ip &&
@@ -571,14 +657,14 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         });
       }
 
-      const interfaceKey = `${device.hostname}\u0000${iface.name}`;
-      if (interfaceKeys.has(interfaceKey)) {
+      const interfaceNameKey = `${device.id}\u0000${iface.name}`;
+      if (interfaceNameKeys.has(interfaceNameKey)) {
         issues.push({
           path,
           message: `${device.hostname} のインターフェース ${iface.name} が重複しています`,
         });
       }
-      interfaceKeys.add(interfaceKey);
+      interfaceNameKeys.add(interfaceNameKey);
 
       if (iface.ip) {
         const owner = ipOwners.get(iface.ip);
@@ -594,53 +680,63 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     });
   });
 
-  const serviceBySubdomain = new Map(
-    services.map((service) => [service.subdomain, service] as const),
-  );
-  const endpointDevice = (endpoint: LedgerRelationEndpoint) =>
-    "service" in endpoint
-      ? serviceBySubdomain.get(endpoint.service)?.device
-      : endpoint.device;
+  const endpointDeviceId = (
+    endpoint: LedgerRelationEndpoint,
+  ): number | undefined => {
+    if ("service" in endpoint) {
+      const service = serviceById.get(endpoint.service);
+      if (!service) {
+        return undefined;
+      }
+      return interfaceById.get(service.interface)?.device.id;
+    }
+    return endpoint.device;
+  };
   const endpointKey = (endpoint: LedgerRelationEndpoint) =>
     "service" in endpoint
       ? `service:${endpoint.service}`
-      : `interface:${endpoint.device}\u0000${endpoint.interface}`;
+      : `interface:${endpoint.interface}`;
   const relationKeys = new Set<string>();
   relations.forEach((relation, index) => {
-    if (!relationNameByName.has(relation.relationName)) {
+    if (!relationNameById.has(relation.relationName)) {
       issues.push({
         path: `relations[${index}].relationName`,
-        message: `関係名「${relation.relationName}」が存在しません`,
+        message: `関係名ID ${relation.relationName} が存在しません`,
       });
     }
     for (const field of ["from", "to"] as const) {
       const endpoint = relation[field];
       if ("service" in endpoint) {
-        if (!serviceBySubdomain.has(endpoint.service)) {
+        if (!serviceById.has(endpoint.service)) {
           issues.push({
             path: `relations[${index}].${field}.service`,
-            message: `サービス「${endpoint.service}」が存在しません`,
+            message: `サービスID ${endpoint.service} が存在しません`,
           });
         }
         continue;
       }
-      if (!deviceByName.has(endpoint.device)) {
+      const ifaceEntry = interfaceById.get(endpoint.interface);
+      if (!deviceById.has(endpoint.device)) {
         issues.push({
           path: `relations[${index}].${field}.device`,
-          message: `デバイス「${endpoint.device}」が存在しません`,
+          message: `デバイスID ${endpoint.device} が存在しません`,
         });
-      } else if (
-        !interfaceKeys.has(`${endpoint.device}\u0000${endpoint.interface}`)
-      ) {
+      } else if (!ifaceEntry) {
         issues.push({
           path: `relations[${index}].${field}.interface`,
-          message: `インターフェース「${endpoint.device} / ${endpoint.interface}」が存在しません`,
+          message: `インターフェースID ${endpoint.interface} が存在しません`,
+        });
+      } else if (ifaceEntry.device.id !== endpoint.device) {
+        issues.push({
+          path: `relations[${index}].${field}.interface`,
+          message: `インターフェースID ${endpoint.interface} はデバイスID ${endpoint.device} に属していません`,
         });
       }
     }
     if (
       !("service" in relation.from) &&
       !("service" in relation.to) &&
+      relation.from.device !== 0 &&
       relation.from.device === relation.to.device
     ) {
       issues.push({
@@ -649,8 +745,8 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       });
     }
     if (
-      endpointDevice(relation.from) !== undefined &&
-      endpointDevice(relation.from) === endpointDevice(relation.to) &&
+      endpointDeviceId(relation.from) !== undefined &&
+      endpointDeviceId(relation.from) === endpointDeviceId(relation.to) &&
       "service" in relation.from &&
       "service" in relation.to &&
       relation.from.service === relation.to.service
@@ -681,40 +777,41 @@ export function validateDocument(root: RecordValue): LedgerDocument {
   });
 
   services.forEach((service, index) => {
-    if (!deviceByName.has(service.device)) {
+    if (!deviceById.has(service.device)) {
       issues.push({
         path: `services[${index}].device`,
-        message: `デバイス「${service.device}」が存在しません`,
+        message: `デバイスID ${service.device} が存在しません`,
       });
     }
-    if (
-      !interfaceKeys.has(
-        `${service.device}\u0000${service.interface}`,
-      )
-    ) {
+    const ifaceEntry = interfaceById.get(service.interface);
+    if (!ifaceEntry) {
       issues.push({
-        path: `services[${index}]`,
-        message:
-          `${service.device} のインターフェース ${service.interface} が存在しません`,
+        path: `services[${index}].interface`,
+        message: `インターフェースID ${service.interface} が存在しません`,
+      });
+    } else if (ifaceEntry.device.id !== service.device) {
+      issues.push({
+        path: `services[${index}].interface`,
+        message: `インターフェースID ${service.interface} はデバイスID ${service.device} に属していません`,
       });
     }
   });
 
   const deviceKeyPairs = new Set<string>();
   deviceKeys.forEach((deviceKey, index) => {
-    if (!deviceByName.has(deviceKey.device)) {
+    if (!deviceById.has(deviceKey.device)) {
       issues.push({
         path: `deviceKeys[${index}].device`,
-        message: `デバイス「${deviceKey.device}」が存在しません`,
+        message: `デバイスID ${deviceKey.device} が存在しません`,
       });
     }
-    if (!sshKeyByPublicKey.has(deviceKey.publicKey)) {
+    if (!sshKeyById.has(deviceKey.sshKey)) {
       issues.push({
-        path: `deviceKeys[${index}].publicKey`,
-        message: "sshKeysに存在しない公開鍵です",
+        path: `deviceKeys[${index}].sshKey`,
+        message: `SSH鍵ID ${deviceKey.sshKey} が存在しません`,
       });
     }
-    const pair = `${deviceKey.device}\u0000${deviceKey.publicKey}`;
+    const pair = `${deviceKey.device}\u0000${deviceKey.sshKey}`;
     if (deviceKeyPairs.has(pair)) {
       issues.push({
         path: `deviceKeys[${index}]`,

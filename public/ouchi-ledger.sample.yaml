@@ -1,4 +1,4 @@
-format: ouchi-ledger/17
+format: ouchi-ledger/18
 exportedAt: "2026-11-21T09:00:00.000Z"
 settings:
   domain: ouchi.example
@@ -9,34 +9,41 @@ settings:
     バックアップ: 週1回、台帳YAMLをエクスポートして保管
 project: デフォルト
 networks:
-  - name: 家族用LAN
+  - id: 1
+    name: 家族用LAN
     cidr: 198.51.100.0/24
     accent: "#5b9bd6"
     note: RFC 5737 TEST-NET-2。自宅端末用
-  - name: ホームラボ
+  - id: 2
+    name: ホームラボ
     cidr: 203.0.113.0/24
     accent: "#4ba755"
     note: RFC 5737 TEST-NET-3。仮想化基盤とサーバー用
     properties:
       方針: 検証はステージングで先に試してから本番へ
-  - name: 個人ネットワーク
+  - id: 3
+    name: 個人ネットワーク
     cidr: 198.18.0.0/24
     accent: "#d69132"
     note: RFC 2544 ベンチマーク用。個人向け端末と検証用ホストの架空ネットワーク
-  - name: データ基盤
+  - id: 4
+    name: データ基盤
     cidr: 198.18.1.0/24
     accent: "#b0483e"
     note: RFC 2544 ベンチマーク用範囲。DB専用の架空ネットワーク（アプリ基盤からL3スイッチ経由で到達）
-  - name: アプリ基盤
+  - id: 5
+    name: アプリ基盤
     cidr: 198.18.2.0/24
     accent: "#00838f"
     note: RFC 2544 ベンチマーク用範囲。アプリケーションサーバー用の架空ネットワーク
-  - name: インターネット
+  - id: 6
+    name: インターネット
     cidr: 192.0.2.0/24
     accent: "#7467a8"
     note: RFC 5737 TEST-NET-1。WAN と外部サービス用
 devices:
-  - hostname: l3-switch
+  - id: 1
+    hostname: l3-switch
     petname: L3 Switch
     category: network
     sshUser: null
@@ -44,25 +51,31 @@ devices:
     meterEnabled: false
     note: 5つの内部ネットワークを接続する架空のL3スイッチ
     interfaces:
-      - name: eth0
-        network: 家族用LAN
+      - id: 1
+        name: eth0
+        network: 1
         ip: 198.51.100.1
         properties:
           役割: 家族用LAN向けのゲートウェイ
           速度: 1Gbps
-      - name: eth1
-        network: ホームラボ
+      - id: 2
+        name: eth1
+        network: 2
         ip: 203.0.113.1
-      - name: eth2
-        network: 個人ネットワーク
+      - id: 3
+        name: eth2
+        network: 3
         ip: 198.18.0.1
-      - name: eth3
-        network: データ基盤
+      - id: 4
+        name: eth3
+        network: 4
         ip: 198.18.1.1
-      - name: eth4
-        network: アプリ基盤
+      - id: 5
+        name: eth4
+        network: 5
         ip: 198.18.2.1
-  - hostname: cedar-host
+  - id: 2
+    hostname: cedar-host
     petname: Alicia
     category: physical
     sshUser: deploy
@@ -70,10 +83,12 @@ devices:
     meterEnabled: true
     note: ホームラボで3台のVMを抱える架空の物理ホスト
     interfaces:
-      - name: eth0
-        network: ホームラボ
+      - id: 6
+        name: eth0
+        network: 2
         ip: 203.0.113.10
-  - hostname: birch-print
+  - id: 3
+    hostname: birch-print
     petname: Akari
     category: physical
     sshUser: print
@@ -81,10 +96,12 @@ devices:
     meterEnabled: true
     note: 架空の家庭向けプリントサーバー
     interfaces:
-      - name: eth0
-        network: 家族用LAN
+      - id: 7
+        name: eth0
+        network: 1
         ip: 198.51.100.20
-  - hostname: maple-nas
+  - id: 4
+    hostname: maple-nas
     petname: Aika
     category: physical
     sshUser: archive
@@ -92,10 +109,12 @@ devices:
     meterEnabled: true
     note: 架空の家庭用ファイル保管庫
     interfaces:
-      - name: eth0
-        network: 家族用LAN
+      - id: 8
+        name: eth0
+        network: 1
         ip: 198.51.100.21
-  - hostname: willow-weather
+  - id: 5
+    hostname: willow-weather
     petname: Alice
     category: physical
     sshUser: sensor
@@ -103,10 +122,12 @@ devices:
     meterEnabled: true
     note: 架空の気象センサー集約機
     interfaces:
-      - name: eth0
-        network: 家族用LAN
+      - id: 9
+        name: eth0
+        network: 1
         ip: 198.51.100.22
-  - hostname: clover-cam
+  - id: 6
+    hostname: clover-cam
     petname: Aria
     category: physical
     sshUser: camera
@@ -114,10 +135,12 @@ devices:
     meterEnabled: true
     note: 架空の家庭内カメラ録画機
     interfaces:
-      - name: eth0
-        network: 家族用LAN
+      - id: 10
+        name: eth0
+        network: 1
         ip: 198.51.100.23
-  - hostname: granite-backup
+  - id: 7
+    hostname: granite-backup
     petname: Akira
     category: physical
     sshUser: backup
@@ -125,10 +148,12 @@ devices:
     meterEnabled: true
     note: 架空のオフライン世代バックアップ機
     interfaces:
-      - name: eth0
-        network: ホームラボ
+      - id: 11
+        name: eth0
+        network: 2
         ip: 203.0.113.40
-  - hostname: slate-mail
+  - id: 8
+    hostname: slate-mail
     petname: Athena
     category: physical
     sshUser: postmaster
@@ -136,10 +161,12 @@ devices:
     meterEnabled: true
     note: 架空の宅内メールサーバー
     interfaces:
-      - name: eth0
-        network: ホームラボ
+      - id: 12
+        name: eth0
+        network: 2
         ip: 203.0.113.41
-  - hostname: juniper-dns
+  - id: 9
+    hostname: juniper-dns
     petname: Hime
     category: physical
     sshUser: resolver
@@ -147,10 +174,12 @@ devices:
     meterEnabled: true
     note: 架空のプライマリDNSサーバー
     interfaces:
-      - name: eth0
-        network: ホームラボ
+      - id: 13
+        name: eth0
+        network: 2
         ip: 203.0.113.42
-  - hostname: amber-vault
+  - id: 10
+    hostname: amber-vault
     petname: Maa
     category: physical
     sshUser: vault
@@ -158,10 +187,12 @@ devices:
     meterEnabled: true
     note: 架空の長期アーカイブ保管庫
     interfaces:
-      - name: eth0
-        network: ホームラボ
+      - id: 14
+        name: eth0
+        network: 2
         ip: 203.0.113.43
-  - hostname: harbor-core
+  - id: 11
+    hostname: harbor-core
     petname: VM201
     category: vm
     sshUser: lab
@@ -169,10 +200,12 @@ devices:
     meterEnabled: true
     note: 架空のアプリ基盤
     interfaces:
-      - name: eth0
-        network: ホームラボ
+      - id: 15
+        name: eth0
+        network: 2
         ip: 203.0.113.31
-  - hostname: atlas-lab
+  - id: 12
+    hostname: atlas-lab
     petname: VM202
     category: vm
     sshUser: lab
@@ -180,10 +213,12 @@ devices:
     meterEnabled: true
     note: 架空の検証環境
     interfaces:
-      - name: eth0
-        network: ホームラボ
+      - id: 16
+        name: eth0
+        network: 2
         ip: 203.0.113.32
-  - hostname: forge-ci
+  - id: 13
+    hostname: forge-ci
     petname: VM203
     category: vm
     sshUser: runner
@@ -191,10 +226,12 @@ devices:
     meterEnabled: true
     note: 架空の継続的インテグレーション環境
     interfaces:
-      - name: eth0
-        network: ホームラボ
+      - id: 17
+        name: eth0
+        network: 2
         ip: 203.0.113.33
-  - hostname: l2-switch
+  - id: 14
+    hostname: l2-switch
     petname: L2 Switch
     category: network
     sshUser: null
@@ -202,10 +239,12 @@ devices:
     meterEnabled: false
     note: 個人ネットワークを収容する架空のL2スイッチ
     interfaces:
-      - name: eth0
-        network: 個人ネットワーク
+      - id: 18
+        name: eth0
+        network: 3
         ip: 198.18.0.2
-  - hostname: akari
+  - id: 15
+    hostname: akari
     petname: Atra
     category: physical
     sshUser: owner
@@ -213,10 +252,12 @@ devices:
     meterEnabled: true
     note: 個人ネットワークで2台のVMを抱える架空の物理ホスト
     interfaces:
-      - name: eth0
-        network: 個人ネットワーク
+      - id: 19
+        name: eth0
+        network: 3
         ip: 198.18.0.10
-  - hostname: acorn-notes
+  - id: 16
+    hostname: acorn-notes
     petname: VM301
     category: vm
     sshUser: owner
@@ -224,10 +265,12 @@ devices:
     meterEnabled: true
     note: 架空の個人用ノート環境
     interfaces:
-      - name: eth0
-        network: 個人ネットワーク
+      - id: 20
+        name: eth0
+        network: 3
         ip: 198.18.0.31
-  - hostname: fern-gallery
+  - id: 17
+    hostname: fern-gallery
     petname: VM302
     category: vm
     sshUser: viewer
@@ -235,10 +278,12 @@ devices:
     meterEnabled: true
     note: 架空の個人向け写真ギャラリー
     interfaces:
-      - name: eth0
-        network: 個人ネットワーク
+      - id: 21
+        name: eth0
+        network: 3
         ip: 198.18.0.32
-  - hostname: lumen-notes
+  - id: 18
+    hostname: lumen-notes
     petname: Google Drive
     category: service
     sshUser: null
@@ -246,10 +291,12 @@ devices:
     meterEnabled: false
     note: Google のクラウドストレージを表す架空のサービス端末
     interfaces:
-      - name: eth0
-        network: インターネット
+      - id: 22
+        name: eth0
+        network: 6
         ip: null
-  - hostname: ouchi-pages
+  - id: 19
+    hostname: ouchi-pages
     petname: GitHub
     category: service
     sshUser: null
@@ -257,10 +304,12 @@ devices:
     meterEnabled: false
     note: GitHub Pages で公開するこのポータル自身
     interfaces:
-      - name: eth0
-        network: インターネット
+      - id: 23
+        name: eth0
+        network: 6
         ip: null
-  - hostname: basalt-db
+  - id: 20
+    hostname: basalt-db
     petname: DB1
     category: physical
     sshUser: dbadmin
@@ -268,10 +317,12 @@ devices:
     meterEnabled: true
     note: 架空のプライマリDBサーバー（PostgreSQL）
     interfaces:
-      - name: eth0
-        network: データ基盤
+      - id: 24
+        name: eth0
+        network: 4
         ip: 198.18.1.11
-  - hostname: onyx-db
+  - id: 21
+    hostname: onyx-db
     petname: DB2
     category: physical
     sshUser: dbadmin
@@ -279,10 +330,12 @@ devices:
     meterEnabled: true
     note: 架空のレプリカDBサーバー（PostgreSQL、ストリーミングレプリケーション）
     interfaces:
-      - name: eth0
-        network: データ基盤
+      - id: 25
+        name: eth0
+        network: 4
         ip: 198.18.1.12
-  - hostname: app1
+  - id: 22
+    hostname: app1
     petname: アプリケーション1
     category: physical
     sshUser: app
@@ -290,10 +343,12 @@ devices:
     meterEnabled: true
     note: 架空のアプリケーションサーバー1号機（業務Webアプリ）
     interfaces:
-      - name: eth0
-        network: アプリ基盤
+      - id: 26
+        name: eth0
+        network: 5
         ip: 198.18.2.11
-  - hostname: app2
+  - id: 23
+    hostname: app2
     petname: アプリケーション2
     category: physical
     sshUser: app
@@ -301,10 +356,12 @@ devices:
     meterEnabled: true
     note: 架空のアプリケーションサーバー2号機（業務Webアプリ）
     interfaces:
-      - name: eth0
-        network: アプリ基盤
+      - id: 27
+        name: eth0
+        network: 5
         ip: 198.18.2.12
-  - hostname: app3
+  - id: 24
+    hostname: app3
     petname: アプリケーション3
     category: physical
     sshUser: app
@@ -312,10 +369,12 @@ devices:
     meterEnabled: true
     note: 架空のアプリケーションサーバー3号機（業務Webアプリ、Webhook受信）
     interfaces:
-      - name: eth0
-        network: アプリ基盤
+      - id: 28
+        name: eth0
+        network: 5
         ip: 198.18.2.13
-  - hostname: quartz-nas
+  - id: 25
+    hostname: quartz-nas
     petname: ファイルサーバ
     category: physical
     sshUser: files
@@ -323,119 +382,125 @@ devices:
     meterEnabled: true
     note: 架空のファイルサーバー（アプリ向けNFSエクスポート）
     interfaces:
-      - name: eth0
-        network: データ基盤
+      - id: 29
+        name: eth0
+        network: 4
         ip: 198.18.1.21
 relationNames:
-  - name: VM
+  - id: 1
+    name: VM
     color: "#d48a2f"
-  - name: レプリケーション
+  - id: 2
+    name: レプリケーション
     color: "#c2185b"
     lineStart: none
     lineEnd: arrow
-  - name: DB
+  - id: 3
+    name: DB
     color: "#0277bd"
     lineStart: none
     lineEnd: arrow
-  - name: Webhook
+  - id: 4
+    name: Webhook
     color: "#f4511e"
     lineStart: none
     lineEnd: arrow
-  - name: NFS
+  - id: 5
+    name: NFS
     color: "#558b2f"
     lineStart: none
     lineEnd: arrow
 relations:
   - from:
-      device: cedar-host
-      interface: eth0
+      device: 2
+      interface: 6
     to:
-      device: harbor-core
-      interface: eth0
-    relationName: VM
+      device: 11
+      interface: 15
+    relationName: 1
     fromLabel: 親ホスト
     toLabel: VM
   - from:
-      device: cedar-host
-      interface: eth0
+      device: 2
+      interface: 6
     to:
-      device: atlas-lab
-      interface: eth0
-    relationName: VM
+      device: 12
+      interface: 16
+    relationName: 1
     fromLabel: 親ホスト
     toLabel: VM
   - from:
-      device: cedar-host
-      interface: eth0
+      device: 2
+      interface: 6
     to:
-      device: forge-ci
-      interface: eth0
-    relationName: VM
+      device: 13
+      interface: 17
+    relationName: 1
     fromLabel: 親ホスト
     toLabel: VM
   - from:
-      device: akari
-      interface: eth0
+      device: 15
+      interface: 19
     to:
-      device: acorn-notes
-      interface: eth0
-    relationName: VM
+      device: 16
+      interface: 20
+    relationName: 1
     fromLabel: 親ホスト
     toLabel: VM
   - from:
-      device: akari
-      interface: eth0
+      device: 15
+      interface: 19
     to:
-      device: fern-gallery
-      interface: eth0
-    relationName: VM
+      device: 17
+      interface: 21
+    relationName: 1
     fromLabel: 親ホスト
     toLabel: VM
   - from:
-      device: basalt-db
-      interface: eth0
+      device: 20
+      interface: 24
     to:
-      device: onyx-db
-      interface: eth0
-    relationName: レプリケーション
+      device: 21
+      interface: 25
+    relationName: 2
     fromLabel: プライマリ
     toLabel: レプリカ
   - from:
-      service: app1
+      service: 19
     to:
-      device: basalt-db
-      interface: eth0
-    relationName: DB
+      device: 20
+      interface: 24
+    relationName: 3
     port: 5432
     protocol: tcp
   - from:
-      service: app2
+      service: 20
     to:
-      device: basalt-db
-      interface: eth0
-    relationName: DB
+      device: 20
+      interface: 24
+    relationName: 3
     port: 5432
     protocol: tcp
   - from:
-      service: app1
+      service: 19
     to:
-      service: app3
-    relationName: Webhook
+      service: 21
+    relationName: 4
     fromLabel: データ到着
     toLabel: /api/v1/hook
   - from:
-      device: quartz-nas
-      interface: eth0
+      device: 25
+      interface: 29
     to:
-      device: app2
-      interface: eth0
-    relationName: NFS
+      device: 23
+      interface: 27
+    relationName: 5
     fromLabel: /var/exports/data
     toLabel: /mnt/data
 services:
-  - subdomain: home
-    device: l3-switch
-    interface: eth0
+  - id: 1
+    device: 1
+    interface: 1
     petname: ホームダッシュボード
     description: 架空の家庭内ダッシュボード
     port: 80
@@ -445,10 +510,9 @@ services:
     monitorPath: /
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: workshop
-    device: harbor-core
-    interface: eth0
+  - id: 2
+    device: 11
+    interface: 15
     petname: 工房Git
     description: 架空のソースコード置き場
     port: 3000
@@ -458,10 +522,9 @@ services:
     monitorPath: /api/v1/version
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: media-vault
-    device: cedar-host
-    interface: eth0
+  - id: 3
+    device: 2
+    interface: 6
     petname: メディア倉庫
     description: 架空の写真・映像ライブラリ
     port: 8096
@@ -471,10 +534,9 @@ services:
     monitorPath: /
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: atlas
-    device: atlas-lab
-    interface: eth0
+  - id: 4
+    device: 12
+    interface: 16
     petname: 実験卓
     description: 架空の仮想化コンソール
     port: 8006
@@ -484,10 +546,9 @@ services:
     monitorPath: /
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: forge
-    device: forge-ci
-    interface: eth0
+  - id: 5
+    device: 13
+    interface: 17
     petname: 工房CI
     description: 架空のビルドランナー
     port: 8080
@@ -497,10 +558,9 @@ services:
     monitorPath: /health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: edge-admin
-    device: l3-switch
-    interface: eth1
+  - id: 6
+    device: 1
+    interface: 2
     petname: 境界管理
     description: 架空のルーター管理画面
     port: 443
@@ -510,10 +570,9 @@ services:
     monitorPath: /
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: lumen-notes
-    device: lumen-notes
-    interface: eth0
+  - id: 7
+    device: 18
+    interface: 22
     petname: Google Drive
     description: Google のクラウドストレージサービス
     port: 443
@@ -523,10 +582,9 @@ services:
     monitorPath: /
     serviceUrl: https://drive.google.com/
     iconKey: url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/google-drive.svg
-    enabled: true
-  - subdomain: ouchi-pages
-    device: ouchi-pages
-    interface: eth0
+  - id: 8
+    device: 19
+    interface: 23
     petname: GitHub
     description: GitHub Pages で公開するこのポータル自身
     port: 443
@@ -536,10 +594,9 @@ services:
     monitorPath: /
     serviceUrl: https://moguno.github.io/ouchi/
     iconKey: url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/github.svg
-    enabled: true
-  - subdomain: birch-print
-    device: birch-print
-    interface: eth0
+  - id: 9
+    device: 3
+    interface: 7
     petname: 樺の家プリント
     description: 架空の文書印刷キュー
     port: 631
@@ -549,10 +606,9 @@ services:
     monitorPath: /printers
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: maple-files
-    device: maple-nas
-    interface: eth0
+  - id: 10
+    device: 4
+    interface: 8
     petname: メープル保管庫
     description: 架空の家庭用ファイル共有
     port: 9000
@@ -562,10 +618,9 @@ services:
     monitorPath: /health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: willow-weather
-    device: willow-weather
-    interface: eth0
+  - id: 11
+    device: 5
+    interface: 9
     petname: ウィロー気象台
     description: 架空の室温・気象ダッシュボード
     port: 8081
@@ -575,10 +630,9 @@ services:
     monitorPath: /status
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: clover-cam
-    device: clover-cam
-    interface: eth0
+  - id: 12
+    device: 6
+    interface: 10
     petname: クローバー見守り
     description: 架空の家庭内カメラコンソール
     port: 8888
@@ -588,10 +642,9 @@ services:
     monitorPath: /health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: granite-restore
-    device: granite-backup
-    interface: eth0
+  - id: 13
+    device: 7
+    interface: 11
     petname: 花崗岩リストア
     description: 架空の世代バックアップ管理画面
     port: 8082
@@ -601,10 +654,9 @@ services:
     monitorPath: /health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: slate-post
-    device: slate-mail
-    interface: eth0
+  - id: 14
+    device: 8
+    interface: 12
     petname: スレート郵便局
     description: 架空の宅内Webメール
     port: 8443
@@ -614,10 +666,9 @@ services:
     monitorPath: /health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: juniper-dns
-    device: juniper-dns
-    interface: eth0
+  - id: 15
+    device: 9
+    interface: 13
     petname: ジュニパー名前札
     description: 架空のDNSゾーン管理画面
     port: 5380
@@ -627,10 +678,9 @@ services:
     monitorPath: /api/health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: amber-index
-    device: amber-vault
-    interface: eth0
+  - id: 16
+    device: 10
+    interface: 14
     petname: 琥珀アーカイブ
     description: 架空の長期アーカイブ検索画面
     port: 8083
@@ -640,10 +690,9 @@ services:
     monitorPath: /health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: basalt-db
-    device: basalt-db
-    interface: eth0
+  - id: 17
+    device: 20
+    interface: 24
     petname: 玄武岩DB管理
     description: 架空のプライマリDB管理画面（pgAdmin）
     port: 5050
@@ -653,10 +702,9 @@ services:
     monitorPath: /misc/ping
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: onyx-db
-    device: onyx-db
-    interface: eth0
+  - id: 18
+    device: 21
+    interface: 25
     petname: オニキスDB管理
     description: 架空のレプリカDB管理画面（pgAdmin）
     port: 5050
@@ -666,10 +714,9 @@ services:
     monitorPath: /misc/ping
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: app1
-    device: app1
-    interface: eth0
+  - id: 19
+    device: 22
+    interface: 26
     petname: アプリ1号機
     description: 架空の業務Webアプリケーション
     port: 8080
@@ -679,10 +726,9 @@ services:
     monitorPath: /health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: app2
-    device: app2
-    interface: eth0
+  - id: 20
+    device: 23
+    interface: 27
     petname: アプリ2号機
     description: 架空の業務Webアプリケーション
     port: 8080
@@ -692,10 +738,9 @@ services:
     monitorPath: /health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: app3
-    device: app3
-    interface: eth0
+  - id: 21
+    device: 24
+    interface: 28
     petname: アプリ3号機
     description: 架空の業務Webアプリケーション（Webhook受信エンドポイント付き）
     port: 8080
@@ -705,10 +750,9 @@ services:
     monitorPath: /health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: quartz-files
-    device: quartz-nas
-    interface: eth0
+  - id: 22
+    device: 25
+    interface: 29
     petname: ファイルサーバ管理
     description: 架空のファイル共有・NFSエクスポート管理画面
     port: 9000
@@ -718,10 +762,9 @@ services:
     monitorPath: /health
     serviceUrl: null
     iconKey: favicon
-    enabled: true
-  - subdomain: basalt-pg
-    device: basalt-db
-    interface: eth0
+  - id: 23
+    device: 20
+    interface: 24
     petname: 玄武岩DB本体
     description: 架空のPostgreSQL本体（HTTP管理画面なし）
     port: 5432
@@ -731,6 +774,5 @@ services:
     monitorPath: null
     serviceUrl: null
     iconKey: null
-    enabled: true
 sshKeys: []
 deviceKeys: []

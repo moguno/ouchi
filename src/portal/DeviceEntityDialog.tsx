@@ -14,17 +14,26 @@ import {
 } from "./types";
 import {
   generateId,
+  normalizeProperties,
   validateDeviceInput,
   validateInterfaceInput,
+  validatePropertyEntries,
 } from "./validation";
 import { sortNetworksForDisplay } from "./networkOrder";
 import {
   FieldError,
   FormActions,
   FormNotice,
+  PropertiesEditor,
+  propertiesFromDrafts,
+  propertyDraftsFrom,
   setIssues,
 } from "./EntityFormParts";
-import type { EntityFormProps } from "./entityDialogTypes";
+import { SettingsPane, SettingsTabs } from "./SettingsTabs";
+import type {
+  EntityFormProps,
+  PropertyDraft,
+} from "./entityDialogTypes";
 
 function newInterface(
   deviceId: string,
@@ -79,6 +88,10 @@ export function DeviceEntityDialog({
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formIssues, setFormIssues] = useState<ValidationIssue[]>([]);
+  const [activeTab, setActiveTab] = useState("base");
+  const [propertyDrafts, setPropertyDrafts] = useState<PropertyDraft[]>(
+    () => propertyDraftsFrom(editing?.properties),
+  );
 
   function updateInterface(
     id: string,
@@ -114,13 +127,14 @@ export function DeviceEntityDialog({
     if (saveDisabled) {
       return;
     }
-    // プロパティ（メモ）は専用ダイアログで編集する。ここでは現在の値を
-    // そのまま保持して保存する（新規デバイスは空）。
+    // プロパティ（メモ）はメモタブで編集し、ここで一緒に保存する。
     const device: PortalDevice = {
       id: editing?.id ?? draftDeviceId.current,
       name: name.trim(),
       petname: petname.trim() || undefined,
-      properties: editing?.properties ?? {},
+      properties: normalizeProperties(
+        propertiesFromDrafts(propertyDrafts),
+      ),
       category,
       meterEnabled:
         category === "service"
@@ -195,6 +209,17 @@ export function DeviceEntityDialog({
     if (issues.length > 0) {
       setIssues(issues, setErrors);
       setFormIssues(issues);
+      setActiveTab("base");
+      return;
+    }
+
+    const propertyIssues = validatePropertyEntries(
+      propertyDrafts.map((draft) => [draft.key, draft.value]),
+    );
+    if (propertyIssues.length > 0) {
+      setErrors({});
+      setFormIssues(propertyIssues);
+      setActiveTab("memo");
       return;
     }
 
@@ -209,6 +234,17 @@ export function DeviceEntityDialog({
   return (
     <form className="ouchi-entity-form" onSubmit={handleSubmit}>
       <FormNotice issues={formIssues} />
+      <SettingsTabs
+        activeTab={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          { id: "base", label: "基本" },
+          { id: "memo", label: "メモ" },
+        ]}
+      />
+      <div className="ouchi-settings-panes">
+      <SettingsPane active={activeTab === "base"}>
+        <>
       <label className="ouchi-field">
         <span id="device-petname-label">名前</span>
         <input
@@ -388,6 +424,15 @@ export function DeviceEntityDialog({
           ))}
         </div>
       </section>
+        </>
+      </SettingsPane>
+      <SettingsPane active={activeTab === "memo"}>
+        <PropertiesEditor
+          drafts={propertyDrafts}
+          setDrafts={setPropertyDrafts}
+        />
+      </SettingsPane>
+      </div>
 
       <FormActions
         disabled={saveDisabled}

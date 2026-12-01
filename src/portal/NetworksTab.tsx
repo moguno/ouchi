@@ -7,8 +7,6 @@ interface NetworksTabProps {
   onAdd: () => void;
   onDelete: (id: string) => void;
   onEdit: (id: string) => void;
-  onNetworkMemo: (id: string) => void;
-  onNetworkDhcp: (id: string) => void;
   saveDisabled?: boolean;
 }
 
@@ -24,8 +22,6 @@ export function NetworksTab({
   onAdd,
   onDelete,
   onEdit,
-  onNetworkMemo,
-  onNetworkDhcp,
   saveDisabled = false,
 }: NetworksTabProps) {
   const ordered = sortNetworksForDisplay(data.networks);
@@ -47,18 +43,6 @@ export function NetworksTab({
       deleteLabel: `${network.name}を削除`,
       onEdit: () => onEdit(network.id),
       onDelete: () => onDelete(network.id),
-      actions: [
-        {
-          label: "メモ",
-          ariaLabel: `${network.name}のメモ`,
-          onClick: () => onNetworkMemo(network.id),
-        },
-        {
-          label: "DHCP",
-          ariaLabel: `${network.name}のDHCP範囲`,
-          onClick: () => onNetworkDhcp(network.id),
-        },
-      ],
     };
   });
 

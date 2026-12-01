@@ -164,12 +164,10 @@ const interfaceInputProperties = {
 const serviceInputProperties = {
   projectId: projectIdProperty,
   interfaceId: idSchema,
-  subdomain: {
+  petname: {
     type: "string",
-    description:
-      "タイルの識別名（URL のサブドメインにも使います）。全プロジェクトを通して一意です。scheme が none のサービスでも必要です。",
+    description: "サービスの表示名です。必須です。",
   },
-  petname: { type: ["string", "null"] },
   description: { type: ["string", "null"] },
   port: {
     type: "integer",
@@ -213,7 +211,6 @@ const serviceInputProperties = {
   },
   iconKey: { type: ["string", "null"] },
   properties: propertiesSchema,
-  enabled: { type: "boolean" },
   sortOrder: sortOrderProperty,
 };
 
@@ -643,7 +640,7 @@ const TOOLS: McpTool[] = [
       const url = monitor ? service.monitorUrl : service.url;
       const result = {
         serviceId,
-        subdomain: service.subdomain,
+        petname: service.petname,
         kind: monitor ? "monitor" : "service",
         url,
       };
@@ -858,11 +855,10 @@ const TOOLS: McpTool[] = [
       serviceInputProperties,
       [
         "interfaceId",
-        "subdomain",
+        "petname",
         "port",
         "protocol",
         "scheme",
-        "enabled",
       ],
     ),
     createHandler((client, body) => client.createService(body), serviceBody),
@@ -874,7 +870,6 @@ const TOOLS: McpTool[] = [
       serviceInputProperties,
       [
         "interfaceId",
-        "subdomain",
         "petname",
         "description",
         "port",
@@ -885,7 +880,6 @@ const TOOLS: McpTool[] = [
         "serviceUrl",
         "username",
         "iconKey",
-        "enabled",
         "sortOrder",
       ],
     ),
@@ -1047,7 +1041,7 @@ function summarizeResult(value: unknown): string {
     const label = [
       record.hostname,
       record.name,
-      record.subdomain,
+      record.petname,
       record.title,
     ].find((candidate) => typeof candidate === "string");
     const id =
@@ -1222,8 +1216,7 @@ function searchServiceResults(
         ? deviceRelationTags(data.relations, owner.device.id)
         : [];
       const searchable = [
-        service.subdomain,
-        service.petname ?? "",
+        service.petname,
         service.description ?? "",
         service.url ?? "",
         service.monitorUrl ?? "",
@@ -1341,8 +1334,7 @@ function serviceBody(args: ToolArguments): PortalServiceInput {
   return {
     ...projectIdField(args),
     interfaceId: numberArgument(args, "interfaceId"),
-    subdomain: stringArgument(args, "subdomain"),
-    petname: args.petname as string | null | undefined,
+    petname: stringArgument(args, "petname"),
     description: args.description as string | null | undefined,
     port: numberArgument(args, "port"),
     protocol: args.protocol as PortalServiceInput["protocol"],
@@ -1359,7 +1351,6 @@ function serviceBody(args: ToolArguments): PortalServiceInput {
             args.properties as PortalServiceInput["properties"],
         }
       : {}),
-    enabled: args.enabled as boolean,
     sortOrder: args.sortOrder as number | undefined,
   };
 }

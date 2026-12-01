@@ -15,9 +15,6 @@ export const MAX_PORTAL_TITLE_LENGTH = 100;
 export const MAX_RELATION_LABEL_LENGTH = 100;
 export const MAX_PROPERTY_KEY_LENGTH = 128;
 export const MAX_PROPERTY_VALUE_BYTES = 64 * 1024;
-export const PLAINTEXT_SECRET_WARNING =
-  "平文の秘密情報は入力しないこと。必要な場合は SOPS などで暗号化した文字列を入れること";
-
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

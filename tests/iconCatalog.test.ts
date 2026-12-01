@@ -51,10 +51,10 @@ describe("icon catalog", () => {
       "iconify:mdi:server",
     );
     expect(iconifyIconUrl("mdi:server")).toBe(
-      "https://api.iconify.design/mdi/server.svg",
+      "/iconify/mdi/server.svg",
     );
     expect(iconifyIconUrl("simple-icons:github")).toBe(
-      "https://api.iconify.design/simple-icons/github.svg",
+      "/iconify/simple-icons/github.svg",
     );
     expect(iconifyIconUrl("not-an-icon")).toBeNull();
   });

@@ -8,8 +8,9 @@ import {
 /**
  * Service icons come in three flavours: unset (null), which renders
  * one bundled placeholder icon; an explicit image URL (`url:`); and
- * an Iconify reference (`iconify:<prefix>:<name>`), rendered from the
- * Iconify API CDN. Legacy references from earlier models are
+ * an Iconify reference (`iconify:<prefix>:<name>`), rendered through
+ * the portal's own /iconify proxy (which fronts a self-hosted Iconify
+ * API or the public one). Legacy references from earlier models are
  * normalized on read: `dashboard:slug` becomes its CDN image URL, and
  * bundled generic / preset references and the retired `favicon`
  * reference become unset.
@@ -17,7 +18,15 @@ import {
 const DASHBOARD_ICON_CDN_BASE =
   "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg";
 
-export const ICONIFY_API_BASE = "https://api.iconify.design";
+/**
+ * Icons are requested from the portal origin under /iconify, which the
+ * portal server proxies to the configured Iconify API (a self-hosted
+ * instance in the shipped compose setup, the public API otherwise).
+ * Static builds without a portal server (the GitHub Pages demo) set
+ * VITE_ICONIFY_API_BASE to the public API instead.
+ */
+export const ICONIFY_API_BASE =
+  import.meta.env?.VITE_ICONIFY_API_BASE ?? "/iconify";
 
 function isIconifyNamePart(value: string): boolean {
   return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);

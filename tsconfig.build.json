@@ -8,6 +8,11 @@
     "declarationDir": "./dist/types",
     "types": ["react", "react-dom"]
   },
-  "include": ["src/portal/**/*.ts", "src/portal/**/*.tsx", "src/data/**/*.json"],
+  "include": [
+    "src/vite-env.d.ts",
+    "src/portal/**/*.ts",
+    "src/portal/**/*.tsx",
+    "src/data/**/*.json"
+  ],
   "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
 }

@@ -1,6 +1,13 @@
 import { useState, type FormEvent } from "react";
-import { FormActions } from "./EntityFormParts";
+import {
+  FormActions,
+  PropertiesEditor,
+  propertiesFromDrafts,
+  propertyDraftsFrom,
+} from "./EntityFormParts";
 import { ManageDialog } from "./ManageDialog";
+import { SettingsPane, SettingsTabs } from "./SettingsTabs";
+import type { PropertyDraft } from "./entityDialogTypes";
 import {
   RelationEditor,
   type RelationEditableField,
@@ -13,6 +20,8 @@ import type {
 } from "./types";
 import {
   generateId,
+  normalizeProperties,
+  validatePropertyEntries,
   validateRelationInput,
 } from "./validation";
 
@@ -62,6 +71,10 @@ export function RelationDialog({
   );
   const [issues, setIssues] = useState<ValidationIssue[]>([]);
   const [saving, setSaving] = useState(false);
+  const [activeTab, setActiveTab] = useState("base");
+  const [propertyDrafts, setPropertyDrafts] = useState<PropertyDraft[]>(
+    () => propertyDraftsFrom(editing?.properties),
+  );
 
   function updateRelation(field: RelationEditableField, value: string) {
     const definition = data.relationNames.find(
@@ -139,16 +152,29 @@ export function RelationDialog({
         relation.toDeviceId,
       fromLabel: relation.fromLabel.trim(),
       toLabel: relation.toLabel.trim(),
+      properties: normalizeProperties(
+        propertiesFromDrafts(propertyDrafts),
+      ),
     };
     const nextIssues = validateRelationInput(
       normalized,
       data,
       editing?.id,
     );
-    setIssues(nextIssues);
     if (nextIssues.length > 0) {
+      setIssues(nextIssues);
+      setActiveTab("base");
       return;
     }
+    const propertyIssues = validatePropertyEntries(
+      propertyDrafts.map((draft) => [draft.key, draft.value]),
+    );
+    if (propertyIssues.length > 0) {
+      setIssues(propertyIssues);
+      setActiveTab("memo");
+      return;
+    }
+    setIssues([]);
     setSaving(true);
     try {
       await onSave(normalized);
@@ -175,6 +201,16 @@ export function RelationDialog({
             </ul>
           </div>
         )}
+        <SettingsTabs
+          activeTab={activeTab}
+          onChange={setActiveTab}
+          tabs={[
+            { id: "base", label: "基本" },
+            { id: "memo", label: "メモ" },
+          ]}
+        />
+        <div className="ouchi-settings-panes">
+        <SettingsPane active={activeTab === "base"}>
         <RelationEditor
           devices={data.devices}
           index={0}
@@ -187,6 +223,14 @@ export function RelationDialog({
           relationNames={data.relationNames}
           showFromInterface
         />
+        </SettingsPane>
+        <SettingsPane active={activeTab === "memo"}>
+          <PropertiesEditor
+            drafts={propertyDrafts}
+            setDrafts={setPropertyDrafts}
+          />
+        </SettingsPane>
+        </div>
         <FormActions
           disabled={saveDisabled}
           disabledReason="デモモードでは保存されません。"

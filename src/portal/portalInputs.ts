@@ -60,8 +60,7 @@ export function toRelationInput(
 export function toServiceInput(service: PortalService): PortalServiceInput {
   return {
     interfaceId: Number(service.interfaceId),
-    subdomain: service.subdomain.trim().toLowerCase(),
-    petname: service.petname || null,
+    petname: service.petname,
     description: service.description || null,
     properties: service.properties ?? {},
     port: service.port,
@@ -72,7 +71,6 @@ export function toServiceInput(service: PortalService): PortalServiceInput {
     serviceUrl: service.serviceUrl || null,
     username: service.username || null,
     iconKey: service.iconKey,
-    enabled: service.enabled,
     sortOrder: service.sortOrder,
   };
 }

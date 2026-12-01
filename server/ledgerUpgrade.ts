@@ -10,6 +10,7 @@ import {
   V13_LEDGER_FORMAT,
   V14_LEDGER_FORMAT,
   V16_LEDGER_FORMAT,
+  V17_LEDGER_FORMAT,
   V15_LEDGER_FORMAT,
   V2_LEDGER_FORMAT,
   V4_LEDGER_FORMAT,
@@ -32,6 +33,7 @@ import type {
 import {
   arrayValue,
   isRecord,
+  nullablePetname,
   nullableText,
   textValue,
 } from "./ledgerValues";
@@ -518,7 +520,170 @@ export function upgradeV16LedgerDocument(
   }
   return {
     ...root,
+    format: V17_LEDGER_FORMAT,
+  };
+}
+
+/**
+ * /18 keys every cross-reference by the row's primary-key id instead
+ * of by name, and drops the service subdomain and enabled flag (the
+ * subdomain redirector they existed for was abandoned). A /17
+ * document carries no ids, so sequential document-local ids are
+ * assigned in array order and every name reference is rewritten
+ * through them; the importer remaps them onto real row ids. A
+ * service whose petname is empty inherits its subdomain as its name
+ * so no service becomes nameless. Unresolvable references become 0,
+ * which validation reports as missing.
+ */
+export function upgradeV17LedgerDocument(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V17_LEDGER_FORMAT) {
+    return root;
+  }
+  const networkIdByName = new Map<string, number>();
+  const networks = arrayValue(root.networks).map((item, index) => {
+    if (!isRecord(item)) {
+      return item;
+    }
+    const id = index + 1;
+    if (textValue(item.name)) {
+      networkIdByName.set(textValue(item.name), id);
+    }
+    return { ...item, id };
+  });
+  const deviceIdByHostname = new Map<string, number>();
+  const interfaceIdByKey = new Map<string, number>();
+  let interfaceSeq = 0;
+  const devices = arrayValue(root.devices).map((item, index) => {
+    if (!isRecord(item)) {
+      return item;
+    }
+    const id = index + 1;
+    const hostname = textValue(item.hostname);
+    if (hostname) {
+      deviceIdByHostname.set(hostname, id);
+    }
+    const interfaces = arrayValue(item.interfaces).map((iface) => {
+      if (!isRecord(iface)) {
+        return iface;
+      }
+      interfaceSeq += 1;
+      if (hostname && textValue(iface.name)) {
+        interfaceIdByKey.set(
+          `${hostname}\u0000${textValue(iface.name)}`,
+          interfaceSeq,
+        );
+      }
+      const networkName = nullableText(iface.network);
+      return {
+        ...iface,
+        id: interfaceSeq,
+        network:
+          networkName === null
+            ? null
+            : networkIdByName.get(networkName) ?? null,
+      };
+    });
+    return { ...item, id, interfaces };
+  });
+  const relationNameIdByName = new Map<string, number>();
+  const relationNames = arrayValue(root.relationNames).map((item, index) => {
+    if (!isRecord(item)) {
+      return item;
+    }
+    const id = index + 1;
+    if (textValue(item.name)) {
+      relationNameIdByName.set(textValue(item.name), id);
+    }
+    return { ...item, id };
+  });
+  const serviceIdBySubdomain = new Map<string, number>();
+  const services = arrayValue(root.services).map((item, index) => {
+    if (!isRecord(item)) {
+      return item;
+    }
+    const id = index + 1;
+    const subdomain = textValue(item.subdomain);
+    if (subdomain) {
+      serviceIdBySubdomain.set(subdomain, id);
+      serviceIdBySubdomain.set(subdomain.toLowerCase(), id);
+    }
+    const deviceName = textValue(item.device);
+    const upgraded: RecordValue = {
+      ...item,
+      id,
+      device: deviceIdByHostname.get(deviceName) ?? 0,
+      interface:
+        interfaceIdByKey.get(
+          `${deviceName}\u0000${textValue(item.interface)}`,
+        ) ?? 0,
+      petname: nullablePetname(item.petname) ?? subdomain,
+    };
+    delete upgraded.subdomain;
+    delete upgraded.enabled;
+    return upgraded;
+  });
+  const endpoint = (value: unknown): unknown => {
+    if (!isRecord(value)) {
+      return value;
+    }
+    if (textValue(value.service)) {
+      return {
+        service: serviceIdBySubdomain.get(textValue(value.service)) ?? 0,
+      };
+    }
+    const deviceName = textValue(value.device);
+    return {
+      device: deviceIdByHostname.get(deviceName) ?? 0,
+      interface:
+        interfaceIdByKey.get(
+          `${deviceName}\u0000${textValue(value.interface)}`,
+        ) ?? 0,
+    };
+  };
+  const relations = arrayValue(root.relations).map((item) => {
+    if (!isRecord(item)) {
+      return item;
+    }
+    return {
+      ...item,
+      from: endpoint(item.from),
+      to: endpoint(item.to),
+      relationName:
+        relationNameIdByName.get(textValue(item.relationName)) ?? 0,
+    };
+  });
+  const sshKeyIdByPublicKey = new Map<string, number>();
+  const sshKeys = arrayValue(root.sshKeys).map((item, index) => {
+    if (!isRecord(item)) {
+      return item;
+    }
+    const id = index + 1;
+    if (textValue(item.publicKey)) {
+      sshKeyIdByPublicKey.set(textValue(item.publicKey), id);
+    }
+    return { ...item, id };
+  });
+  const deviceKeys = arrayValue(root.deviceKeys).map((item) => {
+    if (!isRecord(item)) {
+      return item;
+    }
+    return {
+      device: deviceIdByHostname.get(textValue(item.device)) ?? 0,
+      sshKey: sshKeyIdByPublicKey.get(textValue(item.publicKey)) ?? 0,
+    };
+  });
+  return {
+    ...root,
     format: LEDGER_FORMAT,
+    networks,
+    devices,
+    relationNames,
+    relations,
+    services,
+    sshKeys,
+    deviceKeys,
   };
 }
 
@@ -566,7 +731,7 @@ export function splitV15LedgerDocuments(
     const properties =
       record.properties ?? (index === 0 ? settings.properties : undefined);
     const doc: RecordValue = {
-      format: LEDGER_FORMAT,
+      format: V16_LEDGER_FORMAT,
       exportedAt: root.exportedAt,
       project: name,
       settings: {

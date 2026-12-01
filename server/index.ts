@@ -11,7 +11,9 @@ const database = new PortalDatabase({
     ? resolve(process.env.OUCHI_DB_PATH)
     : undefined,
 });
-const app = createApp(database);
+const app = createApp(database, {
+  iconifyApiBase: process.env.OUCHI_ICONIFY_URL,
+});
 
 app.get("/api/*", (context) =>
   context.json({ error: "APIエンドポイントが見つかりません" }, 404),

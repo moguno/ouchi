@@ -165,7 +165,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
     entries.push({
       kind: "service",
       id: service.id,
-      title: service.petname || service.subdomain,
+      title: service.petname,
       sub: device ? device.petname || device.name : "",
       meta: [
         device
@@ -194,7 +194,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
           (candidate) => candidate.id === serviceId,
         );
         const serviceLabel = service
-          ? service.petname || service.subdomain
+          ? service.petname
           : "";
         return `${deviceTitle(deviceId)} / サービス: ${serviceLabel}${label ? `（${label}）` : ""}`;
       }

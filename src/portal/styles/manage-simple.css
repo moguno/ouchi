@@ -79,6 +79,62 @@
   font-weight: 600;
 }
 
+.ouchi-settings-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 2px;
+  border-bottom: 1px solid #d7dee8;
+}
+
+.ouchi-settings-tab {
+  padding: 9px 18px;
+  color: #5a6a80;
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 8px 8px 0 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ouchi-settings-tab[aria-selected="true"] {
+  color: var(--ouchi-manage-accent);
+  background: #eef4fb;
+  border-bottom-color: var(--ouchi-manage-accent);
+}
+
+/* All tab panes share one grid cell, so the stack is as tall as the
+   tallest pane: the dialog keeps that height on every tab and only
+   the active pane shows. */
+.ouchi-settings-panes {
+  display: grid;
+  /* Clearance under the tab bar: pane content starts a breath
+     below the tabs' rule instead of crowding it. */
+  padding-top: 14px;
+}
+
+.ouchi-settings-pane {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.ouchi-settings-pane:not(.is-active) {
+  visibility: hidden;
+}
+
+/* A section that opens a tab pane sits directly under the tabs'
+   own rule, so the separator it carries in stacked dialogs would
+   double up as a stray line there. Covers the relation editor on
+   the base tab and the properties editor on every memo tab. */
+.ouchi-manage-dialog .ouchi-settings-pane > .ouchi-relation-row:first-child,
+.ouchi-manage-dialog .ouchi-settings-pane > .ouchi-form-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
 .ouchi-manage-view-body {
   max-width: 960px;
   min-height: calc(100vh - 118px);
@@ -200,6 +256,16 @@
 
 .ouchi-manage-table-number {
   text-align: right !important;
+}
+
+.ouchi-manage-table-center {
+  text-align: center !important;
+}
+
+/* Block-level cell content (the service mark is display:block)
+   needs auto inline margins to actually sit in the middle. */
+.ouchi-manage-table-center > * {
+  margin-inline: auto;
 }
 
 .ouchi-manage-table-actions {
@@ -482,7 +548,6 @@
   gap: 8px;
 }
 
-.ouchi-manage-dialog .ouchi-properties-warning,
 .ouchi-manage-dialog .ouchi-inline-hint {
   color: #555;
   font-size: 12px;

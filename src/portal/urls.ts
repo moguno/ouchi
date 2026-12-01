@@ -39,6 +39,38 @@ export function buildServiceUrl(
   )}`;
 }
 
+/**
+ * The SFTP variant of an SSH service's URL. SFTP rides on the same
+ * connection as SSH (same host, port and username), so no separate
+ * service or scheme exists for it; the chooser menu on SSH tiles
+ * offers both. An explicit ssh:// URL keeps its authority with the
+ * scheme swapped; any other explicit URL has no SFTP form.
+ */
+export function buildSftpUrl(
+  service: Pick<
+    PortalService,
+    "scheme" | "port" | "serviceUrl" | "username"
+  >,
+  iface: Pick<PortalInterface, "ip">,
+): string | null {
+  if (service.scheme !== "ssh") {
+    return null;
+  }
+  const explicitUrl = service.serviceUrl?.trim();
+  if (explicitUrl) {
+    return explicitUrl.startsWith("ssh://")
+      ? `sftp://${explicitUrl.slice("ssh://".length)}`
+      : null;
+  }
+  const ip = iface.ip.trim();
+  if (!ip) {
+    return null;
+  }
+  const user = service.username?.trim();
+  const authority = user ? `${user}@${ip}` : ip;
+  return `sftp://${authority}:${service.port}`;
+}
+
 export function buildMonitorUrl(
   service: Pick<
     PortalService,
@@ -73,10 +105,7 @@ export interface RdpFile {
 }
 
 export function buildRdpFile(
-  service: Pick<
-    PortalService,
-    "scheme" | "port" | "username" | "subdomain" | "petname"
-  >,
+  service: Pick<PortalService, "scheme" | "port" | "username" | "petname">,
   iface: Pick<PortalInterface, "ip">,
 ): RdpFile | null {
   if (service.scheme !== "rdp") {
@@ -91,7 +120,7 @@ export function buildRdpFile(
   if (user) {
     lines.push(`username:s:${user}`);
   }
-  const base = (service.petname?.trim() || service.subdomain).replace(
+  const base = (service.petname.trim() || "service").replace(
     /[\\/:*?"<>|]/g,
     "_",
   );

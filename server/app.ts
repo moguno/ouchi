@@ -78,10 +78,25 @@ function databaseConflict(error: unknown): {
   };
 }
 
+export interface CreateAppOptions {
+  /**
+   * Upstream Iconify API the /iconify proxy forwards to. Defaults to
+   * the public API; the shipped compose setup points it at the
+   * self-hosted iconify service instead.
+   */
+  iconifyApiBase?: string;
+}
+
+const DEFAULT_ICONIFY_API_BASE = "https://api.iconify.design";
+
 export function createApp(
   database: PortalDatabase,
+  options: CreateAppOptions = {},
 ) {
   const app = new Hono();
+  const iconifyApiBase = (
+    options.iconifyApiBase ?? DEFAULT_ICONIFY_API_BASE
+  ).replace(/\/+$/, "");
 
   app.get("/api/health", (context) =>
     context.json({
@@ -89,6 +104,38 @@ export function createApp(
       service: "ouchi.local",
     }),
   );
+
+  // Iconify icons are served through the portal origin so the browser
+  // never talks to the public API directly: the upstream is the
+  // self-hosted API when one is configured, the public API otherwise.
+  app.get("/iconify/*", async (context) => {
+    const url = new URL(context.req.url);
+    const upstream =
+      iconifyApiBase + url.pathname.slice("/iconify".length) + url.search;
+    try {
+      const response = await fetch(upstream, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      const headers: Record<string, string> = {};
+      const contentType = response.headers.get("content-type");
+      if (contentType) {
+        headers["Content-Type"] = contentType;
+      }
+      const cacheControl = response.headers.get("cache-control");
+      if (cacheControl) {
+        headers["Cache-Control"] = cacheControl;
+      }
+      return new Response(await response.arrayBuffer(), {
+        status: response.status,
+        headers,
+      });
+    } catch {
+      return context.json(
+        { error: "Iconify API に接続できません" },
+        502,
+      );
+    }
+  });
 
   app.get("/api/portal", (context) =>
     context.json(database.getPortalData()),

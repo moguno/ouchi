@@ -8,7 +8,6 @@ const service = (
 ): PortalService => ({
   id: "s1",
   interfaceId: "i1",
-  subdomain: "gitea",
   petname: "おうちGit",
   description: "",
   scheme: "http",
@@ -17,7 +16,6 @@ const service = (
   topPath: "/",
   monitorPath: "/",
   iconKey: null,
-  enabled: true,
   url: "http://192.168.0.19:3000/",
   monitorUrl: null,
   ...overrides,
@@ -45,7 +43,6 @@ const data: PortalDataV2 = {
     service({
       id: "s2",
       interfaceId: "i2",
-      subdomain: "notion",
       petname: "Notion",
       scheme: "https",
       port: 443,
@@ -55,7 +52,6 @@ const data: PortalDataV2 = {
     service({
       id: "s3",
       interfaceId: "i1",
-      subdomain: "internal",
       petname: "リンクなし",
       scheme: "none",
       url: null,
@@ -64,7 +60,6 @@ const data: PortalDataV2 = {
     service({
       id: "s4",
       interfaceId: "i1",
-      subdomain: "box-ssh",
       petname: "SSH接続",
       scheme: "ssh",
       port: 22,
@@ -75,7 +70,6 @@ const data: PortalDataV2 = {
     service({
       id: "s5",
       interfaceId: "i1",
-      subdomain: "winbox",
       petname: "RDP接続",
       scheme: "rdp",
       port: 3389,
@@ -110,8 +104,15 @@ describe("LauncherView", () => {
 
   it("includes SSH links and RDP download tiles", () => {
     render(<LauncherView data={data} />);
-    const ssh = screen.getByRole("link", { name: /SSH接続/ });
-    expect(ssh.getAttribute("href")).toBe("ssh://root@192.168.0.19:22");
+    // SSH tiles open the SSH/SFTP chooser instead of navigating.
+    const sshTile = screen.getByRole("button", { name: /SSH接続/ });
+    fireEvent.click(sshTile);
+    expect(screen.getByRole("menuitem", { name: "SSH" }).getAttribute("href")).toBe(
+      "ssh://root@192.168.0.19:22",
+    );
+    expect(
+      screen.getByRole("menuitem", { name: "SFTP" }).getAttribute("href"),
+    ).toBe("sftp://root@192.168.0.19:22");
     const rdp = screen.getByRole("button", { name: /RDP接続/ });
     expect(rdp.textContent).toContain("moguno@192.168.0.19:3389");
   });

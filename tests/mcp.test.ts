@@ -231,7 +231,7 @@ describe("MCP block", () => {
     expect(text).toContain("networks:");
     expect(text).toContain("devices:");
     expect(text).toContain("services:");
-    expect(text).toContain("gitea");
+    expect(text).toContain("おうちGit");
     expect(text).toContain("relations:");
     expect(text).toContain("device neighborhood: omv");
     expect(text).toContain("traversed relations:");
@@ -262,7 +262,7 @@ describe("MCP block", () => {
       depth: 1,
     });
     const mapText = map.content?.[0]?.text ?? "";
-    expect(mapText).toContain("nanopi-r2s:service:gitea");
+    expect(mapText).toContain("nanopi-r2s:service:おうちGit");
     expect(mapText).toContain("relationName=サービス連携");
   });
 
@@ -313,7 +313,7 @@ describe("MCP block", () => {
       .find((device) => device.hostname === "nanopi-r2s")!;
     const gitea = database
       .listServices()
-      .find((service) => service.subdomain === "gitea")!;
+      .find((service) => service.petname === "おうちGit")!;
     database.database
       .prepare("UPDATE devices SET properties = ? WHERE id = ?")
       .run(
@@ -373,7 +373,7 @@ describe("MCP block", () => {
     expect(serviceSearch.structuredContent).toMatchObject({
       services: [
         expect.objectContaining({
-          subdomain: "gitea",
+          petname: "おうちGit",
           properties: {
             ciphertext: "ENC[AES256_GCM,data:gitea]",
           },
@@ -388,7 +388,7 @@ describe("MCP block", () => {
     >;
     const portal = await data;
     const gitea = portal.services.find(
-      (service) => service.subdomain === "gitea",
+      (service) => service.petname === "おうちGit",
     )!;
 
     const serviceResult = await callMcpTool("resolve_service_url", {
@@ -396,7 +396,7 @@ describe("MCP block", () => {
     });
     expect(serviceResult.structuredContent).toEqual({
       serviceId: gitea.id,
-      subdomain: "gitea",
+      petname: "おうちGit",
       kind: "service",
       url: "http://192.168.0.19:3000/",
     });
@@ -434,7 +434,6 @@ describe("MCP block", () => {
       count: 1,
       services: [
         expect.objectContaining({
-          subdomain: "gitea",
           petname: "おうちGit",
           device: expect.objectContaining({ hostname: "nanopi-r2s" }),
         }),
@@ -633,7 +632,6 @@ describe("MCP block", () => {
 
     const serviceInput: PortalServiceInput = {
       interfaceId: iface.id,
-      subdomain: "mcp-test",
       petname: "MCP Test",
       description: "round trip",
       properties: { source: "mcp-service" },
@@ -644,7 +642,6 @@ describe("MCP block", () => {
       monitorPath: "/health",
       serviceUrl: null,
       iconKey: "url:https://icons.example/mcp.svg",
-      enabled: true,
     };
     const service = (await callMcpTool("create_service", serviceInput))
       .structuredContent?.result as PortalApiService;
@@ -653,7 +650,7 @@ describe("MCP block", () => {
     expect(
       (await callMcpTool("get_service", { id: service.id }))
         .structuredContent?.result,
-    ).toMatchObject({ id: service.id, subdomain: "mcp-test" });
+    ).toMatchObject({ id: service.id, petname: "MCP Test" });
 
     const updatedService = (await callMcpTool("update_service", {
       id: service.id,
@@ -754,11 +751,10 @@ describe("MCP block", () => {
   it("returns the same validation issues as REST", async () => {
     const invalidService = {
       interfaceId: 1,
-      subdomain: "",
+      petname: "",
       port: 70_000,
       protocol: "smtp",
       scheme: "ftp",
-      enabled: true,
     };
     const restResponse = await restApp.request("/api/services", {
       method: "POST",
@@ -839,7 +835,6 @@ describe("MCP block", () => {
     })).structuredContent?.result as { id: number };
     const service = (await callMcpTool("create_service", {
       interfaceId: iface.id,
-      subdomain: "mcp-delete-cascade-service",
       petname: "MCP削除回帰サービス",
       description: null,
       port: 8081,
@@ -849,7 +844,6 @@ describe("MCP block", () => {
       monitorPath: "/",
       serviceUrl: null,
       iconKey: "url:https://icons.example/mcp.svg",
-      enabled: true,
     })).structuredContent?.result as { id: number };
 
     expect(database.deviceCascadeCounts(device.id)).toEqual({

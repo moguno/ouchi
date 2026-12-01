@@ -77,17 +77,17 @@ VALUES
 -- Services hang off interfaces. Proxmox VE's UI is https on 8006
 -- (the v0.2 draft left this unseeded pending confirmation; seeded as
 -- https here because that is Proxmox's actual scheme).
-INSERT INTO services (interface_id, subdomain, petname, description, port, protocol, scheme, top_path, monitor_path, icon_key, enabled, sort_order) VALUES
-  (1, 'gitea',     'おうちGit', 'Gitサーバ。人間とAIの共有リポジトリ置き場', 3000, 'tcp', 'http',  '', '/api/v1/version', 'generic:gitea',    1, 10),
-  (1, 'gatus',     '見守り番',   '稼働監視',                                 8080, 'tcp', 'http',  '', '/',               'generic:gatus',    1, 20),
-  (1, 'homepage',  'ホームページ', 'ダッシュボード',                          80,   'tcp', 'http',  '', '/',               'generic:server',   1, 30),
-  (2, 'proxmox',   '土台',       'Proxmox VE（proxmox1）',                   8006, 'tcp', 'https', '', '/',               'generic:proxmox',  1, 40),
-  (4, 'omv',       'データ倉庫', 'OpenMediaVault',                           80,   'tcp', 'http',  '', '/',               'generic:omv',      1, 50),
-  (10, 'fortigate', '境界ルーター', 'FortiGate 50E 管理画面',                443,  'tcp', 'https', '', '/',               'generic:shield',   1, 60),
-  (8, 'gatus-oci', 'OCI監視',    'Gatus（OCI）',                             8080, 'tcp', 'http',  '', '/',               'generic:gatus',    1, 70);
+INSERT INTO services (interface_id, petname, description, port, protocol, scheme, top_path, monitor_path, icon_key, sort_order) VALUES
+  (1, 'おうちGit', 'Gitサーバ。人間とAIの共有リポジトリ置き場', 3000, 'tcp', 'http',  '', '/api/v1/version', 'generic:gitea', 10),
+  (1, '見守り番',   '稼働監視',                                 8080, 'tcp', 'http',  '', '/',               'generic:gatus', 20),
+  (1, 'ホームページ', 'ダッシュボード',                          80,   'tcp', 'http',  '', '/',               'generic:server', 30),
+  (2, '土台',       'Proxmox VE（proxmox1）',                   8006, 'tcp', 'https', '', '/',               'generic:proxmox', 40),
+  (4, 'データ倉庫', 'OpenMediaVault',                           80,   'tcp', 'http',  '', '/',               'generic:omv', 50),
+  (10, '境界ルーター', 'FortiGate 50E 管理画面',                443,  'tcp', 'https', '', '/',               'generic:shield', 60),
+  (8, 'OCI監視',    'Gatus（OCI）',                             8080, 'tcp', 'http',  '', '/',               'generic:gatus',    70);
 
 -- External SaaS: the full URL lives in service_url (port/scheme are
 -- nominal https/443; the override wins in URL assembly).
-INSERT INTO services (interface_id, subdomain, petname, description, port, protocol, scheme, service_url, top_path, monitor_path, icon_key, enabled, sort_order) VALUES
-  (16, 'notion', 'Notion', '外部SaaS（メモ・ドキュメント）',   443, 'tcp', 'https', 'https://www.notion.so/', '', '/', 'generic:cloud', 1, 80),
-  (17, 'pcloud', 'pCloud', '外部SaaS（オンラインストレージ）', 443, 'tcp', 'https', 'https://my.pcloud.com/', '', '/', 'generic:cloud', 1, 90);
+INSERT INTO services (interface_id, petname, description, port, protocol, scheme, service_url, top_path, monitor_path, icon_key, sort_order) VALUES
+  (16, 'Notion', '外部SaaS（メモ・ドキュメント）',   443, 'tcp', 'https', 'https://www.notion.so/', '', '/', 'generic:cloud', 80),
+  (17, 'pCloud', '外部SaaS（オンラインストレージ）', 443, 'tcp', 'https', 'https://my.pcloud.com/', '', '/', 'generic:cloud', 90);

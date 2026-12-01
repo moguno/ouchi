@@ -347,14 +347,11 @@ export function validateService(
       message: "配置先インターフェースは必須です",
     });
   }
-  if (!isNonEmptyString(input.subdomain)) {
+  if (!isNonEmptyString(input.petname)) {
     issues.push({
-      path: `${path}.subdomain`,
-      message: "サブドメインは必須です",
+      path: `${path}.petname`,
+      message: "名前は必須です",
     });
-  }
-  if (input.petname !== undefined && input.petname !== null && typeof input.petname !== "string") {
-    issues.push({ path: `${path}.petname`, message: "名前が不正です" });
   }
   if (
     input.description !== undefined &&
@@ -403,9 +400,7 @@ export function validateService(
   if (!isIconKey(input.iconKey)) {
     issues.push({ path: `${path}.iconKey`, message: "アイコンが不正です" });
   }
-  if (typeof input.enabled !== "boolean") {
-    issues.push({ path: `${path}.enabled`, message: "有効フラグが不正です" });
-  }
+
   const serviceSortIssue = sortOrderIssue(input.sortOrder, `${path}.sortOrder`);
   if (serviceSortIssue) {
     issues.push(serviceSortIssue);

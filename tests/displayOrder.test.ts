@@ -27,22 +27,20 @@ function device(
 
 function service(
   id: string,
-  subdomain: string,
+  name: string,
   sortOrder?: number,
   petname?: string,
 ): PortalService {
   return {
     id,
     interfaceId: "1",
-    subdomain,
-    petname,
+    petname: petname ?? name,
     scheme: "http",
     port: 80,
     protocol: "tcp",
     topPath: "/",
     monitorPath: "/",
     iconKey: null,
-    enabled: true,
     sortOrder,
   };
 }

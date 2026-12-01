@@ -35,14 +35,7 @@ interface ManageViewProps {
   onAdd: (kind: EntityKind) => void;
   onEdit: (kind: EntityKind, id: string) => void;
   onDelete: (kind: EntityKind, id: string) => void;
-  onNetworkMemo: (id: string) => void;
-  onNetworkDhcp: (id: string) => void;
   onRenumberDisplayOrder: (step: number) => void;
-  onDeviceMemo: (id: string) => void;
-  onServiceMemo: (id: string) => void;
-  onRelationMemo: (id: string) => void;
-  onServiceTop: (id: string) => void;
-  onServiceIcon: (id: string) => void;
   onAddRelation: () => void;
   onEditRelation: (id: string) => void;
   onDeleteRelation: (id: string) => void;
@@ -73,14 +66,7 @@ export function ManageView({
   onAdd,
   onEdit,
   onDelete,
-  onNetworkMemo,
-  onNetworkDhcp,
   onRenumberDisplayOrder,
-  onDeviceMemo,
-  onServiceMemo,
-  onRelationMemo,
-  onServiceTop,
-  onServiceIcon,
   onAddRelation,
   onEditRelation,
   onDeleteRelation,
@@ -274,8 +260,6 @@ export function ManageView({
             onAdd={() => onAdd("network")}
             onDelete={(id) => onDelete("network", id)}
             onEdit={(id) => onEdit("network", id)}
-            onNetworkMemo={onNetworkMemo}
-            onNetworkDhcp={onNetworkDhcp}
             saveDisabled={savingDisabled}
           />
         )}
@@ -291,7 +275,6 @@ export function ManageView({
             data={data}
             onAdd={() => onAdd("device")}
             onDelete={(id) => onDelete("device", id)}
-            onDeviceMemo={onDeviceMemo}
             onEdit={(id) => onEdit("device", id)}
             saveDisabled={savingDisabled}
           />
@@ -302,9 +285,6 @@ export function ManageView({
             onAdd={() => onAdd("service")}
             onDelete={(id) => onDelete("service", id)}
             onEdit={(id) => onEdit("service", id)}
-            onServiceIcon={onServiceIcon}
-            onServiceMemo={onServiceMemo}
-            onServiceTop={onServiceTop}
             saveDisabled={savingDisabled}
           />
         )}
@@ -316,7 +296,6 @@ export function ManageView({
             onDelete={onDeleteRelation}
             onDeleteRelationName={onDeleteRelationName}
             onEdit={onEditRelation}
-            onRelationMemo={onRelationMemo}
             onSaveRelationName={onSaveRelationName}
             saveDisabled={savingDisabled}
           />

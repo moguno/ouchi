@@ -1,4 +1,5 @@
 import { sortServicesForDisplay } from "./displayOrder";
+import { ServiceIcon } from "./icons";
 import { ManageTable, type ManageTableColumn } from "./ManageTable";
 import type { PortalDataV2 } from "./types";
 
@@ -7,17 +8,15 @@ interface ServicesTabProps {
   onAdd: () => void;
   onDelete: (id: string) => void;
   onEdit: (id: string) => void;
-  onServiceMemo: (id: string) => void;
-  onServiceTop: (id: string) => void;
-  onServiceIcon: (id: string) => void;
   saveDisabled?: boolean;
 }
 
 const columns: ManageTableColumn[] = [
   { key: "sortOrder", label: "表示順", numeric: true },
+  { key: "icon", label: "アイコン", center: true },
   { key: "name", label: "名前" },
-  { key: "subdomain", label: "サブドメイン" },
   { key: "device", label: "デバイス" },
+  { key: "interface", label: "インターフェース" },
   { key: "url", label: "URL" },
 ];
 
@@ -26,9 +25,6 @@ export function ServicesTab({
   onAdd,
   onDelete,
   onEdit,
-  onServiceMemo,
-  onServiceTop,
-  onServiceIcon,
   saveDisabled = false,
 }: ServicesTabProps) {
   const addDisabled = data.interfaces.length === 0;
@@ -39,37 +35,27 @@ export function ServicesTab({
     const device = data.devices.find(
       (item) => item.id === iface?.deviceId,
     );
-    const name = service.petname?.trim() || service.subdomain;
+    const name = service.petname.trim();
     return {
       id: service.id,
       cells: {
         sortOrder: service.sortOrder ?? "—",
+        icon: (
+          <ServiceIcon
+            iconKey={service.iconKey}
+            serviceUrl={service.url ?? ""}
+            size={28}
+          />
+        ),
         name,
-        subdomain: service.subdomain,
         device: device
           ? device.petname?.trim() || device.name
           : "配置先IPなし",
+        interface: iface ? iface.name : "—",
         url: service.url ? <code>{service.url}</code> : "—",
       },
       editLabel: `${name}を編集`,
       deleteLabel: `${name}を削除`,
-      actions: [
-        {
-          label: "トップ",
-          ariaLabel: `${name}のトップ`,
-          onClick: () => onServiceTop(service.id),
-        },
-        {
-          label: "アイコン",
-          ariaLabel: `${name}のアイコン`,
-          onClick: () => onServiceIcon(service.id),
-        },
-        {
-          label: "メモ",
-          ariaLabel: `${name}のメモ`,
-          onClick: () => onServiceMemo(service.id),
-        },
-      ],
       onEdit: () => onEdit(service.id),
       onDelete: () => onDelete(service.id),
     };
@@ -95,14 +81,13 @@ export function ServicesTab({
       )}
       <ManageTable
         columns={columns}
-        editButtonLabel="基本"
         deleteDisabled={saveDisabled}
         deleteDisabledReason="デモモードでは保存されません。"
         emptyMessage="サービスはまだ登録されていません。"
         rows={rows}
       />
       <p className="ouchi-manage-note">
-        トップ、アイコン、メモは各行のボタンから設定します。
+        アイコン、メモは編集ダイアログのタブで設定します。
       </p>
     </section>
   );

@@ -61,7 +61,6 @@ const data: PortalDataV2 = {
     {
       id: "s1",
       interfaceId: "i1",
-      subdomain: "pgadmin",
       petname: "pgAdmin",
       properties: { 使い方: "参照専用" },
       scheme: "http",
@@ -70,8 +69,7 @@ const data: PortalDataV2 = {
       topPath: "/",
       monitorPath: "",
       iconKey: null,
-      enabled: true,
-      url: "http://198.18.1.11:5050",
+          url: "http://198.18.1.11:5050",
     },
   ],
   settings: { domain: "ouchi.local", title: "テスト" },

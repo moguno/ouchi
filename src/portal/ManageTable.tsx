@@ -4,6 +4,17 @@ export interface ManageTableColumn {
   key: string;
   label: string;
   numeric?: boolean;
+  center?: boolean;
+}
+
+function columnClassName(column: ManageTableColumn): string | undefined {
+  if (column.numeric) {
+    return "ouchi-manage-table-number";
+  }
+  if (column.center) {
+    return "ouchi-manage-table-center";
+  }
+  return undefined;
 }
 
 export interface ManageTableRowAction {
@@ -47,7 +58,7 @@ export function ManageTable({
         <tr>
           {columns.map((column) => (
             <th
-              className={column.numeric ? "ouchi-manage-table-number" : undefined}
+              className={columnClassName(column)}
               key={column.key}
               scope="col"
             >
@@ -68,12 +79,7 @@ export function ManageTable({
           rows.map((row) => (
             <tr key={row.id}>
               {columns.map((column) => (
-                <td
-                  className={
-                    column.numeric ? "ouchi-manage-table-number" : undefined
-                  }
-                  key={column.key}
-                >
+                <td className={columnClassName(column)} key={column.key}>
                   {row.cells[column.key] ?? "—"}
                 </td>
               ))}

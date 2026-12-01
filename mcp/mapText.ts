@@ -40,11 +40,10 @@ function interfaceSuffix(iface: PortalApiInterface): string {
 }
 
 function serviceLine(service: PortalApiService): string {
-  const petname = service.petname ? ` / ${service.petname}` : "";
   const description = service.description ? ` — ${service.description}` : "";
   if (service.scheme === "none") {
     return (
-      `${service.subdomain}${petname} (id=${service.id}, ` +
+      `${service.petname} (id=${service.id}, ` +
       `${service.protocol}:${service.port}, ` +
       `url=(リンクなし), properties=${JSON.stringify(service.properties ?? {})})` +
       description
@@ -53,7 +52,7 @@ function serviceLine(service: PortalApiService): string {
   if (service.scheme === "rdp") {
     const user = service.username ? `, username=${service.username}` : "";
     return (
-      `${service.subdomain}${petname} (id=${service.id}, ` +
+      `${service.petname} (id=${service.id}, ` +
       `rdp:${service.port}${user}, ` +
       `url=(.rdpファイルのダウンロード), properties=${JSON.stringify(service.properties ?? {})})` +
       description
@@ -62,7 +61,7 @@ function serviceLine(service: PortalApiService): string {
   const url = service.url ?? "(URL未解決)";
   const path = service.scheme === "ssh" ? "" : (service.topPath ?? "");
   return (
-    `${service.subdomain}${petname} (id=${service.id}, ` +
+    `${service.petname} (id=${service.id}, ` +
     `${service.scheme}:${service.port}${path}, ` +
     `url=${url}, properties=${JSON.stringify(service.properties ?? {})})` +
     description
@@ -77,22 +76,22 @@ function relationLine(
   const endpoint = (
     deviceId: number,
     interfaceName: string | null,
-    serviceSubdomain: string | null,
+    serviceName: string | null,
   ): string => {
     const host = deviceById.get(deviceId)?.hostname ?? "?";
-    return serviceSubdomain
-      ? `${host}:service:${serviceSubdomain}`
+    return serviceName
+      ? `${host}:service:${serviceName}`
       : `${host}:${interfaceName ?? "?"}`;
   };
   const from = endpoint(
     relation.fromDeviceId,
     relation.fromInterfaceName,
-    relation.fromServiceSubdomain,
+    relation.fromServiceName,
   );
   const to = endpoint(
     relation.toDeviceId,
     relation.toInterfaceName,
-    relation.toServiceSubdomain,
+    relation.toServiceName,
   );
   const fromLabel = relation.fromLabel || relation.relationName;
   const toLabel = relation.toLabel || relation.relationName;

@@ -25,6 +25,7 @@ import {
   upgradeV14LedgerDocument,
   splitV15LedgerDocuments,
   upgradeV16LedgerDocument,
+  upgradeV17LedgerDocument,
   upgradeV2LedgerDocument,
   upgradeV3LedgerDocument,
   upgradeV4LedgerDocument,
@@ -48,6 +49,7 @@ type ProjectRow = {
 };
 
 type NetworkRow = {
+  id: number;
   project_id: number;
   name: string;
   cidr: string | null;
@@ -72,15 +74,17 @@ type DeviceRow = {
 };
 
 type InterfaceRow = {
+  id: number;
   device_id: number;
   name: string;
-  network_name: string | null;
+  network_id: number | null;
   ip: string | null;
   mac: string | null;
   properties: string;
 };
 
 type RelationNameRow = {
+  id: number;
   project_id: number;
   name: string;
   color: string;
@@ -90,13 +94,11 @@ type RelationNameRow = {
 
 type RelationRow = {
   project_id: number;
-  from_hostname: string | null;
-  from_interface: string | null;
-  from_service: string | null;
-  to_hostname: string | null;
-  to_interface: string | null;
-  to_service: string | null;
-  relation_name: string;
+  from_interface_id: number | null;
+  from_service_id: number | null;
+  to_interface_id: number | null;
+  to_service_id: number | null;
+  relation_name_id: number;
   from_label: string;
   to_label: string;
   port: number | null;
@@ -105,11 +107,10 @@ type RelationRow = {
 };
 
 type ServiceRow = {
+  id: number;
   project_id: number;
-  subdomain: string;
-  hostname: string;
-  interface_name: string;
-  petname: string | null;
+  interface_id: number;
+  petname: string;
   description: string | null;
   port: number;
   protocol: PortalServiceInput["protocol"];
@@ -121,10 +122,10 @@ type ServiceRow = {
   icon_key: string | null;
   favicon_url: string | null;
   properties: string;
-  enabled: number;
 };
 
 type SshKeyRow = {
+  id: number;
   owner: string;
   purpose: string;
   key_type: string;
@@ -136,8 +137,8 @@ type SshKeyRow = {
 };
 
 type DeviceKeyRow = {
-  hostname: string;
-  public_key: string;
+  device_id: number;
+  key_id: number;
 };
 
 export function parseLedgerYaml(input: string): LedgerDocument[] {
@@ -175,7 +176,7 @@ export function parseLedgerYaml(input: string): LedgerDocument[] {
   // project; /16 is one document per project. Splitting keeps each
   // project independently importable.
   return splitV15LedgerDocuments(root).map((doc) =>
-    validateDocument(upgradeV16LedgerDocument(doc)),
+    validateDocument(upgradeV17LedgerDocument(upgradeV16LedgerDocument(doc))),
   );
 }
 
@@ -206,7 +207,7 @@ export function createLedgerDocument(
   const pid = projectRow.id;
   const networks = database
     .prepare(
-      `SELECT project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order
+      `SELECT id, project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order
        FROM networks WHERE project_id = ? ORDER BY sort_order, name, id`,
     )
     .all(pid) as NetworkRow[];
@@ -220,17 +221,16 @@ export function createLedgerDocument(
     .all(pid) as DeviceRow[];
   const interfaces = database
     .prepare(
-      `SELECT i.device_id, i.name, n.name AS network_name, i.ip, i.mac, i.properties
+      `SELECT i.id, i.device_id, i.name, i.network_id, i.ip, i.mac, i.properties
        FROM interfaces i
        JOIN devices d ON d.id = i.device_id
-       LEFT JOIN networks n ON n.id = i.network_id
        WHERE d.project_id = ?
        ORDER BY i.id`,
     )
     .all(pid) as InterfaceRow[];
   const relationNames = database
     .prepare(
-      `SELECT project_id, name, color, line_start, line_end, sort_order
+      `SELECT id, project_id, name, color, line_start, line_end, sort_order
        FROM relation_names WHERE project_id = ?
        ORDER BY sort_order, name, id`,
     )
@@ -238,41 +238,29 @@ export function createLedgerDocument(
   const relations = database
     .prepare(
       `SELECT r.project_id,
-              fd.hostname AS from_hostname, fi.name AS from_interface,
-              fs.subdomain AS from_service,
-              td.hostname AS to_hostname, ti.name AS to_interface,
-              ts.subdomain AS to_service,
-              n.name AS relation_name,
+              r.from_interface_id, r.from_service_id,
+              r.to_interface_id, r.to_service_id,
+              r.relation_name_id,
               r.from_label, r.to_label, r.port, r.protocol, r.properties
        FROM relations r
-       JOIN relation_names n ON n.id = r.relation_name_id
-       LEFT JOIN interfaces fi ON fi.id = r.from_interface_id
-       LEFT JOIN devices fd ON fd.id = fi.device_id
-       LEFT JOIN services fs ON fs.id = r.from_service_id
-       LEFT JOIN interfaces ti ON ti.id = r.to_interface_id
-       LEFT JOIN devices td ON td.id = ti.device_id
-       LEFT JOIN services ts ON ts.id = r.to_service_id
        WHERE r.project_id = ?
        ORDER BY r.id`,
     )
     .all(pid) as RelationRow[];
   const services = database
     .prepare(
-      `SELECT s.project_id, s.subdomain, d.hostname, i.name AS interface_name,
+      `SELECT s.id, s.project_id, s.interface_id,
               s.petname, s.description, s.port, s.protocol, s.scheme,
               s.top_path, s.monitor_path, s.service_url, s.username, s.icon_key,
-              s.favicon_url, s.properties, s.enabled, s.sort_order
+              s.favicon_url, s.properties, s.sort_order
        FROM services s
-       JOIN interfaces i ON i.id = s.interface_id
-       JOIN devices d ON d.id = i.device_id
        WHERE s.project_id = ?
-       ORDER BY s.sort_order,
-                COALESCE(NULLIF(s.petname, ''), s.subdomain), s.id`,
+       ORDER BY s.sort_order, s.petname, s.id`,
     )
     .all(pid) as ServiceRow[];
   const sshKeys = database
     .prepare(
-      `SELECT DISTINCT k.owner, k.purpose, k.key_type, k.public_key,
+      `SELECT DISTINCT k.id, k.owner, k.purpose, k.key_type, k.public_key,
               k.fingerprint, k.expires_at, k.enabled, k.note
        FROM ssh_keys k
        JOIN device_keys dk ON dk.key_id = k.id
@@ -283,22 +271,24 @@ export function createLedgerDocument(
     .all(pid) as SshKeyRow[];
   const deviceKeys = database
     .prepare(
-      `SELECT d.hostname, k.public_key
+      `SELECT dk.device_id, dk.key_id
        FROM device_keys dk
        JOIN devices d ON d.id = dk.device_id
-       JOIN ssh_keys k ON k.id = dk.key_id
        WHERE d.project_id = ?
        ORDER BY dk.device_id, dk.key_id`,
     )
     .all(pid) as DeviceKeyRow[];
 
   const interfacesByDevice = new Map<number, LedgerInterface[]>();
+  const interfaceDevice = new Map<number, number>();
   for (const iface of interfaces) {
+    interfaceDevice.set(iface.id, iface.device_id);
     const list = interfacesByDevice.get(iface.device_id) ?? [];
     const properties = parseStoredProperties(iface.properties);
     list.push({
+      id: iface.id,
       name: iface.name,
-      network: iface.network_name,
+      network: iface.network_id,
       ip: iface.ip,
       mac: iface.mac,
       // Interfaces sit nested inside devices, so an empty memo map is
@@ -320,6 +310,7 @@ export function createLedgerDocument(
       properties: parseStoredProperties(projectRow.properties),
     },
     networks: networks.map((network) => ({
+      id: network.id,
       name: network.name,
       cidr: network.cidr,
       accent: network.accent ?? "",
@@ -328,6 +319,7 @@ export function createLedgerDocument(
       dhcpRanges: parseDhcpRanges(network.dhcp_ranges),
     })),
     devices: devices.map((device) => ({
+      id: device.id,
       hostname: device.hostname,
       petname: device.petname,
       category: device.category,
@@ -339,6 +331,7 @@ export function createLedgerDocument(
       interfaces: interfacesByDevice.get(device.id) ?? [],
     })),
     relationNames: relationNames.map((relationName) => ({
+      id: relationName.id,
       name: relationName.name,
       color: relationName.color,
       ...(relationName.line_start !== "circle"
@@ -349,19 +342,19 @@ export function createLedgerDocument(
         : {}),
     })),
     relations: relations.map((relation) => ({
-      from: relation.from_service
-        ? { service: relation.from_service }
+      from: relation.from_service_id
+        ? { service: relation.from_service_id }
         : {
-            device: relation.from_hostname!,
-            interface: relation.from_interface!,
+            device: interfaceDevice.get(relation.from_interface_id!)!,
+            interface: relation.from_interface_id!,
           },
-      to: relation.to_service
-        ? { service: relation.to_service }
+      to: relation.to_service_id
+        ? { service: relation.to_service_id }
         : {
-            device: relation.to_hostname!,
-            interface: relation.to_interface!,
+            device: interfaceDevice.get(relation.to_interface_id!)!,
+            interface: relation.to_interface_id!,
           },
-      relationName: relation.relation_name,
+      relationName: relation.relation_name_id,
       ...(relation.from_label
         ? { fromLabel: relation.from_label }
         : {}),
@@ -374,9 +367,9 @@ export function createLedgerDocument(
       properties: parseStoredProperties(relation.properties),
     })),
     services: services.map((service) => ({
-      subdomain: service.subdomain,
-      device: service.hostname,
-      interface: service.interface_name,
+      id: service.id,
+      device: interfaceDevice.get(service.interface_id)!,
+      interface: service.interface_id,
       petname: service.petname,
       description: service.description,
       port: service.port,
@@ -391,9 +384,9 @@ export function createLedgerDocument(
         service.favicon_url,
       ),
       properties: parseStoredProperties(service.properties),
-      enabled: Boolean(service.enabled),
     })),
     sshKeys: sshKeys.map((key) => ({
+      id: key.id,
       owner: key.owner,
       purpose: key.purpose,
       keyType: key.key_type,
@@ -404,8 +397,8 @@ export function createLedgerDocument(
       note: key.note,
     })),
     deviceKeys: deviceKeys.map((deviceKey) => ({
-      device: deviceKey.hostname,
-      publicKey: deviceKey.public_key,
+      device: deviceKey.device_id,
+      sshKey: deviceKey.key_id,
     })),
   };
 }
@@ -559,7 +552,7 @@ function importProjectDocument(
     )
     .run(document.settings.domain);
 
-  const networkIds = new Map<string, number>();
+  const networkIds = new Map<number, number>();
   const insertNetwork = database.prepare(
     `INSERT INTO networks (project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -575,10 +568,10 @@ function importProjectDocument(
       serializeDhcpRanges(network.dhcpRanges ?? []),
       (index + 1) * 10,
     );
-    networkIds.set(network.name, asNumber(result.lastInsertRowid));
+    networkIds.set(network.id, asNumber(result.lastInsertRowid));
   });
 
-  const deviceIds = new Map<string, number>();
+  const deviceIds = new Map<number, number>();
   const insertDevice = database.prepare(
     `INSERT INTO devices
       (project_id, hostname, petname, category, ssh_user, ssh_port,
@@ -598,10 +591,10 @@ function importProjectDocument(
       JSON.stringify(device.properties),
       (index + 1) * 10,
     );
-    deviceIds.set(device.hostname, asNumber(result.lastInsertRowid));
+    deviceIds.set(device.id, asNumber(result.lastInsertRowid));
   });
 
-  const interfaceIds = new Map<string, number>();
+  const interfaceIds = new Map<number, number>();
   const insertInterface = database.prepare(
     `INSERT INTO interfaces (project_id, device_id, name, network_id, ip, mac, properties)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -610,21 +603,18 @@ function importProjectDocument(
     for (const iface of device.interfaces) {
       const result = insertInterface.run(
         projectId,
-        deviceIds.get(device.hostname)!,
+        deviceIds.get(device.id)!,
         iface.name,
         iface.network === null ? null : networkIds.get(iface.network)!,
         iface.ip,
         iface.mac,
         JSON.stringify(iface.properties ?? {}),
       );
-      interfaceIds.set(
-        `${device.hostname}\u0000${iface.name}`,
-        asNumber(result.lastInsertRowid),
-      );
+      interfaceIds.set(iface.id, asNumber(result.lastInsertRowid));
     }
   }
 
-  const relationNameIds = new Map<string, number>();
+  const relationNameIds = new Map<number, number>();
   const insertRelationName = database.prepare(
     `INSERT INTO relation_names (project_id, name, color, line_start, line_end, sort_order)
      VALUES (?, ?, ?, ?, ?, ?)`,
@@ -638,22 +628,21 @@ function importProjectDocument(
       relationName.lineEnd ?? "circle",
       (index + 1) * 10,
     );
-    relationNameIds.set(relationName.name, asNumber(result.lastInsertRowid));
+    relationNameIds.set(relationName.id, asNumber(result.lastInsertRowid));
   });
 
   const insertService = database.prepare(
     `INSERT INTO services
-      (project_id, interface_id, subdomain, petname, description, port, protocol,
+      (project_id, interface_id, petname, description, port, protocol,
        scheme, top_path, monitor_path, service_url, username, icon_key, favicon_url,
-       properties, enabled, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       properties, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  const serviceIds = new Map<string, number>();
+  const serviceIds = new Map<number, number>();
   document.services.forEach((service, index) => {
     const result = insertService.run(
       projectId,
-      interfaceIds.get(`${service.device}\u0000${service.interface}`)!,
-      service.subdomain,
+      interfaceIds.get(service.interface)!,
       service.petname,
       service.description,
       service.port,
@@ -666,10 +655,9 @@ function importProjectDocument(
       service.iconKey,
       null,
       JSON.stringify(service.properties),
-      service.enabled ? 1 : 0,
       (index + 1) * 10,
     );
-    serviceIds.set(service.subdomain, asNumber(result.lastInsertRowid));
+    serviceIds.set(service.id, asNumber(result.lastInsertRowid));
   });
 
   const insertRelation = database.prepare(
@@ -686,9 +674,7 @@ function importProjectDocument(
           serviceId: serviceIds.get(endpoint.service)!,
         }
       : {
-          interfaceId: interfaceIds.get(
-            `${endpoint.device}\u0000${endpoint.interface}`,
-          )!,
+          interfaceId: interfaceIds.get(endpoint.interface)!,
           serviceId: null,
         };
   for (const relation of document.relations) {
@@ -711,7 +697,7 @@ function importProjectDocument(
 
   // SSH keys are shared definitions: reuse an existing key with the
   // same public key instead of duplicating it across projects.
-  const sshKeyIds = new Map<string, number>();
+  const sshKeyIds = new Map<number, number>();
   const findSshKey = database.prepare(
     "SELECT id FROM ssh_keys WHERE public_key = ?",
   );
@@ -726,7 +712,7 @@ function importProjectDocument(
       | { id: number }
       | undefined;
     if (found) {
-      sshKeyIds.set(key.publicKey, asNumber(found.id));
+      sshKeyIds.set(key.id, asNumber(found.id));
       continue;
     }
     const result = insertSshKey.run(
@@ -739,7 +725,7 @@ function importProjectDocument(
       key.enabled ? 1 : 0,
       key.note,
     );
-    sshKeyIds.set(key.publicKey, asNumber(result.lastInsertRowid));
+    sshKeyIds.set(key.id, asNumber(result.lastInsertRowid));
   }
 
   const insertDeviceKey = database.prepare(
@@ -748,7 +734,7 @@ function importProjectDocument(
   for (const deviceKey of document.deviceKeys) {
     insertDeviceKey.run(
       deviceIds.get(deviceKey.device)!,
-      sshKeyIds.get(deviceKey.publicKey)!,
+      sshKeyIds.get(deviceKey.sshKey)!,
     );
   }
 }

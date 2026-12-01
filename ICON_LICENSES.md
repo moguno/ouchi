@@ -27,9 +27,12 @@ Apache License 2.0 で提供します。
 ## Iconify
 
 - 配布元: <https://iconify.design/>
-- 取得元: <https://api.iconify.design/>（検索と SVG 配信）
+- 取得元: ポータルの `/iconify` 中継先（検索と SVG 配信）。出荷時の
+  compose 構成では同梱のセルフホスト版 Iconify API（`iconify/api`）
+  を使い、未設定の場合は公開 API <https://api.iconify.design/> を
+  使います。
 - 参照形式: `iconify:<prefix>:<name>` を台帳に保存し、表示時に
-  `https://api.iconify.design/<prefix>/<name>.svg` を読みます。
+  `/iconify/<prefix>/<name>.svg` を読みます。
   アプリへ SVG 本体は同梱しません。
 - SVG の権利・ライセンスは各アイコンセットに従います
   （例: Simple Icons は CC0、Material Design Icons は Apache License 2.0、

@@ -14,7 +14,6 @@ interface RelationsTabProps {
   onDelete: (id: string) => void;
   onDeleteRelationName: (id: string) => void;
   onEdit: (id: string) => void;
-  onRelationMemo: (id: string) => void;
   onSaveRelationName: (relationName: PortalRelationName) => Promise<boolean>;
   saveDisabled?: boolean;
 }
@@ -41,7 +40,6 @@ export function RelationsTab({
   onDelete,
   onDeleteRelationName,
   onEdit,
-  onRelationMemo,
   onSaveRelationName,
   saveDisabled = false,
 }: RelationsTabProps) {
@@ -95,7 +93,7 @@ export function RelationsTab({
           (candidate) => candidate.id === serviceId,
         );
         const serviceLabel = service
-          ? service.petname?.trim() || service.subdomain
+          ? service.petname.trim()
           : "不明なサービス";
         return `${deviceName} / サービス: ${serviceLabel}`;
       }
@@ -126,13 +124,6 @@ export function RelationsTab({
       },
       editLabel: `${from}から${to}への関係を編集`,
       deleteLabel: `${from}から${to}への関係を削除`,
-      actions: [
-        {
-          label: "メモ",
-          ariaLabel: `${from}から${to}への関係のメモ`,
-          onClick: () => onRelationMemo(relation.id),
-        },
-      ],
       onEdit: () => onEdit(relation.id),
       onDelete: () => onDelete(relation.id),
     };
@@ -194,7 +185,6 @@ export function RelationsTab({
           columns={relationColumns}
           deleteDisabled={saveDisabled}
           deleteDisabledReason="デモモードでは保存されません。"
-          editButtonLabel="基本"
           emptyMessage="関係はまだ登録されていません。"
           rows={relationRows}
         />

@@ -49,7 +49,7 @@ export function deviceDisplayName(device: PortalDevice): string {
 }
 
 export function serviceDisplayName(service: PortalService): string {
-  return service.petname?.trim() || service.subdomain;
+  return service.petname.trim();
 }
 
 export function sortDevicesForDisplay(

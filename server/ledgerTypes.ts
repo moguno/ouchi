@@ -7,7 +7,8 @@ import type {
   ValidationIssue,
 } from "../src/portal/types";
 
-export const LEDGER_FORMAT = "ouchi-ledger/17";
+export const LEDGER_FORMAT = "ouchi-ledger/18";
+export const V17_LEDGER_FORMAT = "ouchi-ledger/17";
 export const V16_LEDGER_FORMAT = "ouchi-ledger/16";
 export const V15_LEDGER_FORMAT = "ouchi-ledger/15";
 export const V14_LEDGER_FORMAT = "ouchi-ledger/14";
@@ -29,14 +30,16 @@ export const DEFAULT_PROJECT_NAME = "デフォルト";
 export const DEFAULT_PROJECT_TITLE = "あなたのホームラボ";
 
 export interface LedgerInterface {
+  id: number;
   name: string;
-  network: string | null;
+  network: number | null;
   ip: string | null;
   mac: string | null;
   properties: PortalProperties;
 }
 
 export interface LedgerDevice {
+  id: number;
   hostname: string;
   petname: string | null;
   category: PortalDeviceInput["category"];
@@ -49,6 +52,7 @@ export interface LedgerDevice {
 }
 
 export interface LedgerNetwork {
+  id: number;
   name: string;
   cidr: string | null;
   accent: string;
@@ -58,13 +62,13 @@ export interface LedgerNetwork {
 }
 
 export type LedgerRelationEndpoint =
-  | { device: string; interface: string }
-  | { service: string };
+  | { device: number; interface: number }
+  | { service: number };
 
 export interface LedgerRelation {
   from: LedgerRelationEndpoint;
   to: LedgerRelationEndpoint;
-  relationName: string;
+  relationName: number;
   fromLabel?: string;
   toLabel?: string;
   port?: number;
@@ -73,6 +77,7 @@ export interface LedgerRelation {
 }
 
 export interface LedgerRelationName {
+  id: number;
   name: string;
   color: string;
   lineStart?: PortalLineEndpointShape;
@@ -80,10 +85,10 @@ export interface LedgerRelationName {
 }
 
 export interface LedgerService {
-  subdomain: string;
-  device: string;
-  interface: string;
-  petname: string | null;
+  id: number;
+  device: number;
+  interface: number;
+  petname: string;
   description: string | null;
   port: number;
   protocol: PortalServiceInput["protocol"];
@@ -94,10 +99,10 @@ export interface LedgerService {
   username: string | null;
   iconKey: string | null;
   properties: PortalProperties;
-  enabled: boolean;
 }
 
 export interface LedgerSshKey {
+  id: number;
   owner: string;
   purpose: string;
   keyType: string;
@@ -109,8 +114,8 @@ export interface LedgerSshKey {
 }
 
 export interface LedgerDeviceKey {
-  device: string;
-  publicKey: string;
+  device: number;
+  sshKey: number;
 }
 
 export interface LedgerDocument {

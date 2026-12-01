@@ -25,6 +25,147 @@ const fixtureSeedPath = fileURLToPath(
   new URL("./fixtures/home-lab-seed.sql", import.meta.url),
 );
 
+
+// Replaces every entity id in a parsed ledger document with its rank
+// (1-based, ascending) and rewrites all id references through the same
+// maps, so documents that differ only by remapped ids compare equal.
+function normalizeLedgerIds(doc: Record<string, any>): unknown {
+  const clone = JSON.parse(JSON.stringify(doc)) as Record<string, any>;
+  const rankMap = (ids: number[]) => {
+    const map = new Map<number, number>();
+    [...new Set(ids)]
+      .sort((a, b) => a - b)
+      .forEach((id, index) => map.set(id, index + 1));
+    return map;
+  };
+  const networks = rankMap(
+    (clone.networks ?? []).map((item: any) => item.id),
+  );
+  const devices = rankMap((clone.devices ?? []).map((item: any) => item.id));
+  const interfaces = rankMap(
+    (clone.devices ?? []).flatMap((device: any) =>
+      (device.interfaces ?? []).map((iface: any) => iface.id),
+    ),
+  );
+  const relationNames = rankMap(
+    (clone.relationNames ?? []).map((item: any) => item.id),
+  );
+  const services = rankMap(
+    (clone.services ?? []).map((item: any) => item.id),
+  );
+  const sshKeys = rankMap((clone.sshKeys ?? []).map((item: any) => item.id));
+  for (const network of clone.networks ?? []) network.id = networks.get(network.id);
+  for (const device of clone.devices ?? []) {
+    device.id = devices.get(device.id);
+    for (const iface of device.interfaces ?? []) {
+      iface.id = interfaces.get(iface.id);
+      if (iface.network !== null && iface.network !== undefined) {
+        iface.network = networks.get(iface.network);
+      }
+    }
+  }
+  for (const name of clone.relationNames ?? []) name.id = relationNames.get(name.id);
+  for (const service of clone.services ?? []) {
+    service.id = services.get(service.id);
+    service.device = devices.get(service.device);
+    service.interface = interfaces.get(service.interface);
+  }
+  const endpoint = (value: any) => {
+    if (value && typeof value === "object") {
+      if ("service" in value) value.service = services.get(value.service);
+      if ("device" in value) value.device = devices.get(value.device);
+      if ("interface" in value) value.interface = interfaces.get(value.interface);
+    }
+  };
+  for (const relation of clone.relations ?? []) {
+    relation.relationName = relationNames.get(relation.relationName);
+    endpoint(relation.from);
+    endpoint(relation.to);
+  }
+  for (const key of clone.sshKeys ?? []) key.id = sshKeys.get(key.id);
+  for (const link of clone.deviceKeys ?? []) {
+    link.device = devices.get(link.device);
+    link.sshKey = sshKeys.get(link.sshKey);
+  }
+  return clone;
+}
+
+
+// Converts a parsed /18 export back to the name-keyed shape shared
+// by formats /4 through /17, for legacy-format import tests. Service
+// endpoints were keyed by subdomain, so each service also carries
+// its petname as its subdomain.
+function downgradeToNameKeys(doc: Record<string, any>): Record<string, any> {
+  const networkNameById = new Map<number, string>(
+    (doc.networks ?? []).map((network: Record<string, any>) => [
+      network.id,
+      network.name,
+    ]),
+  );
+  const hostnameById = new Map<number, string>(
+    (doc.devices ?? []).map((device: Record<string, any>) => [
+      device.id,
+      device.hostname,
+    ]),
+  );
+  const interfaceById = new Map<number, { deviceId: number; name: string }>();
+  for (const device of doc.devices ?? []) {
+    for (const iface of device.interfaces ?? []) {
+      interfaceById.set(iface.id, { deviceId: device.id, name: iface.name });
+    }
+  }
+  const relationNameById = new Map<number, string>(
+    (doc.relationNames ?? []).map((item: Record<string, any>) => [
+      item.id,
+      item.name,
+    ]),
+  );
+  const serviceById = new Map<number, Record<string, any>>(
+    (doc.services ?? []).map((service: Record<string, any>) => [
+      service.id,
+      service,
+    ]),
+  );
+  for (const network of doc.networks ?? []) delete network.id;
+  for (const item of doc.relationNames ?? []) delete item.id;
+  for (const device of doc.devices ?? []) {
+    delete device.id;
+    for (const iface of device.interfaces ?? []) {
+      delete iface.id;
+      iface.network =
+        iface.network === null || iface.network === undefined
+          ? null
+          : networkNameById.get(iface.network);
+    }
+  }
+  for (const service of doc.services ?? []) {
+    delete service.id;
+    service.subdomain = service.petname;
+    service.device = hostnameById.get(service.device);
+    service.interface = interfaceById.get(service.interface)?.name;
+    service.enabled = true;
+  }
+  const downgradeEndpoint = (endpoint: unknown) => {
+    if (typeof endpoint !== "object" || endpoint === null) {
+      return endpoint;
+    }
+    const value = endpoint as Record<string, any>;
+    if ("service" in value) {
+      return { service: serviceById.get(value.service)?.petname };
+    }
+    return {
+      device: hostnameById.get(value.device),
+      interface: interfaceById.get(value.interface)?.name,
+    };
+  };
+  for (const relation of doc.relations ?? []) {
+    relation.relationName = relationNameById.get(relation.relationName);
+    relation.from = downgradeEndpoint(relation.from);
+    relation.to = downgradeEndpoint(relation.to);
+  }
+  return doc;
+}
+
 describe("REST API v1", () => {
   let directory: string;
   let database: PortalDatabase;
@@ -170,7 +311,7 @@ describe("REST API v1", () => {
     ]);
     expect(migrated.services).toEqual([
       expect.objectContaining({
-        subdomain: "legacy-service",
+        petname: "legacy-service",
         properties: {},
       }),
     ]);
@@ -410,48 +551,48 @@ describe("REST API v1", () => {
     const data = await json<PortalApiData>(
       await app.request("/api/portal"),
     );
-    const bySubdomain = Object.fromEntries(
-      data.services.map((service) => [service.subdomain, service]),
+    const byPetname = Object.fromEntries(
+      data.services.map((service) => [service.petname, service]),
     ) as Record<string, PortalApiService>;
 
     expect(
       Object.fromEntries(
         data.services.map((service) => [
-          service.subdomain,
+          service.petname,
           [service.url, service.monitorUrl],
         ]),
       ),
     ).toEqual({
-      gitea: [
+      おうちGit: [
         "http://192.168.0.19:3000/",
         "http://192.168.0.19:3000/api/v1/version",
       ],
-      gatus: [
+      見守り番: [
         "http://192.168.0.19:8080/",
         "http://192.168.0.19:8080/",
       ],
-      homepage: [
+      ホームページ: [
         "http://192.168.0.19:80/",
         "http://192.168.0.19:80/",
       ],
-      proxmox: [
+      土台: [
         "https://192.168.0.11:8006/",
         "https://192.168.0.11:8006/",
       ],
-      omv: [
+      データ倉庫: [
         "http://192.168.0.21:80/",
         "http://192.168.0.21:80/",
       ],
-      fortigate: [
+      境界ルーター: [
         "https://192.168.0.1:443/",
         "https://192.168.0.1:443/",
       ],
-      "gatus-oci": [
+      OCI監視: [
         "http://192.168.253.1:8080/",
         "http://192.168.253.1:8080/",
       ],
-      notion: ["https://www.notion.so/", "https://www.notion.so/"],
-      pcloud: ["https://my.pcloud.com/", "https://my.pcloud.com/"],
+      Notion: ["https://www.notion.so/", "https://www.notion.so/"],
+      pCloud: ["https://my.pcloud.com/", "https://my.pcloud.com/"],
     });
   });
 
@@ -524,6 +665,7 @@ describe("REST API v1", () => {
     expect(
       document.relationNames.find((item) => item.name === "マウント"),
     ).toEqual({
+      id: expect.any(Number),
       name: "マウント",
       color: "#0ea5e9",
       lineStart: "square",
@@ -532,7 +674,11 @@ describe("REST API v1", () => {
     // Default-shaped names stay out of the YAML, as before.
     expect(
       document.relationNames.find((item) => item.name === "ホストOS"),
-    ).toEqual({ name: "ホストOS", color: expect.any(String) });
+    ).toEqual({
+      id: expect.any(Number),
+      name: "ホストOS",
+      color: expect.any(String),
+    });
 
     const invalid = await app.request("/api/relation-names", {
       method: "POST",
@@ -821,10 +967,10 @@ describe("REST API v1", () => {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/17");
+    expect(document.format).toBe("ouchi-ledger/18");
     expect(document.relations).toContainEqual(
       expect.objectContaining({
-        relationName: "ポート接続",
+        relationName: expect.any(Number),
         fromLabel: "始点lan",
         toLabel: "ポート8",
       }),
@@ -911,10 +1057,10 @@ describe("REST API v1", () => {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/17");
+    expect(document.format).toBe("ouchi-ledger/18");
     expect(document.relations).toContainEqual(
       expect.objectContaining({
-        relationName: "ポート確認",
+        relationName: expect.any(Number),
         port: 5432,
         protocol: "tcp",
       }),
@@ -996,7 +1142,7 @@ describe("REST API v1", () => {
     };
     expect(document.relations).toContainEqual(
       expect.objectContaining({
-        relationName: "メモ確認",
+        relationName: expect.any(Number),
         properties: { note: "差し替え" },
       }),
     );
@@ -1133,7 +1279,7 @@ describe("REST API v1", () => {
       settings: { properties: Record<string, string> };
       networks: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/17");
+    expect(document.format).toBe("ouchi-ledger/18");
     expect(document.settings.properties).toEqual({ 運用: "メモ" });
     expect(document.networks[0]).toEqual(
       expect.objectContaining({
@@ -1161,7 +1307,7 @@ describe("REST API v1", () => {
       expect(portal.networks[0].name).toBe("メモ確認LAN");
       expect(portal.networks[0].properties).toEqual({ 方針: "差し替え" });
 
-      const legacyDocument = parseYaml(yaml) as {
+      const legacyDocument = downgradeToNameKeys(parseYaml(yaml)) as {
         format: string;
         settings: Record<string, unknown>;
         networks: Array<Record<string, unknown>>;
@@ -1506,7 +1652,6 @@ describe("REST API v1", () => {
       body: JSON.stringify({
         projectId: project.id,
         interfaceId: iface.id,
-        subdomain: "doomed",
         petname: "削除予定サービス",
         description: null,
         port: 8080,
@@ -1516,7 +1661,6 @@ describe("REST API v1", () => {
         monitorPath: "/",
         serviceUrl: null,
         iconKey: "generic:monitor",
-        enabled: true,
       }),
     });
     expect(serviceResponse.status).toBe(201);
@@ -1767,7 +1911,7 @@ describe("REST API v1", () => {
       project: string;
       devices: Array<{ hostname: string; project?: string }>;
     };
-    expect(defaultDocument.format).toBe("ouchi-ledger/17");
+    expect(defaultDocument.format).toBe("ouchi-ledger/18");
     expect(defaultDocument.project).toBe("デフォルト");
     expect(
       defaultDocument.devices.some((item) => item.hostname === "ups-1"),
@@ -1805,10 +1949,9 @@ describe("REST API v1", () => {
 
     // A /13 document upgrades: everything lands in the default
     // project, and the other project is left untouched.
-    const legacyDocument = parseYaml(exportedDefault) as Record<
-      string,
-      unknown
-    >;
+    const legacyDocument = downgradeToNameKeys(
+      parseYaml(exportedDefault) as Record<string, any>,
+    ) as Record<string, unknown>;
     legacyDocument.format = "ouchi-ledger/13";
     delete legacyDocument.project;
     const legacyImport = await app.request("/api/import", {
@@ -1945,7 +2088,9 @@ describe("REST API v1", () => {
 
     // A /14 document (no interface properties anywhere) imports with
     // empty interface memos.
-    const legacyDocument = parseYaml(exported) as {
+    const legacyDocument = downgradeToNameKeys(
+      parseYaml(exported) as Record<string, any>,
+    ) as {
       format: string;
       devices: Array<{ interfaces: Array<Record<string, unknown>> }>;
     };
@@ -2043,7 +2188,6 @@ describe("REST API v1", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         interfaceId: iface.id,
-        subdomain: "delete-cascade-service",
         petname: "削除回帰サービス",
         description: null,
         port: 8080,
@@ -2053,7 +2197,6 @@ describe("REST API v1", () => {
         monitorPath: "/",
         serviceUrl: null,
         iconKey: "generic:monitor",
-        enabled: true,
       }),
     });
     expect(serviceResponse.status).toBe(201);
@@ -2240,7 +2383,6 @@ describe("REST API v1", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         interfaceId: iface.id,
-        subdomain: "api-test",
         petname: "API Test",
         description: "CRUD test",
         port: 8080,
@@ -2250,7 +2392,6 @@ describe("REST API v1", () => {
         monitorPath: "/health",
         serviceUrl: null,
         iconKey: "generic:monitor",
-        enabled: true,
       }),
     });
     expect(serviceResponse.status).toBe(201);
@@ -2267,7 +2408,6 @@ describe("REST API v1", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           interfaceId: iface.id,
-          subdomain: "api-test",
           petname: "API Test Updated",
           description: "updated",
           port: 9090,
@@ -2277,8 +2417,7 @@ describe("REST API v1", () => {
           monitorPath: "/",
           serviceUrl: null,
           iconKey: "generic:monitor",
-          enabled: true,
-        }),
+          }),
       },
     );
     expect(serviceUpdate.status).toBe(200);
@@ -2395,7 +2534,6 @@ describe("REST API v1", () => {
 
     const serviceInput = {
       interfaceId: 1,
-      subdomain: "properties-service",
       petname: "Properties Service",
       description: null,
       port: 8080,
@@ -2405,7 +2543,6 @@ describe("REST API v1", () => {
       monitorPath: "/",
       serviceUrl: null,
       iconKey: "generic:monitor",
-      enabled: true,
     };
     const createServiceResponse = await app.request("/api/services", {
       method: "POST",
@@ -2549,7 +2686,6 @@ describe("REST API v1", () => {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             interfaceId: service.interfaceId,
-            subdomain: service.subdomain,
             petname: service.petname,
             description: service.description,
             port: service.port,
@@ -2559,7 +2695,6 @@ describe("REST API v1", () => {
             monitorPath: service.monitorPath,
             serviceUrl: service.serviceUrl,
             iconKey: service.iconKey,
-            enabled: service.enabled,
             properties: { delete_me: "service" },
           }),
         })
@@ -2585,11 +2720,10 @@ describe("REST API v1", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         interfaceId: 1,
-        subdomain: "",
+        petname: "",
         port: 70_000,
         protocol: "smtp",
         scheme: "ftp",
-        enabled: true,
       }),
     });
     expect(response.status).toBe(400);
@@ -2598,7 +2732,7 @@ describe("REST API v1", () => {
     }>(response);
     expect(body.issues).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ path: "subdomain" }),
+        expect.objectContaining({ path: "petname" }),
         expect.objectContaining({ path: "port" }),
         expect.objectContaining({ path: "protocol" }),
         expect.objectContaining({ path: "scheme" }),
@@ -2606,7 +2740,7 @@ describe("REST API v1", () => {
     );
   });
 
-  it("exports the complete ledger as YAML with natural-key references", async () => {
+  it("exports the complete ledger as YAML with id references", async () => {
     const response = await app.request("/api/export");
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain(
@@ -2634,7 +2768,7 @@ describe("REST API v1", () => {
       deviceKeys: unknown[];
     };
 
-    expect(document.format).toBe("ouchi-ledger/17");
+    expect(document.format).toBe("ouchi-ledger/18");
     expect(document.relationNames).toHaveLength(2);
     expect(document.relationNames[0]).toEqual(
       expect.objectContaining({
@@ -2649,8 +2783,8 @@ describe("REST API v1", () => {
       color: "#c0a359",
       properties: {},
     });
-    expect(document.networks[0]).not.toHaveProperty("id");
-    expect(document.devices[0]).not.toHaveProperty("id");
+    expect(document.networks[0]).toHaveProperty("id");
+    expect(document.devices[0]).toHaveProperty("id");
     expect(
       document.devices.find((device) => device.hostname === "nanopi-r2s")
         ?.petname,
@@ -2673,7 +2807,7 @@ describe("REST API v1", () => {
     expect(document.deviceKeys).toEqual([]);
   });
 
-  it("round-trips all ledger data, including public-key links, without internal IDs", async () => {
+  it("round-trips all ledger data, including public-key links, remapping document ids", async () => {
     database.database.exec(`
       PRAGMA foreign_keys = OFF;
       BEGIN IMMEDIATE;
@@ -2731,13 +2865,13 @@ describe("REST API v1", () => {
         "nanopi-r2s",
       );
     database.database
-      .prepare("UPDATE services SET properties = ? WHERE subdomain = ?")
+      .prepare("UPDATE services SET properties = ? WHERE petname = ?")
       .run(
         JSON.stringify({
           sops_ciphertext: "ENC[AES256_GCM,data:round-trip]",
           ai_note: "Gitサーバ",
         }),
-        "gitea",
+        "おうちGit",
       );
 
     const firstExport = await app.request("/api/export");
@@ -2779,7 +2913,7 @@ describe("REST API v1", () => {
       expect(second).toHaveProperty("relationNames");
       delete first.exportedAt;
       delete second.exportedAt;
-      expect(second).toEqual(first);
+      expect(normalizeLedgerIds(second)).toEqual(normalizeLedgerIds(first));
 
       const importedPortal = await json<PortalApiData>(
         await roundTripApp.request("/api/portal"),
@@ -2797,7 +2931,7 @@ describe("REST API v1", () => {
         maintenance_note: "HDD SMART怪しい",
       });
       expect(
-        importedPortal.services.find((item) => item.subdomain === "gitea")
+        importedPortal.services.find((item) => item.petname === "おうちGit")
           ?.properties,
       ).toEqual({
         sops_ciphertext: "ENC[AES256_GCM,data:round-trip]",
@@ -2831,9 +2965,9 @@ describe("REST API v1", () => {
     ) as {
       relationNames: Array<Record<string, unknown>>;
       relations: Array<{
-        from: { device: string; interface: string };
-        to: { device: string; interface: string };
-        relationName: string;
+        from: { device: number; interface: number };
+        to: { device: number; interface: number };
+        relationName: number;
       }>;
     };
     exported.relations.push({ ...exported.relations[0] });
@@ -2872,18 +3006,30 @@ describe("REST API v1", () => {
     // Bring the /4 export back to the /1-era shape: memberships on
     // devices, network names on services, device names on relations.
     const legacyDoc = exported as unknown as {
+      networks: Array<Record<string, any>>;
       devices: Array<Record<string, any>>;
       services: Array<Record<string, any>>;
     };
+    const networkNameById = new Map(
+      legacyDoc.networks.map((network) => [network.id, network.name]),
+    );
+    const hostnameById = new Map(
+      legacyDoc.devices.map((device) => [device.id, device.hostname]),
+    );
     const networkByInterface = new Map<string, string>();
     for (const device of legacyDoc.devices) {
       for (const iface of device.interfaces ?? []) {
         networkByInterface.set(
-          `${device.hostname} ${iface.name}`,
-          iface.network as string,
+          `${device.id} ${iface.id}`,
+          networkNameById.get(iface.network) as string,
         );
+        // Memberships (the /1 shape) name their network.
+        iface.network = networkNameById.get(iface.network) ?? null;
+        delete iface.id;
       }
+      delete device.id;
     }
+    for (const network of legacyDoc.networks) delete network.id;
     for (const device of legacyDoc.devices) {
       device.memberships = (device.interfaces ?? []).map(
         (iface: Record<string, unknown>) => {
@@ -2897,11 +3043,17 @@ describe("REST API v1", () => {
       service.network = networkByInterface.get(
         `${service.device} ${service.interface}`,
       );
+      service.device = hostnameById.get(service.device);
       delete service.interface;
+      delete service.id;
     }
     exported.relations = exported.relations.map((relation, index) => ({
-      from: (relation.from as unknown as { device: string }).device,
-      to: (relation.to as unknown as { device: string }).device,
+      from: hostnameById.get(
+        (relation.from as unknown as { device: number }).device,
+      ),
+      to: hostnameById.get(
+        (relation.to as unknown as { device: number }).device,
+      ),
       tag: index === 0 ? "旧タグA" : "旧タグB",
       fromLabel: index === 0 ? "旧始点" : null,
       toLabel: index === 0 ? "旧終点" : null,
@@ -2967,7 +3119,6 @@ describe("REST API v1", () => {
         fromServiceId: 1,
         fromInterfaceId: null,
         fromServiceName: "おうちGit",
-        fromServiceSubdomain: "gitea",
         fromDeviceId: 1,
         toDeviceId: 2,
       }),
@@ -3036,23 +3187,23 @@ describe("REST API v1", () => {
       ).status,
     ).toBe(400);
 
-    // YAML export writes service endpoints by subdomain.
+    // YAML export writes service endpoints by service id.
     const exported = await app.request("/api/export");
     const document = parseYaml(await exported.text()) as {
       relations: Array<Record<string, unknown>>;
     };
     expect(document.relations).toContainEqual(
       expect.objectContaining({
-        relationName: "連携",
-        from: { service: "gitea" },
+        relationName: expect.any(Number),
+        from: { service: 1 },
         fromLabel: "Webhook",
       }),
     );
     expect(document.relations).toContainEqual(
       expect.objectContaining({
-        relationName: "連携",
-        from: { service: "gitea" },
-        to: { service: "proxmox" },
+        relationName: expect.any(Number),
+        from: { service: 1 },
+        to: { service: 4 },
       }),
     );
 
@@ -3067,7 +3218,6 @@ describe("REST API v1", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         interfaceId: 3,
-        subdomain: gitea.subdomain,
         petname: gitea.petname,
         description: gitea.description,
         port: gitea.port,
@@ -3077,7 +3227,6 @@ describe("REST API v1", () => {
         monitorPath: gitea.monitorPath,
         serviceUrl: gitea.serviceUrl,
         iconKey: gitea.iconKey,
-        enabled: gitea.enabled,
       }),
     });
     expect(rehome.status).toBe(200);
@@ -3246,7 +3395,7 @@ describe("REST API v1", () => {
 
   it("stores dashboard and legacy icon references as canonical references", async () => {
     const iface = database.listInterfaces()[0];
-    for (const [subdomain, iconKey, expected] of [
+    for (const [name, iconKey, expected] of [
       [
         "dashboard-icon",
         "dashboard:plex",
@@ -3265,8 +3414,7 @@ describe("REST API v1", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           interfaceId: iface.id,
-          subdomain,
-          petname: subdomain,
+          petname: name,
           description: null,
           port: 8080,
           protocol: "tcp",
@@ -3275,8 +3423,7 @@ describe("REST API v1", () => {
           monitorPath: "/",
           serviceUrl: null,
           iconKey,
-          enabled: true,
-        }),
+          }),
       });
       expect(response.status).toBe(201);
       expect(await json<PortalApiService>(response)).toEqual(
@@ -3289,7 +3436,6 @@ describe("REST API v1", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         interfaceId: iface.id,
-        subdomain: "legacy-preset",
         petname: "legacy-preset",
         description: null,
         port: 8080,
@@ -3299,7 +3445,6 @@ describe("REST API v1", () => {
         monitorPath: "/",
         serviceUrl: null,
         iconKey: "preset:gitea",
-        enabled: true,
       }),
     });
     expect(legacy.status).toBe(201);
@@ -3402,7 +3547,7 @@ describe("REST API v1", () => {
       expect(
         targetDatabase
           .listServices()
-          .find((service) => service.subdomain === services[0].subdomain)
+          .find((service) => service.petname === services[0].petname)
           ?.iconKey,
       ).toBe(
         "url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/plex.svg",
@@ -3438,14 +3583,12 @@ describe("REST API v1", () => {
     );
     const base = {
       interfaceId: iface.id,
-      petname: null,
       description: null,
       protocol: "tcp",
       topPath: "/",
       monitorPath: "/",
       serviceUrl: null,
       iconKey: null,
-      enabled: true,
     };
     const post = (body: Record<string, unknown>) =>
       app.request("/api/services", {
@@ -3456,7 +3599,7 @@ describe("REST API v1", () => {
 
     const sshResponse = await post({
       ...base,
-      subdomain: "box-ssh",
+      petname: "box-ssh",
       port: 22,
       scheme: "ssh",
       username: "root",
@@ -3469,7 +3612,7 @@ describe("REST API v1", () => {
 
     const rdpResponse = await post({
       ...base,
-      subdomain: "box-rdp",
+      petname: "box-rdp",
       port: 3389,
       scheme: "rdp",
       username: "moguno",
@@ -3484,7 +3627,7 @@ describe("REST API v1", () => {
     // (the base schema CHECK only allowed http/https).
     const noneResponse = await post({
       ...base,
-      subdomain: "box-none",
+      petname: "box-none",
       port: 5432,
       scheme: "none",
       username: null,
@@ -3493,7 +3636,7 @@ describe("REST API v1", () => {
 
     const badUsername = await post({
       ...base,
-      subdomain: "box-bad",
+      petname: "box-bad",
       port: 22,
       scheme: "ssh",
       username: "bad user",

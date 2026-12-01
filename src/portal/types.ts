@@ -152,8 +152,7 @@ export interface PortalService {
   projectId?: string;
   id: string;
   interfaceId: string;
-  subdomain: string;
-  petname?: string;
+  petname: string;
   description?: string;
   properties?: PortalProperties;
   sortOrder?: number;
@@ -165,7 +164,6 @@ export interface PortalService {
   serviceUrl?: string;
   username?: string;
   iconKey: PortalIconReference | null;
-  enabled: boolean;
   url?: string | null;
   monitorUrl?: string | null;
   status?: PortalStatus;
@@ -312,8 +310,6 @@ export interface PortalApiRelation {
   toServiceId: number | null;
   fromServiceName: string | null;
   toServiceName: string | null;
-  fromServiceSubdomain: string | null;
-  toServiceSubdomain: string | null;
   fromLabel: string;
   toLabel: string;
   port: number | null;
@@ -328,8 +324,7 @@ export interface PortalApiService {
   id: number;
   projectId: number;
   interfaceId: number;
-  subdomain: string;
-  petname: string | null;
+  petname: string;
   description: string | null;
   properties: PortalProperties;
   port: number;
@@ -340,7 +335,6 @@ export interface PortalApiService {
   serviceUrl: string | null;
   username: string | null;
   iconKey: PortalIconReference | null;
-  enabled: boolean;
   sortOrder: number;
   url: string | null;
   monitorUrl: string | null;
@@ -430,8 +424,7 @@ export interface PortalRelationNameInput {
 export interface PortalServiceInput {
   projectId?: number;
   interfaceId: number;
-  subdomain: string;
-  petname?: string | null;
+  petname: string;
   description?: string | null;
   properties?: PortalProperties;
   port: number;
@@ -442,7 +435,6 @@ export interface PortalServiceInput {
   serviceUrl?: string | null;
   username?: string | null;
   iconKey?: PortalIconReference | null;
-  enabled: boolean;
   sortOrder?: number;
 }
 

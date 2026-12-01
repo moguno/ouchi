@@ -348,7 +348,7 @@ export class PortalDatabase {
       {
         key: "services",
         table: "services",
-        name: "COALESCE(NULLIF(petname, ''), subdomain)",
+        name: "petname",
       },
       { key: "relationNames", table: "relation_names", name: "name" },
     ] as const;
@@ -687,15 +687,14 @@ export class PortalDatabase {
     return (
       this.database
         .prepare(
-          `SELECT s.id, s.project_id, s.interface_id, s.subdomain, s.petname,
+          `SELECT s.id, s.project_id, s.interface_id, s.petname,
                   s.description, s.port, s.protocol, s.scheme, s.top_path,
                   s.monitor_path, s.service_url, s.username, s.icon_key, s.favicon_url,
-                  s.properties, s.enabled, s.sort_order,
+                  s.properties, s.sort_order,
                   i.ip
            FROM services s
            JOIN interfaces i ON i.id = s.interface_id
-           ORDER BY s.sort_order,
-                    COALESCE(NULLIF(s.petname, ''), s.subdomain), s.id`,
+           ORDER BY s.sort_order, s.petname, s.id`,
         )
         .all() as ServiceRow[]
     ).map(toApiService);
@@ -709,18 +708,17 @@ export class PortalDatabase {
     const result = this.database
       .prepare(
         `INSERT INTO services
-          (project_id, interface_id, subdomain, petname, description, port, protocol,
+          (project_id, interface_id, petname, description, port, protocol,
            scheme, top_path, monitor_path, service_url, username, icon_key,
-           favicon_url, properties, enabled, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           favicon_url, properties, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
                               FROM services WHERE project_id = ?)))`,
       )
       .run(
         input.projectId ?? 1,
         input.interfaceId,
-        input.subdomain.trim().toLowerCase(),
-        nullableText(input.petname),
+        input.petname.trim(),
         nullableText(input.description),
         input.port,
         input.protocol,
@@ -732,7 +730,6 @@ export class PortalDatabase {
         normalizeServiceIconReference(input.iconKey, undefined, null),
         null,
         serializeProperties(input.properties),
-        input.enabled ? 1 : 0,
         input.sortOrder ?? null,
         input.projectId ?? 1,
       );
@@ -750,10 +747,10 @@ export class PortalDatabase {
       .prepare(
         `UPDATE services
          SET project_id = COALESCE(?, project_id),
-             interface_id = ?, subdomain = ?, petname = ?,
+             interface_id = ?, petname = ?,
              description = ?, port = ?, protocol = ?, scheme = ?,
              top_path = ?, monitor_path = ?, service_url = ?, username = ?, icon_key = ?,
-             favicon_url = ?, enabled = ?,
+             favicon_url = ?,
              properties = COALESCE(?, properties),
              sort_order = COALESCE(?, sort_order)
          WHERE id = ?`,
@@ -761,8 +758,7 @@ export class PortalDatabase {
       .run(
         Object.hasOwn(input, "projectId") ? (input.projectId ?? null) : null,
         input.interfaceId,
-        input.subdomain.trim().toLowerCase(),
-        nullableText(input.petname),
+        input.petname.trim(),
         nullableText(input.description),
         input.port,
         input.protocol,
@@ -773,7 +769,6 @@ export class PortalDatabase {
         nullableText(input.username),
         normalizeServiceIconReference(input.iconKey, undefined),
         null,
-        input.enabled ? 1 : 0,
         Object.hasOwn(input, "properties")
           ? serializeProperties(input.properties)
           : null,

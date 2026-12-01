@@ -3,7 +3,8 @@ import "./styles/launcher-view.css";
 import { ServiceIcon } from "./icons";
 import { sortNetworksForDisplay } from "./networkOrder";
 import { deviceName, serviceName } from "./portalPresentation";
-import { buildRdpFile, downloadRdpFile } from "./urls";
+import { buildRdpFile, buildSftpUrl, downloadRdpFile } from "./urls";
+import { SshConnectMenuButton } from "./SshConnectMenu";
 import type { PortalDataV2, PortalService } from "./types";
 
 interface LauncherViewProps {
@@ -176,6 +177,26 @@ export function LauncherView({
                         {content}
                       </button>
                     );
+                  }
+                  if (service.scheme === "ssh") {
+                    // SSH tiles open the SSH/SFTP chooser; SFTP
+                    // shares the same connection.
+                    const sftpUrl = iface
+                      ? buildSftpUrl(service, iface)
+                      : null;
+                    if (sftpUrl) {
+                      return (
+                        <SshConnectMenuButton
+                          key={service.id}
+                          menuAlign="left"
+                          sftpUrl={sftpUrl}
+                          sshUrl={url}
+                          triggerClassName="ouchi-launcher-tile"
+                        >
+                          {content}
+                        </SshConnectMenuButton>
+                      );
+                    }
                   }
                   return (
                     <a

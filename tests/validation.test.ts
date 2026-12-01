@@ -4,6 +4,7 @@ import {
   buildMonitorUrl,
   buildRdpFile,
   buildServiceUrl,
+  buildSftpUrl,
 } from "../src/portal/urls";
 import {
   isCidr,
@@ -147,7 +148,6 @@ const data: PortalDataV2 = {
     {
       id: "30",
       interfaceId: "12",
-      subdomain: "gitea",
       petname: "おうちGit",
       description: "Gitサーバ",
       scheme: "http",
@@ -156,12 +156,10 @@ const data: PortalDataV2 = {
       topPath: "",
       monitorPath: "/api/v1/version",
       iconKey: null,
-      enabled: true,
     },
     {
       id: "31",
       interfaceId: "14",
-      subdomain: "notion",
       petname: "Notion",
       scheme: "https",
       port: 443,
@@ -170,7 +168,6 @@ const data: PortalDataV2 = {
       monitorPath: "/",
       serviceUrl: "https://www.notion.so/",
       iconKey: null,
-      enabled: true,
     },
   ],
 };
@@ -310,13 +307,12 @@ describe("shared REST validation", () => {
   it("does not accept service status as an input field", () => {
     const serviceInput = {
       interfaceId: 12,
-      subdomain: "health",
+      petname: "health",
       port: 8080,
       protocol: "tcp",
       scheme: "http",
       topPath: "",
       monitorPath: "/health",
-      enabled: true,
     };
     expect(validateServicePayload(serviceInput)).toEqual([]);
     expect(
@@ -586,7 +582,7 @@ describe("shared REST validation", () => {
       expect(
         validateServiceInput(
           {
-          subdomain: "health",
+          petname: "health",
           interfaceId: "12",
           scheme: "http",
           port: 8080,
@@ -594,8 +590,7 @@ describe("shared REST validation", () => {
           topPath: "/",
           monitorPath: "/health",
           iconKey,
-          enabled: true,
-          },
+              },
           data,
         ),
       ).toEqual([]);
@@ -603,7 +598,7 @@ describe("shared REST validation", () => {
     expect(
       validateServiceInput(
         {
-          subdomain: "health",
+          petname: "health",
           interfaceId: "12",
           scheme: "http",
           port: 8080,
@@ -611,8 +606,7 @@ describe("shared REST validation", () => {
           topPath: "/",
           monitorPath: "/health",
           iconKey: "url:not-a-url" as never,
-          enabled: true,
-        },
+            },
         data,
       ),
     ).toContainEqual({ path: "iconKey", message: "アイコンを選択してください" });
@@ -620,7 +614,7 @@ describe("shared REST validation", () => {
     expect(
       validateServiceInput(
         {
-          subdomain: "health",
+          petname: "health",
           interfaceId: "12",
           scheme: "http",
           port: 8080,
@@ -628,8 +622,7 @@ describe("shared REST validation", () => {
           topPath: "/",
           monitorPath: "/health",
           iconKey: "generic:monitor" as never,
-          enabled: true,
-        },
+            },
         data,
       ),
     ).toContainEqual({ path: "iconKey", message: "アイコンを選択してください" });
@@ -637,7 +630,7 @@ describe("shared REST validation", () => {
     expect(
       validateServiceInput(
         {
-          subdomain: "health",
+          petname: "health",
           interfaceId: "12",
           scheme: "http",
           port: 8080,
@@ -645,8 +638,7 @@ describe("shared REST validation", () => {
           topPath: "",
           monitorPath: "",
           iconKey: null,
-          enabled: true,
-        },
+            },
         data,
       ),
     ).toEqual([]);
@@ -654,7 +646,7 @@ describe("shared REST validation", () => {
     expect(
       validateServiceInput(
         {
-          subdomain: "health",
+          petname: "health",
           interfaceId: "12",
           scheme: "http",
           port: 8080,
@@ -662,8 +654,7 @@ describe("shared REST validation", () => {
           topPath: "health",
           monitorPath: "/health",
           iconKey: null,
-          enabled: true,
-        },
+            },
         data,
       ),
     ).toContainEqual({
@@ -711,6 +702,43 @@ describe("URL assembly", () => {
     expect(buildMonitorUrl(ssh, { ip: "192.168.0.19" })).toBeNull();
   });
 
+  it("builds sftp URLs on the same connection as ssh", () => {
+    const ssh = {
+      scheme: "ssh" as const,
+      port: 22,
+      topPath: "/",
+      monitorPath: "/",
+      username: "root",
+    };
+    expect(buildSftpUrl(ssh, { ip: "192.168.0.19" })).toBe(
+      "sftp://root@192.168.0.19:22",
+    );
+    expect(
+      buildSftpUrl({ ...ssh, username: undefined }, { ip: "192.168.0.19" }),
+    ).toBe("sftp://192.168.0.19:22");
+    // An explicit ssh:// URL keeps its authority with the scheme swapped.
+    expect(
+      buildSftpUrl(
+        { ...ssh, serviceUrl: "ssh://admin@example.net:2222" },
+        { ip: "" },
+      ),
+    ).toBe("sftp://admin@example.net:2222");
+    // Other schemes and non-ssh explicit URLs have no SFTP form.
+    expect(
+      buildSftpUrl(
+        { ...ssh, scheme: "https" as const },
+        { ip: "192.168.0.19" },
+      ),
+    ).toBeNull();
+    expect(
+      buildSftpUrl(
+        { ...ssh, serviceUrl: "https://example.net/" },
+        { ip: "192.168.0.19" },
+      ),
+    ).toBeNull();
+    expect(buildSftpUrl(ssh, { ip: "" })).toBeNull();
+  });
+
   it("builds .rdp file contents for scheme rdp and no URL", () => {
     const rdp = {
       scheme: "rdp" as const,
@@ -718,7 +746,6 @@ describe("URL assembly", () => {
       topPath: "/",
       monitorPath: "/",
       username: "moguno",
-      subdomain: "winbox",
       petname: "Windows機",
     };
     expect(buildServiceUrl(rdp, { ip: "192.168.0.12" })).toBeNull();

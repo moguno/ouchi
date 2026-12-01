@@ -88,13 +88,6 @@ export interface PortalActionsDeps {
   setRelationDialog: Dispatch<
     SetStateAction<{ editingId?: string } | null>
   >;
-  setNetworkMemoId: Dispatch<SetStateAction<string | null>>;
-  setNetworkDhcpId: Dispatch<SetStateAction<string | null>>;
-  setDeviceMemoId: Dispatch<SetStateAction<string | null>>;
-  setServiceMemoId: Dispatch<SetStateAction<string | null>>;
-  setRelationMemoId: Dispatch<SetStateAction<string | null>>;
-  setServiceTopId: Dispatch<SetStateAction<string | null>>;
-  setServiceIconId: Dispatch<SetStateAction<string | null>>;
   setSelectedDeviceId: Dispatch<SetStateAction<string | undefined>>;
   setSelectedServiceId: Dispatch<SetStateAction<string | undefined>>;
 }
@@ -146,13 +139,6 @@ export function usePortalActions(deps: PortalActionsDeps) {
     setConfirm,
     setDialog,
     setRelationDialog,
-    setNetworkMemoId,
-    setNetworkDhcpId,
-    setDeviceMemoId,
-    setServiceMemoId,
-    setRelationMemoId,
-    setServiceTopId,
-    setServiceIconId,
     setSelectedDeviceId,
     setSelectedServiceId,
   } = deps;
@@ -269,6 +255,8 @@ export function usePortalActions(deps: PortalActionsDeps) {
             cidr: network.cidr || null,
             accent: network.accent,
             note: network.note || null,
+            properties: network.properties ?? {},
+            dhcpRanges: network.dhcpRanges ?? [],
             sortOrder: network.sortOrder,
           };
           if (portalData.networks.some((item) => item.id === network.id)) {
@@ -363,7 +351,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
         return;
       }
       try {
-        const input = toRelationInput(relation);
+        const input = toRelationInput(relation, relation.properties);
         if (
           portalData.relations.some((candidate) => candidate.id === relation.id)
         ) {
@@ -373,135 +361,6 @@ export function usePortalActions(deps: PortalActionsDeps) {
         }
         setRelationDialog(null);
         setMessage("関係を保存しました。");
-        await reload();
-      } catch (cause) {
-        setMessage(apiFailure(cause));
-      }
-    }
-
-    async function handleSaveDeviceMemo(
-      deviceId: string,
-      properties: PortalProperties,
-    ) {
-      if (demoMode) {
-        return;
-      }
-      const device = portalData.devices.find((item) => item.id === deviceId);
-      if (!device) {
-        return;
-      }
-      try {
-        await updateDevice(apiBaseUrl, deviceId, {
-          ...toDeviceInput(device),
-          properties,
-        });
-        setDeviceMemoId(null);
-        setMessage("メモを保存しました。");
-        await reload();
-      } catch (cause) {
-        setMessage(apiFailure(cause));
-      }
-    }
-
-    async function handleSaveServiceMemo(
-      serviceId: string,
-      properties: PortalProperties,
-    ) {
-      if (demoMode) {
-        return;
-      }
-      const service = portalData.services.find((item) => item.id === serviceId);
-      if (!service) {
-        return;
-      }
-      try {
-        await updateService(apiBaseUrl, serviceId, {
-          ...toServiceInput(service),
-          properties,
-        });
-        setServiceMemoId(null);
-        setMessage("メモを保存しました。");
-        await reload();
-      } catch (cause) {
-        setMessage(apiFailure(cause));
-      }
-    }
-
-    async function handleSaveRelationMemo(
-      relationId: string,
-      properties: PortalProperties,
-    ) {
-      if (demoMode) {
-        return;
-      }
-      const relation = portalData.relations.find(
-        (item) => item.id === relationId,
-      );
-      if (!relation) {
-        return;
-      }
-      try {
-        await updateRelation(
-          apiBaseUrl,
-          relationId,
-          toRelationInput(relation, properties),
-        );
-        setRelationMemoId(null);
-        setMessage("メモを保存しました。");
-        await reload();
-      } catch (cause) {
-        setMessage(apiFailure(cause));
-      }
-    }
-
-    async function handleSaveNetworkMemo(
-      networkId: string,
-      properties: PortalProperties,
-    ) {
-      if (demoMode) {
-        return;
-      }
-      const network = portalData.networks.find((item) => item.id === networkId);
-      if (!network) {
-        return;
-      }
-      try {
-        await updateNetwork(apiBaseUrl, networkId, {
-          name: network.name,
-          cidr: network.cidr || null,
-          accent: network.accent,
-          note: network.note || null,
-          properties,
-        });
-        setNetworkMemoId(null);
-        setMessage("メモを保存しました。");
-        await reload();
-      } catch (cause) {
-        setMessage(apiFailure(cause));
-      }
-    }
-
-    async function handleSaveNetworkDhcp(
-      networkId: string,
-      dhcpRanges: PortalDhcpRange[],
-    ) {
-      if (demoMode) {
-        return;
-      }
-      const network = portalData.networks.find((item) => item.id === networkId);
-      if (!network) {
-        return;
-      }
-      try {
-        await updateNetwork(apiBaseUrl, networkId, {
-          name: network.name,
-          cidr: network.cidr || null,
-          accent: network.accent,
-          note: network.note || null,
-          dhcpRanges,
-        });
-        setNetworkDhcpId(null);
-        setMessage("DHCP範囲を保存しました。");
         await reload();
       } catch (cause) {
         setMessage(apiFailure(cause));
@@ -605,62 +464,6 @@ export function usePortalActions(deps: PortalActionsDeps) {
       }
     }
 
-    async function handleSaveServiceTop(
-      serviceId: string,
-      patch: Pick<
-        PortalService,
-        "scheme" | "port" | "protocol" | "topPath" | "serviceUrl" | "username"
-      >,
-    ) {
-      if (demoMode) {
-        return;
-      }
-      const service = portalData.services.find((item) => item.id === serviceId);
-      if (!service) {
-        return;
-      }
-      try {
-        await updateService(apiBaseUrl, serviceId, {
-          ...toServiceInput(service),
-          scheme: patch.scheme,
-          port: patch.port,
-          protocol: patch.protocol,
-          topPath: patch.topPath || null,
-          serviceUrl: patch.serviceUrl || null,
-          username: patch.username || null,
-        });
-        setServiceTopId(null);
-        setMessage("トップを保存しました。");
-        await reload();
-      } catch (cause) {
-        setMessage(apiFailure(cause));
-      }
-    }
-
-    async function handleSaveServiceIcon(
-      serviceId: string,
-      iconKey: PortalService["iconKey"],
-    ) {
-      if (demoMode) {
-        return;
-      }
-      const service = portalData.services.find((item) => item.id === serviceId);
-      if (!service) {
-        return;
-      }
-      try {
-        await updateService(apiBaseUrl, serviceId, {
-          ...toServiceInput(service),
-          iconKey,
-        });
-        setServiceIconId(null);
-        setMessage("アイコンを保存しました。");
-        await reload();
-      } catch (cause) {
-        setMessage(apiFailure(cause));
-      }
-    }
-
     async function handleSaveRelationName(
       relationName: PortalRelationName,
     ) {
@@ -700,15 +503,8 @@ export function usePortalActions(deps: PortalActionsDeps) {
     handleSavePortalTitle,
     handleSave,
     handleSaveRelation,
-    handleSaveDeviceMemo,
-    handleSaveServiceMemo,
-    handleSaveRelationMemo,
-    handleSaveNetworkMemo,
-    handleSaveNetworkDhcp,
     handleRenumberDisplayOrder,
     handleSaveMemoProperties,
-    handleSaveServiceTop,
-    handleSaveServiceIcon,
     handleSaveRelationName,
   };
 }

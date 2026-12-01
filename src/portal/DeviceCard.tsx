@@ -15,7 +15,8 @@ import {
   serviceName,
   type DeviceVisual,
 } from "./portalPresentation";
-import { buildRdpFile, downloadRdpFile } from "./urls";
+import { buildRdpFile, buildSftpUrl, downloadRdpFile } from "./urls";
+import { SshConnectMenuButton } from "./SshConnectMenu";
 
 const DEVICE_CATEGORY_ICON_KEYS: Record<
   PortalDeviceCategory,
@@ -63,6 +64,7 @@ function ServiceTile({
 }) {
   const href = service.url ?? "";
   const rdpFile = buildRdpFile(service, iface);
+  const sftpUrl = buildSftpUrl(service, iface);
   const name = serviceName(service);
   const icon = (
     <span className="ouchi-service-icon-wrap">
@@ -89,6 +91,17 @@ function ServiceTile({
     >
       {icon}
     </button>
+  ) : service.scheme === "ssh" && href && sftpUrl ? (
+    // SSH tiles offer the SSH/SFTP chooser instead of navigating
+    // directly: SFTP shares the same connection.
+    <SshConnectMenuButton
+      sftpUrl={sftpUrl}
+      sshUrl={href}
+      triggerClassName="ouchi-service-icon-link"
+      triggerLabel={`${name}を開く`}
+    >
+      {icon}
+    </SshConnectMenuButton>
   ) : href ? (
     <a
       aria-label={`${name}を開く`}

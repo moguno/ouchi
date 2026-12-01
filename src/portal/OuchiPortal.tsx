@@ -21,15 +21,8 @@ import {
 } from "./EntityDialog";
 import { GridIcon, ListIcon } from "./icons";
 import { DemoServiceLinkDialog } from "./DemoServiceLinkDialog";
-import { DeviceMemoDialog } from "./DeviceMemoDialog";
-import { NetworkMemoDialog } from "./NetworkMemoDialog";
-import { NetworkDhcpDialog } from "./NetworkDhcpDialog";
 import { IpamView } from "./IpamView";
 import { LauncherView } from "./LauncherView";
-import { RelationMemoDialog } from "./RelationMemoDialog";
-import { ServiceMemoDialog } from "./ServiceMemoDialog";
-import { ServiceTopDialog } from "./ServiceTopDialog";
-import { ServiceIconDialog } from "./ServiceIconDialog";
 import { ManageView } from "./ManageView";
 import { ProjectSidebar, type PortalNavView } from "./ProjectSidebar";
 import { WelcomeTutorial } from "./WelcomeTutorial";
@@ -234,13 +227,6 @@ export function OuchiPortal({
   const [relationDialog, setRelationDialog] = useState<{
     editingId?: string;
   } | null>(null);
-  const [networkMemoId, setNetworkMemoId] = useState<string | null>(null);
-  const [networkDhcpId, setNetworkDhcpId] = useState<string | null>(null);
-  const [deviceMemoId, setDeviceMemoId] = useState<string | null>(null);
-  const [serviceMemoId, setServiceMemoId] = useState<string | null>(null);
-  const [relationMemoId, setRelationMemoId] = useState<string | null>(null);
-  const [serviceTopId, setServiceTopId] = useState<string | null>(null);
-  const [serviceIconId, setServiceIconId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [message, setMessage] = useState<string>();
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | undefined>(
@@ -523,15 +509,8 @@ export function OuchiPortal({
     handleSavePortalTitle,
     handleSave,
     handleSaveRelation,
-    handleSaveDeviceMemo,
-    handleSaveServiceMemo,
-    handleSaveRelationMemo,
-    handleSaveNetworkMemo,
-    handleSaveNetworkDhcp,
     handleRenumberDisplayOrder,
     handleSaveMemoProperties,
-    handleSaveServiceTop,
-    handleSaveServiceIcon,
     handleSaveRelationName,
   } = usePortalActions({
     apiBaseUrl,
@@ -550,13 +529,6 @@ export function OuchiPortal({
     setConfirm,
     setDialog,
     setRelationDialog,
-    setNetworkMemoId,
-    setNetworkDhcpId,
-    setDeviceMemoId,
-    setServiceMemoId,
-    setRelationMemoId,
-    setServiceTopId,
-    setServiceIconId,
     setSelectedDeviceId,
     setSelectedServiceId,
   });
@@ -579,38 +551,6 @@ export function OuchiPortal({
     (device) => device.category === "vm",
   ).length;
   const screenReaderSummary = `${scopedData.networks.length}ネットワーク、${scopedData.devices.length}デバイス（VM ${vmCount}）、${scopedData.interfaces.length}インターフェース、${scopedData.relations.length}関係、${scopedData.services.length}サービス`;
-  const memoNetwork = networkMemoId
-    ? scopedData.networks.find((item) => item.id === networkMemoId)
-    : undefined;
-  const dhcpNetwork = networkDhcpId
-    ? scopedData.networks.find((item) => item.id === networkDhcpId)
-    : undefined;
-  const memoDevice = deviceMemoId
-    ? scopedData.devices.find((item) => item.id === deviceMemoId)
-    : undefined;
-  const memoService = serviceMemoId
-    ? scopedData.services.find((item) => item.id === serviceMemoId)
-    : undefined;
-  const memoRelation = relationMemoId
-    ? scopedData.relations.find((item) => item.id === relationMemoId)
-    : undefined;
-  const memoRelationTitle = memoRelation
-    ? `${memoRelation.relationName}（${
-        scopedData.devices.find(
-          (device) => device.id === memoRelation.fromDeviceId,
-        )?.name ?? "不明なデバイス"
-      } → ${
-        scopedData.devices.find(
-          (device) => device.id === memoRelation.toDeviceId,
-        )?.name ?? "不明なデバイス"
-      }）のメモ`
-    : "";
-  const topService = serviceTopId
-    ? scopedData.services.find((item) => item.id === serviceTopId)
-    : undefined;
-  const iconService = serviceIconId
-    ? scopedData.services.find((item) => item.id === serviceIconId)
-    : undefined;
   const dialogs = (
     <>
       {canOpenManage && dialog && (
@@ -637,72 +577,6 @@ export function OuchiPortal({
           onClose={() => setRelationDialog(null)}
           onSave={handleSaveRelation}
           saveDisabled={demoMode}
-        />
-      )}
-
-      {canOpenManage && memoDevice && (
-        <DeviceMemoDialog
-          device={memoDevice}
-          onClose={() => setDeviceMemoId(null)}
-          onSave={handleSaveDeviceMemo}
-          saveDisabled={demoMode}
-        />
-      )}
-
-      {canOpenManage && memoService && (
-        <ServiceMemoDialog
-          onClose={() => setServiceMemoId(null)}
-          onSave={handleSaveServiceMemo}
-          saveDisabled={demoMode}
-          service={memoService}
-        />
-      )}
-
-      {canOpenManage && memoRelation && (
-        <RelationMemoDialog
-          onClose={() => setRelationMemoId(null)}
-          onSave={handleSaveRelationMemo}
-          relation={memoRelation}
-          saveDisabled={demoMode}
-          title={memoRelationTitle}
-        />
-      )}
-
-      {canOpenManage && memoNetwork && (
-        <NetworkMemoDialog
-          network={memoNetwork}
-          onClose={() => setNetworkMemoId(null)}
-          onSave={handleSaveNetworkMemo}
-          saveDisabled={demoMode}
-        />
-      )}
-
-      {canOpenManage && dhcpNetwork && (
-        <NetworkDhcpDialog
-          network={dhcpNetwork}
-          onClose={() => setNetworkDhcpId(null)}
-          onSave={handleSaveNetworkDhcp}
-          saveDisabled={demoMode}
-        />
-      )}
-
-      {canOpenManage && topService && (
-        <ServiceTopDialog
-          data={portalData}
-          onClose={() => setServiceTopId(null)}
-          onSave={handleSaveServiceTop}
-          saveDisabled={demoMode}
-          service={topService}
-        />
-      )}
-
-      {canOpenManage && iconService && (
-        <ServiceIconDialog
-          data={portalData}
-          onClose={() => setServiceIconId(null)}
-          onSave={handleSaveServiceIcon}
-          saveDisabled={demoMode}
-          service={iconService}
         />
       )}
 
@@ -847,35 +721,7 @@ export function OuchiPortal({
           onAdd={openAdd}
           onAddRelation={openAddRelation}
           onDelete={requestDelete}
-          onNetworkMemo={(id) => {
-            setNetworkMemoId(id);
-            setMessage(undefined);
-          }}
-          onNetworkDhcp={(id) => {
-            setNetworkDhcpId(id);
-            setMessage(undefined);
-          }}
           onRenumberDisplayOrder={handleRenumberDisplayOrder}
-          onDeviceMemo={(id) => {
-            setDeviceMemoId(id);
-            setMessage(undefined);
-          }}
-          onServiceMemo={(id) => {
-            setServiceMemoId(id);
-            setMessage(undefined);
-          }}
-          onRelationMemo={(id) => {
-            setRelationMemoId(id);
-            setMessage(undefined);
-          }}
-          onServiceTop={(id) => {
-            setServiceTopId(id);
-            setMessage(undefined);
-          }}
-          onServiceIcon={(id) => {
-            setServiceIconId(id);
-            setMessage(undefined);
-          }}
           onDeleteRelation={requestDeleteRelation}
           onDeleteRelationName={requestDeleteRelationName}
           onEdit={openEdit}

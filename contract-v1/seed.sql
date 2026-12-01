@@ -31,6 +31,6 @@ INSERT INTO relations
 VALUES
   (2, 1, 2, 1, '始点', '終点');
 
-INSERT INTO services (project_id, interface_id, subdomain, petname, description, port, protocol, scheme, top_path, monitor_path, icon_key, enabled, sort_order) VALUES
-  (2, 1, 'sample-service-1', 'サンプルサービス1', NULL, 80, 'tcp', 'http', '', '/', NULL, 1, 10),
-  (2, 2, 'sample-service-2', 'サンプルサービス2', NULL, 80, 'tcp', 'http', '', '/', NULL, 1, 20);
+INSERT INTO services (project_id, interface_id, petname, description, port, protocol, scheme, top_path, monitor_path, icon_key, sort_order) VALUES
+  (2, 1, 'サンプルサービス1', NULL, 80, 'tcp', 'http', '', '/', NULL, 10),
+  (2, 2, 'サンプルサービス2', NULL, 80, 'tcp', 'http', '', '/', NULL, 20);

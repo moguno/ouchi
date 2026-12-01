@@ -15,47 +15,158 @@ const sampleYaml = readFileSync(
 // The /4 sample converted back to the /3 shape (memberships, string
 // relation endpoints, service network names) for legacy-format tests.
 function downgradeToV3(doc: Record<string, any>): Record<string, any> {
-  const networkByInterface = new Map<string, string>();
+  const networkNameById = new Map<number, string>(
+    (doc.networks ?? []).map((network: Record<string, any>) => [
+      network.id,
+      network.name,
+    ]),
+  );
+  const deviceHostnameById = new Map<number, string>(
+    (doc.devices ?? []).map((device: Record<string, any>) => [
+      device.id,
+      device.hostname,
+    ]),
+  );
+  const networkByInterface = new Map<number, string>();
   for (const device of doc.devices ?? []) {
     for (const iface of device.interfaces ?? []) {
       networkByInterface.set(
-        `${device.hostname}\u0000${iface.name}`,
-        iface.network,
+        iface.id,
+        networkNameById.get(iface.network) as string,
       );
     }
   }
+  const relationNameById = new Map<number, string>(
+    (doc.relationNames ?? []).map((item: Record<string, any>) => [
+      item.id,
+      item.name,
+    ]),
+  );
+  const serviceDevice = new Map<number, string>(
+    (doc.services ?? []).map((service: Record<string, any>) => [
+      service.id,
+      deviceHostnameById.get(service.device),
+    ]),
+  );
+  for (const network of doc.networks ?? []) delete network.id;
+  for (const item of doc.relationNames ?? []) delete item.id;
+  for (const service of doc.services ?? []) delete service.id;
   for (const device of doc.devices ?? []) {
+    delete device.id;
     device.memberships = (device.interfaces ?? []).map(
-      (iface: Record<string, unknown>) => {
-        const { name, ...rest } = iface;
-        return rest;
+      (iface: Record<string, any>) => {
+        const { name, id, ...rest } = iface;
+        return {
+          ...rest,
+          network:
+            iface.network === null || iface.network === undefined
+              ? null
+              : networkNameById.get(iface.network),
+        };
       },
     );
     delete device.interfaces;
   }
-  const serviceDevice = new Map<string, string>(
-    (doc.services ?? []).map((service: Record<string, any>) => [
-      service.subdomain,
-      service.device,
-    ]),
-  );
+  for (const relation of doc.relations ?? []) {
+    relation.relationName = relationNameById.get(relation.relationName);
+  }
   for (const relation of doc.relations ?? []) {
     const downgradeEndpoint = (endpoint: unknown) =>
       typeof endpoint === "object" && endpoint !== null
-        ? ((endpoint as Record<string, any>).device ??
+        ? (deviceHostnameById.get(
+            (endpoint as Record<string, any>).device as number,
+          ) ??
           serviceDevice.get(
-            (endpoint as Record<string, any>).service as string,
+            (endpoint as Record<string, any>).service as number,
           ))
         : endpoint;
     relation.from = downgradeEndpoint(relation.from);
     relation.to = downgradeEndpoint(relation.to);
   }
   for (const service of doc.services ?? []) {
-    service.network = networkByInterface.get(
-      `${service.device}\u0000${service.interface}`,
-    );
+    service.network = networkByInterface.get(service.interface);
+    service.device = deviceHostnameById.get(service.device);
     delete service.interface;
   }
+  return doc;
+}
+
+// The /18 sample converted back to the name-keyed /17 shape (the
+// shape every format from /4 to /17 shared) for legacy-format tests.
+// Service endpoints were keyed by subdomain, so each service carries
+// its petname as its subdomain as well.
+function downgradeToV17(
+  doc: Record<string, any>,
+  format: string,
+): Record<string, any> {
+  const networkNameById = new Map<number, string>(
+    (doc.networks ?? []).map((network: Record<string, any>) => [
+      network.id,
+      network.name,
+    ]),
+  );
+  const hostnameById = new Map<number, string>(
+    (doc.devices ?? []).map((device: Record<string, any>) => [
+      device.id,
+      device.hostname,
+    ]),
+  );
+  const interfaceById = new Map<number, { deviceId: number; name: string }>();
+  for (const device of doc.devices ?? []) {
+    for (const iface of device.interfaces ?? []) {
+      interfaceById.set(iface.id, { deviceId: device.id, name: iface.name });
+    }
+  }
+  const relationNameById = new Map<number, string>(
+    (doc.relationNames ?? []).map((item: Record<string, any>) => [
+      item.id,
+      item.name,
+    ]),
+  );
+  const serviceById = new Map<number, Record<string, any>>(
+    (doc.services ?? []).map((service: Record<string, any>) => [
+      service.id,
+      service,
+    ]),
+  );
+  for (const network of doc.networks ?? []) delete network.id;
+  for (const item of doc.relationNames ?? []) delete item.id;
+  for (const device of doc.devices ?? []) {
+    delete device.id;
+    for (const iface of device.interfaces ?? []) {
+      delete iface.id;
+      iface.network =
+        iface.network === null || iface.network === undefined
+          ? null
+          : networkNameById.get(iface.network);
+    }
+  }
+  for (const service of doc.services ?? []) {
+    delete service.id;
+    service.subdomain = service.petname;
+    service.device = hostnameById.get(service.device);
+    service.interface = interfaceById.get(service.interface)?.name;
+    service.enabled = true;
+  }
+  const downgradeEndpoint = (endpoint: unknown) => {
+    if (typeof endpoint !== "object" || endpoint === null) {
+      return endpoint;
+    }
+    const value = endpoint as Record<string, any>;
+    if ("service" in value) {
+      return { service: serviceById.get(value.service)?.petname };
+    }
+    return {
+      device: hostnameById.get(value.device),
+      interface: interfaceById.get(value.interface)?.name,
+    };
+  };
+  for (const relation of doc.relations ?? []) {
+    relation.relationName = relationNameById.get(relation.relationName);
+    relation.from = downgradeEndpoint(relation.from);
+    relation.to = downgradeEndpoint(relation.to);
+  }
+  doc.format = format;
   return doc;
 }
 
@@ -119,7 +230,7 @@ describe("YAML data source", () => {
   it("resolves services and relations through device and network names", () => {
     const data = ledgerYamlToPortalData(sampleYaml);
     const home = data.services.find(
-      (service) => service.subdomain === "home",
+      (service) => service.petname === "ホームダッシュボード",
     );
     const l3Switch = data.devices.find(
       (device) => device.name === "l3-switch",
@@ -162,8 +273,8 @@ describe("YAML data source", () => {
     for (const relation of dbRelations) {
       expect(relation.fromInterfaceId).toBeNull();
       expect(
-        serviceById.get(relation.fromServiceId ?? "")?.subdomain,
-      ).toMatch(/^app[12]$/);
+        serviceById.get(relation.fromServiceId ?? "")?.petname,
+      ).toMatch(/^アプリ[12]号機$/);
       expect(relation.toLabel).toBe("");
       expect(relation.port).toBe(5432);
       expect(relation.protocol).toBe("tcp");
@@ -176,10 +287,10 @@ describe("YAML data source", () => {
       (relation) => relation.relationName === "Webhook",
     );
     expect(
-      serviceById.get(webhook?.fromServiceId ?? "")?.subdomain,
-    ).toBe("app1");
-    expect(serviceById.get(webhook?.toServiceId ?? "")?.subdomain).toBe(
-      "app3",
+      serviceById.get(webhook?.fromServiceId ?? "")?.petname,
+    ).toBe("アプリ1号機");
+    expect(serviceById.get(webhook?.toServiceId ?? "")?.petname).toBe(
+      "アプリ3号機",
     );
   });
 
@@ -233,7 +344,7 @@ describe("YAML data source", () => {
       (item) => item.hostname === "l3-switch",
     )!;
     const service = document.services.find(
-      (item) => item.subdomain === "home",
+      (item) => item.petname === "ホームダッシュボード",
     )!;
     device.properties = {
       vault_path: "sops/devices/l3-switch",
@@ -251,7 +362,7 @@ describe("YAML data source", () => {
       note: "設定メモ",
     });
     expect(
-      data.services.find((item) => item.subdomain === "home")?.properties,
+      data.services.find((item) => item.petname === "ホームダッシュボード")?.properties,
     ).toEqual({
       ciphertext: "ENC[AES256_GCM,data:home]",
     });
@@ -452,13 +563,12 @@ describe("YAML data source", () => {
   it("uses the Google Drive name, URL, and icon for the cloud storage sample", () => {
     const data = ledgerYamlToPortalData(sampleYaml);
     const external = data.services.find(
-      (service) => service.subdomain === "lumen-notes",
+      (service) => service.petname === "Google Drive",
     );
 
     expect(external).toEqual(
       expect.objectContaining({
         interfaceId: expect.any(String),
-        subdomain: "lumen-notes",
         petname: "Google Drive",
         description: "Google のクラウドストレージサービス",
         serviceUrl: "https://drive.google.com/",
@@ -476,7 +586,7 @@ describe("YAML data source", () => {
   it("links the Pages demo service to its own public URL", () => {
     const data = ledgerYamlToPortalData(sampleYaml);
     const pagesService = data.services.find(
-      (service) => service.subdomain === "ouchi-pages",
+      (service) => service.petname === "GitHub",
     );
     const pagesDevice = data.devices.find(
       (device) => device.name === "ouchi-pages",
@@ -488,7 +598,6 @@ describe("YAML data source", () => {
     expect(pagesService).toEqual(
       expect.objectContaining({
         interfaceId: pagesInterface?.id,
-        subdomain: "ouchi-pages",
         petname: "GitHub",
         description: "GitHub Pages で公開するこのポータル自身",
         serviceUrl: "https://moguno.github.io/ouchi/",
@@ -528,22 +637,22 @@ describe("YAML data source", () => {
         "    iconKey: url:https://icons.example/proxmox.svg",
       );
     const data = ledgerYamlToPortalData(yaml);
-    const bySubdomain = new Map(
-      data.services.map((service) => [service.subdomain, service.iconKey]),
+    const byPetname = new Map(
+      data.services.map((service) => [service.petname, service.iconKey]),
     );
 
     // Retired generic references become unset.
-    expect(bySubdomain.get("home")).toBeNull();
+    expect(byPetname.get("ホームダッシュボード")).toBeNull();
     // Legacy dashboard references become their CDN image URL.
-    expect(bySubdomain.get("lumen-notes")).toBe(
+    expect(byPetname.get("Google Drive")).toBe(
       "url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/gitea.svg",
     );
     // Explicit URL references pass through unchanged.
-    expect(bySubdomain.get("workshop")).toBe(
+    expect(byPetname.get("工房Git")).toBe(
       "url:https://icons.example/proxmox.svg",
     );
     // Retired favicon references become unset.
-    expect(bySubdomain.get("atlas")).toBeNull();
+    expect(byPetname.get("実験卓")).toBeNull();
     expect(
       data.services.every(
         (service) =>
@@ -553,10 +662,10 @@ describe("YAML data source", () => {
     ).toBe(true);
   });
 
-  it("reports invalid natural-key references", () => {
+  it("reports invalid id references", () => {
     const invalid = sampleYaml.replace(
-      "    device: harbor-core\n    interface: eth0\n    petname: 工房Git",
-      "    device: missing-host\n    interface: eth0\n    petname: 工房Git",
+      "    device: 11\n    interface: 15\n    petname: 工房Git",
+      "    device: 11\n    interface: 9999\n    petname: 工房Git",
     );
 
     expect(() => ledgerYamlToPortalData(invalid)).toThrow(
@@ -569,8 +678,8 @@ describe("YAML data source", () => {
       expect(failure.issues).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            path: "services[1]",
-            message: "missing-host のインターフェース eth0 が存在しません",
+            path: "services[1].interface",
+            message: "インターフェースID 9999 が存在しません",
           }),
         ]),
       );
@@ -578,25 +687,24 @@ describe("YAML data source", () => {
   });
 
   it("converts legacy accent tone names when upgrading from /6", () => {
-    const data = ledgerYamlToPortalData(
-      sampleYaml
-        .replace("format: ouchi-ledger/17", "format: ouchi-ledger/6")
-        .replace('accent: "#5b9bd6"', "accent: blue"),
-    );
+    const document = downgradeToV17(parse(sampleYaml), "ouchi-ledger/6");
+    document.networks.find(
+      (network: Record<string, any>) => network.name === "家族用LAN",
+    ).accent = "blue";
+    const data = ledgerYamlToPortalData(stringify(document));
     expect(
       data.networks.find((network) => network.name === "家族用LAN")?.accent,
     ).toBe("#5b9bd6");
   });
 
   it("upgrades /8 documents and keeps relation-name endpoint shapes", () => {
-    const data = ledgerYamlToPortalData(
-      sampleYaml
-        .replace("format: ouchi-ledger/17", "format: ouchi-ledger/8")
-        .replace(
-          '  - name: VM\n    color: "#d48a2f"',
-          '  - name: VM\n    color: "#d48a2f"\n    lineEnd: arrow',
-        ),
+    const document = downgradeToV17(parse(sampleYaml), "ouchi-ledger/8");
+    const vmName = document.relationNames.find(
+      (item: Record<string, any>) => item.name === "VM",
     );
+    delete vmName.lineStart;
+    vmName.lineEnd = "arrow";
+    const data = ledgerYamlToPortalData(stringify(document));
     const vm = data.relationNames.find((item) => item.name === "VM");
     expect(vm?.lineStart).toBe("circle");
     expect(vm?.lineEnd).toBe("arrow");
@@ -608,7 +716,7 @@ describe("YAML data source", () => {
 
   it("upgrades /10 documents and defaults relation properties to empty", () => {
     const data = ledgerYamlToPortalData(
-      sampleYaml.replace("format: ouchi-ledger/17", "format: ouchi-ledger/10"),
+      stringify(downgradeToV17(parse(sampleYaml), "ouchi-ledger/10")),
     );
     expect(data.relations.length).toBeGreaterThan(0);
     for (const relation of data.relations) {
@@ -618,14 +726,14 @@ describe("YAML data source", () => {
 
   it("upgrades /12 documents and keeps structured relation ports", () => {
     const data = ledgerYamlToPortalData(
-      sampleYaml.replace("format: ouchi-ledger/17", "format: ouchi-ledger/12"),
+      stringify(downgradeToV17(parse(sampleYaml), "ouchi-ledger/12")),
     );
     const db = data.relations.find((item) => item.relationName === "DB");
     expect(db?.port).toBe(5432);
     expect(db?.protocol).toBe("tcp");
     expect(db?.toLabel).toBe("");
     const postgres = data.services.find(
-      (item) => item.subdomain === "basalt-pg",
+      (item) => item.petname === "玄武岩DB本体",
     );
     expect(postgres?.scheme).toBe("none");
     expect(postgres?.url).toBeNull();
@@ -633,7 +741,7 @@ describe("YAML data source", () => {
 
   it("upgrades /13 documents (projects are accepted and ignored)", () => {
     const data = ledgerYamlToPortalData(
-      sampleYaml.replace("format: ouchi-ledger/17", "format: ouchi-ledger/13"),
+      stringify(downgradeToV17(parse(sampleYaml), "ouchi-ledger/13")),
     );
     expect(data.networks.length).toBeGreaterThan(0);
     expect(data.devices.length).toBeGreaterThan(0);
@@ -641,7 +749,7 @@ describe("YAML data source", () => {
 
   it("upgrades /14 documents and reads interface properties", () => {
     const upgraded = ledgerYamlToPortalData(
-      sampleYaml.replace("format: ouchi-ledger/17", "format: ouchi-ledger/14"),
+      stringify(downgradeToV17(parse(sampleYaml), "ouchi-ledger/14")),
     );
     expect(upgraded.devices.length).toBeGreaterThan(0);
     const current = ledgerYamlToPortalData(sampleYaml);
@@ -659,11 +767,9 @@ describe("YAML data source", () => {
   });
 
   it("upgrades /16 documents and derives the project color from its name", () => {
-    const data = ledgerYamlToPortalData(
-      sampleYaml
-        .replace("format: ouchi-ledger/17", "format: ouchi-ledger/16")
-        .replace("  color: '#c0a359'\n", ""),
-    );
+    const document = downgradeToV17(parse(sampleYaml), "ouchi-ledger/16");
+    delete document.settings.color;
+    const data = ledgerYamlToPortalData(stringify(document));
     expect(data.projects?.[0]?.name).toBe("デフォルト");
     expect(data.projects?.[0]?.color).toBe("#c0a359");
   });
@@ -672,10 +778,10 @@ describe("YAML data source", () => {
     expect(() =>
       ledgerYamlToPortalData(
         sampleYaml.replace(
-          "format: ouchi-ledger/17",
+          "format: ouchi-ledger/18",
           "format: ouchi-ledger/99",
         ),
       ),
-    ).toThrow(/formatは「ouchi-ledger\/17」/);
+    ).toThrow(/formatは「ouchi-ledger\/18」/);
   });
 });

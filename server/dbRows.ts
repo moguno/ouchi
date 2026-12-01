@@ -63,7 +63,6 @@ export type ServiceRow = {
   id: number;
   project_id: number;
   interface_id: number;
-  subdomain: string;
   petname: string | null;
   description: string | null;
   port: number;
@@ -75,7 +74,6 @@ export type ServiceRow = {
   username: string | null;
   icon_key: string | null;
   favicon_url: string | null;
-  enabled: number;
   ip: string | null;
   properties: string;
   sort_order: number;
@@ -98,8 +96,6 @@ export type RelationRow = {
   to_service_id: number | null;
   from_service_name: string | null;
   to_service_name: string | null;
-  from_service_subdomain: string | null;
-  to_service_subdomain: string | null;
   from_label: string;
   to_label: string;
   port: number | null;
@@ -250,8 +246,7 @@ export function toApiService(row: ServiceRow): PortalApiService {
     id: asNumber(row.id),
     projectId: asNumber(row.project_id),
     interfaceId: asNumber(row.interface_id),
-    subdomain: row.subdomain,
-    petname: row.petname,
+    petname: row.petname ?? "",
     description: row.description,
     properties: parseProperties(row.properties),
     port: row.port,
@@ -262,7 +257,6 @@ export function toApiService(row: ServiceRow): PortalApiService {
     serviceUrl: row.service_url,
     username: row.username,
     iconKey: normalizeServiceIconReference(row.icon_key, row.favicon_url),
-    enabled: Boolean(row.enabled),
     sortOrder: asNumber(row.sort_order),
     url: buildServiceUrl(base, { ip: row.ip ?? "" }),
     monitorUrl: buildMonitorUrl(base, { ip: row.ip ?? "" }),
@@ -289,8 +283,6 @@ export function toApiRelation(row: RelationRow): PortalApiRelation {
     toServiceId: nullableNumber(row.to_service_id),
     fromServiceName: row.from_service_name,
     toServiceName: row.to_service_name,
-    fromServiceSubdomain: row.from_service_subdomain,
-    toServiceSubdomain: row.to_service_subdomain,
     fromLabel: row.from_label,
     toLabel: row.to_label,
     port: nullableNumber(row.port),
@@ -323,10 +315,8 @@ export const RELATION_SELECT = `
          r.from_interface_id, r.to_interface_id,
          fi.name AS from_interface_name, ti.name AS to_interface_name,
          r.from_service_id, r.to_service_id,
-         COALESCE(NULLIF(fs.petname, ''), fs.subdomain) AS from_service_name,
-         COALESCE(NULLIF(ts.petname, ''), ts.subdomain) AS to_service_name,
-         fs.subdomain AS from_service_subdomain,
-         ts.subdomain AS to_service_subdomain,
+         fs.petname AS from_service_name,
+         ts.petname AS to_service_name,
          r.from_label, r.to_label, r.port, r.protocol, r.properties
   FROM relations r
   JOIN relation_names n ON n.id = r.relation_name_id

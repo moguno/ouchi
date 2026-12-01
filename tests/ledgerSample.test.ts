@@ -13,7 +13,7 @@ describe("Pages sample ledger", () => {
     expect(documents).toHaveLength(1);
     const ledger = documents[0];
 
-    expect(ledger.format).toBe("ouchi-ledger/17");
+    expect(ledger.format).toBe("ouchi-ledger/18");
     expect(ledger.settings.color).toBe("#c0a359");
     expect(ledger.project).toBe("デフォルト");
     expect(ledger.settings.title).toBe("あなたのおうち環境");
@@ -55,8 +55,35 @@ describe("Pages sample ledger", () => {
     ).toHaveLength(29);
     expect(ledger.services).toHaveLength(23);
     expect(ledger.relations).toHaveLength(10);
+
+    const networkNameById = new Map(
+      ledger.networks.map((network) => [network.id, network.name]),
+    );
+    const networkIdByName = new Map(
+      ledger.networks.map((network) => [network.name, network.id]),
+    );
+    const deviceById = new Map(
+      ledger.devices.map((device) => [device.id, device]),
+    );
+    const relationNameNameById = new Map(
+      ledger.relationNames.map((relationName) => [
+        relationName.id,
+        relationName.name,
+      ]),
+    );
+    const serviceById = new Map(
+      ledger.services.map((service) => [service.id, service]),
+    );
+    const interfaceById = new Map(
+      ledger.devices.flatMap((device) =>
+        device.interfaces.map(
+          (iface) => [iface.id, { device, iface }] as const,
+        ),
+      ),
+    );
+
     const postgres = ledger.services.find(
-      (service) => service.subdomain === "basalt-pg",
+      (service) => service.petname === "玄武岩DB本体",
     );
     expect(postgres).toMatchObject({
       port: 5432,
@@ -64,7 +91,7 @@ describe("Pages sample ledger", () => {
       scheme: "none",
     });
     const dbRelations = ledger.relations.filter(
-      (relation) => relation.relationName === "DB",
+      (relation) => relationNameNameById.get(relation.relationName) === "DB",
     );
     expect(dbRelations).toHaveLength(2);
     for (const relation of dbRelations) {
@@ -114,7 +141,9 @@ describe("Pages sample ledger", () => {
       ),
     ).toBe(true);
     expect(
-      devicePetnames.filter((petname) => servicePetnames.includes(petname)),
+      devicePetnames.filter(
+        (petname) => petname !== null && servicePetnames.includes(petname),
+      ),
     ).toEqual(["Google Drive", "GitHub"]);
     expect(
       ledger.devices.find((device) => device.hostname === "l3-switch")?.petname,
@@ -135,26 +164,19 @@ describe("Pages sample ledger", () => {
       .flatMap((device) => device.interfaces)
       .flatMap((iface) => (iface.ip ? [iface.ip] : []));
     expect(new Set(assignedIps).size).toBe(assignedIps.length);
-    const networkNames = new Set(
-      ledger.networks.map((network) => network.name),
-    );
+    const networkIds = new Set(ledger.networks.map((network) => network.id));
     expect(
       ledger.devices
         .flatMap((device) => device.interfaces)
         .every(
-          (iface) => iface.network === null || networkNames.has(iface.network),
+          (iface) => iface.network === null || networkIds.has(iface.network),
         ),
     ).toBe(true);
     expect(
-      ledger.services.every((service) =>
-        ledger.devices.some(
-          (device) =>
-            device.hostname === service.device &&
-            device.interfaces.some(
-              (iface) => iface.name === service.interface,
-            ),
-        ),
-      ),
+      ledger.services.every((service) => {
+        const entry = interfaceById.get(service.interface);
+        return entry !== undefined && entry.device.id === service.device;
+      }),
     ).toBe(true);
 
     const expectedAdditions = [
@@ -177,14 +199,16 @@ describe("Pages sample ledger", () => {
           petname: expect.any(String),
           interfaces: [
             expect.objectContaining({
-              network,
+              network: networkIdByName.get(network),
               ip,
             }),
           ],
         }),
       );
       expect(
-        ledger.services.some((service) => service.device === hostname),
+        ledger.services.some(
+          (service) => deviceById.get(service.device)?.hostname === hostname,
+        ),
       ).toBe(true);
     }
 
@@ -198,7 +222,7 @@ describe("Pages sample ledger", () => {
       ledger.devices
         .filter((device) =>
           device.interfaces.some(
-            (iface) => iface.network === "家族用LAN",
+            (iface) => networkNameById.get(iface.network ?? 0) === "家族用LAN",
           ),
         )
         .filter((device) => physicalHostnames.has(device.hostname)),
@@ -207,7 +231,7 @@ describe("Pages sample ledger", () => {
       ledger.devices
         .filter((device) =>
           device.interfaces.some(
-            (iface) => iface.network === "ホームラボ",
+            (iface) => networkNameById.get(iface.network ?? 0) === "ホームラボ",
           ),
         )
         .filter((device) => physicalHostnames.has(device.hostname)),
@@ -224,7 +248,7 @@ describe("Pages sample ledger", () => {
         (network) =>
           ledger.devices.filter((device) =>
             device.interfaces.some(
-              (iface) => iface.network === network,
+              (iface) => networkNameById.get(iface.network ?? 0) === network,
             ),
           ).length,
       ),
@@ -241,7 +265,7 @@ describe("Pages sample ledger", () => {
     ).toBe("network");
     expect(
       l3Switch?.interfaces.map((iface) => ({
-        network: iface.network,
+        network: networkNameById.get(iface.network ?? 0),
         ip: iface.ip,
       })),
     ).toEqual([
@@ -253,7 +277,7 @@ describe("Pages sample ledger", () => {
     ]);
     expect(
       l3Switch?.interfaces.some(
-        (iface) => iface.network === "インターネット",
+        (iface) => networkNameById.get(iface.network ?? 0) === "インターネット",
       ),
     ).toBe(false);
 
@@ -263,7 +287,7 @@ describe("Pages sample ledger", () => {
     expect(host?.category).toBe("physical");
     expect(host?.interfaces).toEqual([
       expect.objectContaining({
-        network: "ホームラボ",
+        network: networkIdByName.get("ホームラボ"),
         ip: "203.0.113.10",
         mac: null,
       }),
@@ -282,7 +306,8 @@ describe("Pages sample ledger", () => {
       vms.slice(0, 3).every(
         (device) =>
           device.interfaces.length === 1 &&
-          device.interfaces[0].network === "ホームラボ",
+          networkNameById.get(device.interfaces[0].network ?? 0) ===
+            "ホームラボ",
       ),
     ).toBe(true);
     expect(
@@ -290,7 +315,8 @@ describe("Pages sample ledger", () => {
         (device) =>
           device.category === "vm" &&
           device.interfaces.length === 1 &&
-          device.interfaces[0].network === "個人ネットワーク",
+          networkNameById.get(device.interfaces[0].network ?? 0) ===
+            "個人ネットワーク",
       ),
     ).toBe(true);
     expect(
@@ -301,7 +327,7 @@ describe("Pages sample ledger", () => {
         return {
           hostname,
           category: device?.category,
-          network: device?.interfaces[0]?.network,
+          network: networkNameById.get(device?.interfaces[0]?.network ?? 0),
           ip: device?.interfaces[0]?.ip,
         };
       }),
@@ -327,7 +353,7 @@ describe("Pages sample ledger", () => {
         return {
           hostname,
           category: device?.category,
-          network: device?.interfaces[0]?.network,
+          network: networkNameById.get(device?.interfaces[0]?.network ?? 0),
           ip: device?.interfaces[0]?.ip,
         };
       }),
@@ -345,17 +371,25 @@ describe("Pages sample ledger", () => {
         ip: "198.18.0.32",
       },
     ]);
-    const endpointLabel = (endpoint: { device: string } | { service: string }) =>
-      "service" in endpoint ? `service:${endpoint.service}` : endpoint.device;
+    const endpointLabel = (
+      endpoint: { device: number } | { service: number },
+    ) =>
+      "service" in endpoint
+        ? `service:${serviceById.get(endpoint.service)?.petname}`
+        : deviceById.get(endpoint.device)?.hostname;
     expect(
       ledger.relations
         .filter(
           (relation) =>
             "device" in relation.to &&
-            ["acorn-notes", "fern-gallery"].includes(relation.to.device),
+            ["acorn-notes", "fern-gallery"].includes(
+              deviceById.get(relation.to.device)?.hostname ?? "",
+            ),
         )
         .map((relation) =>
-          "device" in relation.from ? relation.from.device : "",
+          "device" in relation.from
+            ? deviceById.get(relation.from.device)?.hostname
+            : "",
         ),
     ).toEqual(["akari", "akari"]);
     expect(
@@ -365,7 +399,7 @@ describe("Pages sample ledger", () => {
       ledger.relations.map((relation) => ({
         from: endpointLabel(relation.from),
         to: endpointLabel(relation.to),
-        relationName: relation.relationName,
+        relationName: relationNameNameById.get(relation.relationName),
       })),
     ).toEqual([
       {
@@ -399,18 +433,18 @@ describe("Pages sample ledger", () => {
         relationName: "レプリケーション",
       },
       {
-        from: "service:app1",
+        from: "service:アプリ1号機",
         to: "basalt-db",
         relationName: "DB",
       },
       {
-        from: "service:app2",
+        from: "service:アプリ2号機",
         to: "basalt-db",
         relationName: "DB",
       },
       {
-        from: "service:app1",
-        to: "service:app3",
+        from: "service:アプリ1号機",
+        to: "service:アプリ3号機",
         relationName: "Webhook",
       },
       {
@@ -423,22 +457,25 @@ describe("Pages sample ledger", () => {
     const deviceByHostname = new Map(
       ledger.devices.map((device) => [device.hostname, device]),
     );
-    const serviceDeviceBySubdomain = new Map(
-      ledger.services.map((service) => [service.subdomain, service.device]),
-    );
     const endpointHostname = (
-      endpoint: { device: string } | { service: string },
+      endpoint: { device: number } | { service: number },
     ) =>
       "service" in endpoint
-        ? serviceDeviceBySubdomain.get(endpoint.service)
-        : endpoint.device;
+        ? deviceById.get(serviceById.get(endpoint.service)?.device ?? 0)
+            ?.hostname
+        : deviceById.get(endpoint.device)?.hostname;
     const networksByHostname = new Map(
       ledger.devices.map((device) => [
         device.hostname,
-        new Set(device.interfaces.map((iface) => iface.network)),
+        new Set(
+          device.interfaces.map((iface) =>
+            networkNameById.get(iface.network ?? 0),
+          ),
+        ),
       ]),
     );
     for (const relation of ledger.relations) {
+      const relationName = relationNameNameById.get(relation.relationName);
       const fromHostname = endpointHostname(relation.from);
       const toHostname = endpointHostname(relation.to);
       const from = deviceByHostname.get(fromHostname!);
@@ -448,7 +485,7 @@ describe("Pages sample ledger", () => {
           category: "physical",
         }),
       );
-      if (relation.relationName === "VM") {
+      if (relationName === "VM") {
         expect(to).toEqual(
           expect.objectContaining({
             category: "vm",
@@ -460,20 +497,23 @@ describe("Pages sample ledger", () => {
       ].filter((network) =>
         networksByHostname.get(toHostname!)?.has(network),
       );
-      if (relation.relationName === "DB" || relation.relationName === "NFS") {
+      if (relationName === "DB" || relationName === "NFS") {
         // Routed across the L3 switch: the two devices share no
         // network of their own.
         expect(sharedNetworks).toHaveLength(0);
-        if (relation.relationName === "DB") {
+        if (relationName === "DB") {
           expect(to?.hostname).toBe("basalt-db");
         }
       } else {
         expect(sharedNetworks).toHaveLength(1);
-        expect(sharedNetworks[0]).toBe(to?.interfaces[0]?.network);
+        expect(sharedNetworks[0]).toBe(
+          networkNameById.get(to?.interfaces[0]?.network ?? 0),
+        );
       }
     }
     const replication = ledger.relations.find(
-      (relation) => relation.relationName === "レプリケーション",
+      (relation) =>
+        relationNameNameById.get(relation.relationName) === "レプリケーション",
     );
     expect(replication).toEqual(
       expect.objectContaining({
@@ -486,11 +526,13 @@ describe("Pages sample ledger", () => {
     ).toBe("physical");
     expect(
       ledger.services.filter((service) =>
-        ["basalt-db", "onyx-db"].includes(service.device),
+        ["basalt-db", "onyx-db"].includes(
+          deviceById.get(service.device)?.hostname ?? "",
+        ),
       ),
     ).toHaveLength(3);
     const webhook = ledger.relations.find(
-      (relation) => relation.relationName === "Webhook",
+      (relation) => relationNameNameById.get(relation.relationName) === "Webhook",
     );
     expect(webhook).toEqual(
       expect.objectContaining({
@@ -499,7 +541,7 @@ describe("Pages sample ledger", () => {
       }),
     );
     const nfs = ledger.relations.find(
-      (relation) => relation.relationName === "NFS",
+      (relation) => relationNameNameById.get(relation.relationName) === "NFS",
     );
     expect(nfs).toEqual(
       expect.objectContaining({
@@ -508,14 +550,15 @@ describe("Pages sample ledger", () => {
       }),
     );
 
+    const ouchiPagesDevice = ledger.devices.find(
+      (device) => device.hostname === "ouchi-pages",
+    );
     expect(
-      ledger.services.find(
-        (service) => service.subdomain === "ouchi-pages",
-      ),
+      ledger.services.find((service) => service.petname === "GitHub"),
     ).toEqual(
       expect.objectContaining({
-        device: "ouchi-pages",
-        interface: "eth0",
+        device: ouchiPagesDevice?.id,
+        interface: ouchiPagesDevice?.interfaces[0]?.id,
         petname: "GitHub",
         description: "GitHub Pages で公開するこのポータル自身",
         serviceUrl: "https://moguno.github.io/ouchi/",
@@ -523,14 +566,15 @@ describe("Pages sample ledger", () => {
           "url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/github.svg",
       }),
     );
+    const lumenDevice = ledger.devices.find(
+      (device) => device.hostname === "lumen-notes",
+    );
     expect(
-      ledger.services.find(
-        (service) => service.subdomain === "lumen-notes",
-      ),
+      ledger.services.find((service) => service.petname === "Google Drive"),
     ).toEqual(
       expect.objectContaining({
-        device: "lumen-notes",
-        interface: "eth0",
+        device: lumenDevice?.id,
+        interface: lumenDevice?.interfaces[0]?.id,
         petname: "Google Drive",
         description: "Google のクラウドストレージサービス",
         serviceUrl: "https://drive.google.com/",
@@ -538,6 +582,103 @@ describe("Pages sample ledger", () => {
           "url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/google-drive.svg",
       }),
     );
+  });
+});
+
+describe("ouchi-ledger/17 compatibility", () => {
+  it("upgrades a /17 document to id references and drops subdomain/enabled", async () => {
+    const { stringify: stringifyYaml } = await import("yaml");
+    const legacy = stringifyYaml({
+      format: "ouchi-ledger/17",
+      exportedAt: "2026-11-30T00:00:00.000Z",
+      project: "デフォルト",
+      settings: {
+        domain: "ouchi.local",
+        title: "タイトル",
+        color: "#123456",
+        properties: {},
+      },
+      networks: [
+        {
+          name: "LAN",
+          cidr: "192.168.0.0/24",
+          accent: "#111111",
+          note: null,
+          properties: {},
+          dhcpRanges: [],
+        },
+      ],
+      devices: [
+        {
+          hostname: "host1",
+          petname: "ホスト1",
+          category: "physical",
+          sshUser: null,
+          sshPort: null,
+          meterEnabled: false,
+          note: null,
+          properties: {},
+          interfaces: [
+            {
+              name: "eth0",
+              network: "LAN",
+              ip: "192.168.0.10",
+              mac: null,
+            },
+          ],
+        },
+      ],
+      relationNames: [{ name: "接続", color: "#222222" }],
+      relations: [
+        {
+          from: { service: "web" },
+          to: { device: "host1", interface: "eth0" },
+          relationName: "接続",
+          properties: {},
+        },
+      ],
+      services: [
+        {
+          subdomain: "web",
+          device: "host1",
+          interface: "eth0",
+          petname: null,
+          description: null,
+          port: 80,
+          protocol: "tcp",
+          scheme: "http",
+          topPath: "/",
+          monitorPath: "/",
+          serviceUrl: null,
+          username: null,
+          iconKey: null,
+          properties: {},
+          enabled: false,
+        },
+      ],
+      sshKeys: [],
+      deviceKeys: [],
+    });
+    const documents = parseLedgerYaml(legacy);
+    expect(documents).toHaveLength(1);
+    const ledger = documents[0];
+    expect(ledger.format).toBe("ouchi-ledger/18");
+    expect(ledger.networks[0].id).toBe(1);
+    expect(ledger.devices[0].id).toBe(1);
+    expect(ledger.devices[0].interfaces[0].id).toBe(1);
+    expect(ledger.devices[0].interfaces[0].network).toBe(1);
+    expect(ledger.services[0]).toMatchObject({
+      id: 1,
+      device: 1,
+      interface: 1,
+      // The empty petname inherits the dropped subdomain as the name.
+      petname: "web",
+    });
+    expect(ledger.services[0]).not.toHaveProperty("subdomain");
+    expect(ledger.services[0]).not.toHaveProperty("enabled");
+    expect(ledger.relations[0].from).toEqual({ service: 1 });
+    expect(ledger.relations[0].to).toEqual({ device: 1, interface: 1 });
+    expect(ledger.relations[0].relationName).toBe(1);
   });
 });
 
