@@ -14,12 +14,14 @@ import { sortNetworksForDisplay } from "./networkOrder";
 import {
   DeviceCard,
   DeviceCategoryIcon,
+  StatusBubble,
 } from "./DeviceCard";
 import {
   deviceName,
   deviceVisual,
   serviceName,
 } from "./portalPresentation";
+import type { StatusBubbleInfo } from "./statusPresentation";
 import {
   RELATION_DISPLAY_MODE_LABELS,
   relationDisplayMode,
@@ -91,6 +93,8 @@ function NetworkCard({
   iconBaseUrl,
   allowRemoteIcons,
   onDemoServiceClick,
+  deviceStatusInfo,
+  serviceStatusInfo,
 }: {
   network: PortalNetwork;
   data: PortalDataV2;
@@ -102,6 +106,8 @@ function NetworkCard({
   iconBaseUrl: string;
   allowRemoteIcons: boolean;
   onDemoServiceClick: () => void;
+  deviceStatusInfo?: ReadonlyMap<string, StatusBubbleInfo>;
+  serviceStatusInfo?: ReadonlyMap<string, StatusBubbleInfo>;
 }) {
   const interfaces = data.interfaces.filter(
     (iface) => iface.networkId === network.id,
@@ -204,7 +210,9 @@ function NetworkCard({
                           }
                           selectedDeviceId={selectedDeviceId}
                           selectedServiceId={selectedServiceId}
+                          serviceStatusInfo={serviceStatusInfo}
                           services={services}
+                          statusInfo={deviceStatusInfo?.get(device.id)}
                           visual={deviceVisual(
                             device.id,
                             selectedDeviceId,
@@ -235,6 +243,8 @@ export function IconBoard({
   iconBaseUrl,
   allowRemoteIcons,
   onDemoServiceClick,
+  deviceStatusInfo,
+  serviceStatusInfo,
 }: {
   data: PortalDataV2;
   relationModes?: RelationDisplayModes;
@@ -246,6 +256,8 @@ export function IconBoard({
   iconBaseUrl: string;
   allowRemoteIcons: boolean;
   onDemoServiceClick: () => void;
+  deviceStatusInfo?: ReadonlyMap<string, StatusBubbleInfo>;
+  serviceStatusInfo?: ReadonlyMap<string, StatusBubbleInfo>;
 }) {
   return (
     <div className="ouchi-network-stack">
@@ -254,10 +266,12 @@ export function IconBoard({
           data={visibleData(data, relationModes)}
           demoMode={demoMode}
           allowRemoteIcons={allowRemoteIcons}
+          deviceStatusInfo={deviceStatusInfo}
           iconBaseUrl={iconBaseUrl}
           key={network.id}
           network={network}
           onDemoServiceClick={onDemoServiceClick}
+          serviceStatusInfo={serviceStatusInfo}
           onSelect={onSelect}
           onSelectService={onSelectService}
           selectedDeviceId={selectedDeviceId}
@@ -337,6 +351,7 @@ export function ListBoard({
   onSelectService,
   demoMode,
   onDemoServiceClick,
+  deviceStatusInfo,
 }: {
   data: PortalDataV2;
   relationModes?: RelationDisplayModes;
@@ -346,6 +361,7 @@ export function ListBoard({
   onSelectService: (serviceId: string) => void;
   demoMode: boolean;
   onDemoServiceClick: () => void;
+  deviceStatusInfo?: ReadonlyMap<string, StatusBubbleInfo>;
 }) {
   const interfaceCounts = new Map<string, number>();
   for (const iface of data.interfaces) {
@@ -475,6 +491,9 @@ export function ListBoard({
                                     : undefined
                                 }
                               >
+                                <StatusBubble
+                                  info={deviceStatusInfo?.get(device.id)}
+                                />
                                 <div className="ouchi-list-node-summary">
                                   <div className="ouchi-list-node-meta">
                                     <button

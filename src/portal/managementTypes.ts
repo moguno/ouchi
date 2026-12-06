@@ -4,6 +4,7 @@ export type ManageTab =
   | "services"
   | "relations"
   | "settings"
+  | "monitoring"
   | "utility";
 
 export type EntityKind = "network" | "device" | "service";

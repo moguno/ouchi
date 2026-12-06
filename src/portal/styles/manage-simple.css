@@ -212,6 +212,12 @@
   font-size: 12px;
 }
 
+.ouchi-utility-section + .ouchi-utility-section {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid #ccc;
+}
+
 .ouchi-utility-step {
   display: block;
   max-width: 220px;
@@ -398,10 +404,15 @@
 }
 
 .ouchi-manage-dialog input[type="checkbox"],
-.ouchi-manage-dialog input[type="radio"] {
+.ouchi-manage-dialog input[type="radio"],
+.ouchi-manage-view input[type="checkbox"],
+.ouchi-manage-view input[type="radio"] {
   width: auto;
   min-height: auto;
   flex: 0 0 auto;
+  padding: 0;
+  background: transparent;
+  border: none;
 }
 
 .ouchi-manage-dialog textarea {
@@ -845,6 +856,47 @@
   flex: 1 1 200px;
   flex-direction: column;
   gap: 4px;
+}
+
+.ouchi-status-key-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ouchi-status-key-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  width: fit-content;
+}
+
+.ouchi-status-key-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ouchi-status-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ouchi-status-key-order {
+  width: 16px;
+  flex: none;
+  color: #98a2ab;
+  font-size: 11.5px;
+  text-align: right;
+}
+
+.ouchi-status-key-row input {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .ouchi-ledger-import {

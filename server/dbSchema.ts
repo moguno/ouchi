@@ -32,6 +32,11 @@ export type DbOptions = {
   serviceSshRdpMigrationPath?: string;
   displayOrderMigrationPath?: string;
   serviceDropSubdomainMigrationPath?: string;
+  statusTimeoutSettingMigrationPath?: string;
+  monitorFlagsMigrationPath?: string;
+  statusCardKeysMigrationPath?: string;
+  deviceInfoInterfaceMigrationPath?: string;
+  deviceInfoIpOnlyMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -513,6 +518,97 @@ export function applySchemaAndMigrations(
         database.exec(
           readFileSync(serviceDropSubdomainMigrationPath, "utf8"),
         );
+      }
+
+      const settingsColumns = database
+        .prepare("PRAGMA table_info(settings)")
+        .all() as Array<{ name: string }>;
+      if (
+        !settingsColumns.some(
+          (column) => column.name === "status_timeout_seconds",
+        )
+      ) {
+        const statusTimeoutSettingMigrationPath =
+          options.statusTimeoutSettingMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "028_status_timeout_setting.sql",
+          );
+        database.exec(
+          readFileSync(statusTimeoutSettingMigrationPath, "utf8"),
+        );
+      }
+
+      const interfaceColumnsForMonitor = database
+        .prepare("PRAGMA table_info(interfaces)")
+        .all() as Array<{ name: string }>;
+      if (
+        !interfaceColumnsForMonitor.some(
+          (column) => column.name === "monitor_enabled",
+        )
+      ) {
+        const monitorFlagsMigrationPath =
+          options.monitorFlagsMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "029_monitor_flags.sql",
+          );
+        database.exec(readFileSync(monitorFlagsMigrationPath, "utf8"));
+      }
+
+      if (
+        !settingsColumns.some((column) => column.name === "status_card_keys")
+      ) {
+        const statusCardKeysMigrationPath =
+          options.statusCardKeysMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "030_status_card_keys.sql",
+          );
+        database.exec(readFileSync(statusCardKeysMigrationPath, "utf8"));
+      }
+
+      let deviceColumnsForInfo = database
+        .prepare("PRAGMA table_info(devices)")
+        .all() as Array<{ name: string }>;
+      if (
+        !deviceColumnsForInfo.some(
+          (column) => column.name === "info_interface_id",
+        )
+      ) {
+        const deviceInfoInterfaceMigrationPath =
+          options.deviceInfoInterfaceMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "031_device_info_interface.sql",
+          );
+        database.exec(
+          readFileSync(deviceInfoInterfaceMigrationPath, "utf8"),
+        );
+        deviceColumnsForInfo = database
+          .prepare("PRAGMA table_info(devices)")
+          .all() as Array<{ name: string }>;
+      }
+      if (
+        deviceColumnsForInfo.some((column) => column.name === "info_port")
+      ) {
+        const deviceInfoIpOnlyMigrationPath =
+          options.deviceInfoIpOnlyMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "032_device_info_ip_only.sql",
+          );
+        database.exec(readFileSync(deviceInfoIpOnlyMigrationPath, "utf8"));
       }
 
       // The seed is a first-run convenience only. Once a ledger has

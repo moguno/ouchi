@@ -263,6 +263,15 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         });
       }
       if (
+        iface.monitorEnabled !== undefined &&
+        typeof iface.monitorEnabled !== "boolean"
+      ) {
+        issues.push({
+          path: `${interfacePath}.monitorEnabled`,
+          message: "monitorEnabledが不正です",
+        });
+      }
+      if (
         iface.network !== null &&
         iface.network !== undefined &&
         idValue(iface.network) === 0
@@ -279,6 +288,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
           typeof iface.network === "number" ? iface.network : null,
         ip: nullableText(iface.ip),
         mac: nullableText(iface.mac),
+        monitorEnabled: iface.monitorEnabled === true,
         ...(iface.properties !== undefined
           ? { properties: iface.properties as PortalProperties }
           : {}),
@@ -293,6 +303,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         network: typeof iface.network === "number" ? iface.network : null,
         ip: nullableText(iface.ip),
         mac: nullableText(iface.mac),
+        monitorEnabled: iface.monitorEnabled === true,
         properties: normalizeProperties(iface.properties),
       });
     });
@@ -307,6 +318,12 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       meterEnabled: item.meterEnabled as boolean,
       note: nullableText(item.note),
       properties: normalizeProperties(item.properties),
+      // Information-retrieval interface: kept only when it points
+      // at one of this device's own interfaces in the document.
+      ...(typeof item.infoInterface === "number" &&
+      interfaces.some((iface) => iface.id === item.infoInterface)
+        ? { infoInterface: item.infoInterface }
+        : {}),
       interfaces,
     });
   });
@@ -441,6 +458,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       monitorPath: nullableText(item.monitorPath),
       serviceUrl: nullableText(item.serviceUrl),
       username: nullableText(item.username),
+      monitorEnabled: item.monitorEnabled === true,
       iconKey,
       properties: normalizeProperties(item.properties),
     };
@@ -461,6 +479,15 @@ export function validateDocument(root: RecordValue): LedgerDocument {
           message: `${field}のIDは必須です`,
         });
       }
+    }
+    if (
+      item.monitorEnabled !== undefined &&
+      typeof item.monitorEnabled !== "boolean"
+    ) {
+      issues.push({
+        path: `services[${index}].monitorEnabled`,
+        message: "monitorEnabledが不正です",
+      });
     }
     if (
       item.faviconUrl !== undefined &&
@@ -486,6 +513,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       serviceUrl: nullableText(item.serviceUrl),
       username: nullableText(item.username),
       iconKey,
+      monitorEnabled: item.monitorEnabled === true,
       properties: normalizeProperties(item.properties),
     });
   });

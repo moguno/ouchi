@@ -236,6 +236,16 @@ export function validateDevicePayload(input: unknown): ValidationIssue[] {
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
   }
+  if (
+    input.infoInterfaceId !== undefined &&
+    input.infoInterfaceId !== null &&
+    !isPositiveInteger(input.infoInterfaceId)
+  ) {
+    issues.push({
+      path: "infoInterfaceId",
+      message: "情報取得インターフェースが不正です",
+    });
+  }
   const deviceSortIssue = sortOrderIssue(input.sortOrder);
   if (deviceSortIssue) {
     issues.push(deviceSortIssue);
@@ -272,6 +282,12 @@ export function validateInterfacePayload(input: unknown): ValidationIssue[] {
   }
   if (input.mac !== undefined && !isNullableString(input.mac)) {
     issues.push({ path: "mac", message: "MACアドレスが不正です" });
+  }
+  if (
+    input.monitorEnabled !== undefined &&
+    typeof input.monitorEnabled !== "boolean"
+  ) {
+    issues.push({ path: "monitorEnabled", message: "監視設定が不正です" });
   }
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
@@ -411,6 +427,12 @@ export function validateServicePayload(input: unknown): ValidationIssue[] {
     if (input[field] !== undefined && !isNullableString(input[field])) {
       issues.push({ path: field, message: `${field}が不正です` });
     }
+  }
+  if (
+    input.monitorEnabled !== undefined &&
+    typeof input.monitorEnabled !== "boolean"
+  ) {
+    issues.push({ path: "monitorEnabled", message: "監視設定が不正です" });
   }
   if (input.username !== undefined && !isNullableString(input.username)) {
     issues.push({ path: "username", message: "usernameが不正です" });

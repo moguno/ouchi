@@ -397,14 +397,15 @@ export class PortalDatabase {
     const rows = this.database
       .prepare(
         `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
-                meter_enabled, note, properties, sort_order
+                meter_enabled, note, properties, sort_order,
+                info_interface_id
          FROM devices
          ORDER BY sort_order, COALESCE(NULLIF(petname, ''), hostname), id`,
       )
       .all() as DeviceRow[];
     const interfaceRows = this.database
       .prepare(
-        `SELECT id, project_id, device_id, name, network_id, ip, mac, properties
+        `SELECT id, project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties
          FROM interfaces ORDER BY id`,
       )
       .all() as InterfaceRow[];
@@ -428,10 +429,12 @@ export class PortalDatabase {
       .prepare(
         `INSERT INTO devices
           (project_id, hostname, petname, category, ssh_user, ssh_port,
-           meter_enabled, note, properties, sort_order)
+           meter_enabled, note, properties, sort_order,
+           info_interface_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
-                              FROM devices WHERE project_id = ?)))`,
+                              FROM devices WHERE project_id = ?)),
+                 ?)`,
       )
       .run(
         input.projectId ?? 1,
@@ -445,6 +448,7 @@ export class PortalDatabase {
         serializeProperties(input.properties),
         input.sortOrder ?? null,
         input.projectId ?? 1,
+        input.infoInterfaceId ?? null,
       );
     return this.getDevice(asNumber(result.lastInsertRowid))!;
   }
@@ -463,7 +467,8 @@ export class PortalDatabase {
              hostname = ?, petname = ?, category = ?, ssh_user = ?,
              ssh_port = ?, meter_enabled = ?, note = ?,
              properties = COALESCE(?, properties),
-             sort_order = COALESCE(?, sort_order)
+             sort_order = COALESCE(?, sort_order),
+             info_interface_id = ?
          WHERE id = ?`,
       )
       .run(
@@ -479,6 +484,7 @@ export class PortalDatabase {
           ? serializeProperties(input.properties)
           : null,
         Object.hasOwn(input, "sortOrder") ? (input.sortOrder ?? null) : null,
+        input.infoInterfaceId ?? null,
         id,
       );
     return this.getDevice(id);
@@ -595,7 +601,7 @@ export class PortalDatabase {
   getInterface(id: number): PortalApiInterface | undefined {
     const row = this.database
       .prepare(
-        `SELECT id, project_id, device_id, name, network_id, ip, mac, properties
+        `SELECT id, project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties
          FROM interfaces WHERE id = ?`,
       )
       .get(id) as InterfaceRow | undefined;
@@ -609,8 +615,8 @@ export class PortalDatabase {
       input.projectId ?? this.getDevice(input.deviceId)?.projectId ?? 1;
     const result = this.database
       .prepare(
-        `INSERT INTO interfaces (project_id, device_id, name, network_id, ip, mac, properties)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO interfaces (project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         projectId,
@@ -619,6 +625,7 @@ export class PortalDatabase {
         input.networkId,
         nullableText(input.ip),
         nullableText(input.mac),
+        input.monitorEnabled === true ? 1 : 0,
         serializeProperties(input.properties ?? {}),
       );
     return this.getInterface(asNumber(result.lastInsertRowid))!;
@@ -636,6 +643,7 @@ export class PortalDatabase {
         `UPDATE interfaces
          SET project_id = COALESCE(?, project_id),
              device_id = ?, name = ?, network_id = ?, ip = ?, mac = ?,
+             monitor_enabled = COALESCE(?, monitor_enabled),
              properties = COALESCE(?, properties)
          WHERE id = ?`,
       )
@@ -646,6 +654,11 @@ export class PortalDatabase {
         input.networkId,
         nullableText(input.ip),
         nullableText(input.mac),
+        Object.hasOwn(input, "monitorEnabled")
+          ? input.monitorEnabled === false
+            ? 0
+            : 1
+          : null,
         Object.hasOwn(input, "properties")
           ? serializeProperties(input.properties)
           : null,
@@ -690,7 +703,7 @@ export class PortalDatabase {
           `SELECT s.id, s.project_id, s.interface_id, s.petname,
                   s.description, s.port, s.protocol, s.scheme, s.top_path,
                   s.monitor_path, s.service_url, s.username, s.icon_key, s.favicon_url,
-                  s.properties, s.sort_order,
+                  s.properties, s.sort_order, s.monitor_enabled,
                   i.ip
            FROM services s
            JOIN interfaces i ON i.id = s.interface_id
@@ -710,8 +723,8 @@ export class PortalDatabase {
         `INSERT INTO services
           (project_id, interface_id, petname, description, port, protocol,
            scheme, top_path, monitor_path, service_url, username, icon_key,
-           favicon_url, properties, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           favicon_url, monitor_enabled, properties, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
                               FROM services WHERE project_id = ?)))`,
       )
@@ -729,6 +742,7 @@ export class PortalDatabase {
         nullableText(input.username),
         normalizeServiceIconReference(input.iconKey, undefined, null),
         null,
+        input.monitorEnabled === true ? 1 : 0,
         serializeProperties(input.properties),
         input.sortOrder ?? null,
         input.projectId ?? 1,
@@ -751,6 +765,7 @@ export class PortalDatabase {
              description = ?, port = ?, protocol = ?, scheme = ?,
              top_path = ?, monitor_path = ?, service_url = ?, username = ?, icon_key = ?,
              favicon_url = ?,
+             monitor_enabled = COALESCE(?, monitor_enabled),
              properties = COALESCE(?, properties),
              sort_order = COALESCE(?, sort_order)
          WHERE id = ?`,
@@ -769,6 +784,11 @@ export class PortalDatabase {
         nullableText(input.username),
         normalizeServiceIconReference(input.iconKey, undefined),
         null,
+        Object.hasOwn(input, "monitorEnabled")
+          ? input.monitorEnabled === false
+            ? 0
+            : 1
+          : null,
         Object.hasOwn(input, "properties")
           ? serializeProperties(input.properties)
           : null,
@@ -1090,19 +1110,61 @@ export class PortalDatabase {
   // the default one.
   getSettings(): PortalApiData["settings"] {
     const row = this.database
-      .prepare("SELECT domain FROM settings WHERE id = 1")
-      .get() as { domain: string } | undefined;
+      .prepare(
+        "SELECT domain, status_timeout_seconds, status_card_keys FROM settings WHERE id = 1",
+      )
+      .get() as
+      | {
+          domain: string;
+          status_timeout_seconds: number | null;
+          status_card_keys: string | null;
+        }
+      | undefined;
     const project = this.firstProject();
+    let statusCardKeys: PortalApiData["settings"]["statusCardKeys"] = [];
+    if (row?.status_card_keys) {
+      try {
+        const parsed: unknown = JSON.parse(row.status_card_keys);
+        if (Array.isArray(parsed)) {
+          // Entries are {key, label?}; bare strings from the first
+          // version of the setting are read as key-only entries.
+          statusCardKeys = parsed.flatMap((entry) => {
+            if (typeof entry === "string") {
+              return [{ key: entry }];
+            }
+            if (
+              typeof entry === "object" &&
+              entry !== null &&
+              typeof (entry as { key?: unknown }).key === "string"
+            ) {
+              const record = entry as { key: string; label?: unknown };
+              return [
+                typeof record.label === "string" && record.label !== ""
+                  ? { key: record.key, label: record.label }
+                  : { key: record.key },
+              ];
+            }
+            return [];
+          });
+        }
+      } catch {
+        statusCardKeys = [];
+      }
+    }
     return {
       domain: row?.domain ?? "ouchi.local",
       title: project?.title ?? "あなたのホームラボ",
       properties: project?.properties ?? {},
+      statusTimeoutSeconds: row?.status_timeout_seconds ?? 300,
+      statusCardKeys,
     };
   }
 
   updateSettings(
     title: string,
     properties?: PortalProperties,
+    statusTimeoutSeconds?: number,
+    statusCardKeys?: PortalApiData["settings"]["statusCardKeys"],
   ): PortalApiData["settings"] {
     const project = this.firstProject();
     if (project) {
@@ -1117,6 +1179,24 @@ export class PortalDatabase {
           )
           .run(title.trim(), serializeProperties(properties), project.id);
       }
+    }
+    if (statusTimeoutSeconds !== undefined) {
+      // The settings row is a singleton; create it on first use so a
+      // timeout update never silently goes nowhere.
+      this.database
+        .prepare(
+          `INSERT INTO settings (id, status_timeout_seconds) VALUES (1, ?)
+           ON CONFLICT(id) DO UPDATE SET status_timeout_seconds = excluded.status_timeout_seconds`,
+        )
+        .run(statusTimeoutSeconds);
+    }
+    if (statusCardKeys !== undefined) {
+      this.database
+        .prepare(
+          `INSERT INTO settings (id, status_card_keys) VALUES (1, ?)
+           ON CONFLICT(id) DO UPDATE SET status_card_keys = excluded.status_card_keys`,
+        )
+        .run(JSON.stringify(statusCardKeys));
     }
     return this.getSettings();
   }

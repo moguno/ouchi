@@ -274,6 +274,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
         networkId: network?.id ?? null,
         ip: text(iface.ip),
         mac: nullableText(iface.mac),
+        monitorEnabled: iface.monitorEnabled === true,
         properties: normalizeProperties(iface.properties),
       };
       interfaces.push(portalInterface);
@@ -520,6 +521,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       monitorPath: text(service.monitorPath) || "/",
       serviceUrl: nullableText(service.serviceUrl),
       username: nullableText(service.username),
+      monitorEnabled: service.monitorEnabled === true,
       iconKey: normalizeServiceIconReference(
         service.iconKey,
         service.faviconUrl,

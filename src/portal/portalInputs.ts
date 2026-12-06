@@ -19,6 +19,7 @@ export function toInterfaceInput(
     networkId: iface.networkId === null ? null : Number(iface.networkId),
     ip: iface.ip || null,
     mac: iface.mac || null,
+    monitorEnabled: iface.monitorEnabled ?? false,
     properties: iface.properties ?? {},
   };
 }
@@ -34,6 +35,9 @@ export function toDeviceInput(device: PortalDevice): PortalDeviceInput {
     meterEnabled: device.meterEnabled ?? false,
     note: device.note || null,
     sortOrder: device.sortOrder,
+    infoInterfaceId: device.infoInterfaceId
+      ? Number(device.infoInterfaceId)
+      : null,
   };
 }
 
@@ -70,6 +74,7 @@ export function toServiceInput(service: PortalService): PortalServiceInput {
     monitorPath: service.monitorPath || null,
     serviceUrl: service.serviceUrl || null,
     username: service.username || null,
+    monitorEnabled: service.monitorEnabled ?? false,
     iconKey: service.iconKey,
     sortOrder: service.sortOrder,
   };

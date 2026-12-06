@@ -59,6 +59,7 @@ const service = (
   topPath: "/",
   monitorPath: "/api/v1/version",
   iconKey: null,
+  monitorEnabled: true,
   url: "http://192.168.0.19:3000/",
   monitorUrl: "http://192.168.0.19:3000/api/v1/version",
   ...overrides,
@@ -117,6 +118,7 @@ const portalData: PortalDataV2 = {
       name: "lan",
       networkId: "2",
       ip: "192.168.0.1",
+      monitorEnabled: true,
     },
     {
       id: "11",
@@ -124,6 +126,7 @@ const portalData: PortalDataV2 = {
       name: "eth0",
       networkId: "2",
       ip: "192.168.0.19",
+      monitorEnabled: true,
     },
     {
       id: "12",
@@ -131,6 +134,7 @@ const portalData: PortalDataV2 = {
       name: "eth0",
       networkId: "2",
       ip: "192.168.0.21",
+      monitorEnabled: true,
     },
     {
       id: "13",
@@ -138,6 +142,7 @@ const portalData: PortalDataV2 = {
       name: "eth0",
       networkId: "1",
       ip: "",
+      monitorEnabled: true,
     },
   ],
   relationNames: [
@@ -181,6 +186,7 @@ const portalData: PortalDataV2 = {
       port: 443,
       serviceUrl: "https://www.notion.so/",
       iconKey: "url:https://icons.example/notion.svg",
+      monitorEnabled: false,
       url: "https://www.notion.so/",
       monitorUrl: "https://www.notion.so/",
     }),
@@ -219,6 +225,7 @@ const apiData: PortalApiData = {
     meterEnabled: device.meterEnabled ?? false,
     note: null,
     sortOrder: (index + 1) * 10,
+    infoInterfaceId: null,
     interfaces: portalData.interfaces
       .filter((iface) => iface.deviceId === device.id)
       .map((iface) => ({
@@ -229,6 +236,7 @@ const apiData: PortalApiData = {
         networkId: iface.networkId ? Number(iface.networkId) : null,
         ip: iface.ip || null,
         mac: iface.mac ?? null,
+        monitorEnabled: iface.monitorEnabled ?? false,
         properties: iface.properties ?? {},
       })),
   })),
@@ -247,6 +255,7 @@ const apiData: PortalApiData = {
     serviceUrl: item.serviceUrl ?? null,
     username: item.username ?? null,
     iconKey: item.iconKey,
+    monitorEnabled: item.monitorEnabled ?? false,
     sortOrder: (index + 1) * 10,
     url: item.url ?? null,
     monitorUrl: item.monitorUrl ?? null,
@@ -314,6 +323,45 @@ function jsonResponse(body: unknown, status = 200) {
 describe("OuchiPortal", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    // The portal's view lives in the URL hash; reset it so a view
+    // opened by one test does not leak into the next mount.
+    window.history.pushState(null, "", "/");
+  });
+
+  it("opens the view named by the URL hash and writes navigation back to it", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() => jsonResponse(apiData));
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.pushState(null, "", "/#/status");
+
+    render(<OuchiPortal />);
+
+    expect(
+      await screen.findByRole("heading", { name: "ステータス" }),
+    ).toBeInTheDocument();
+
+    const memoButton = screen.getByRole("button", { name: /メモ/ });
+    fireEvent.click(memoButton);
+    expect(window.location.hash).toBe("#/memo?project=1");
+    expect(memoButton).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("opens the management tab named by the URL hash", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() => jsonResponse(apiData));
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.pushState(null, "", "/#/manage?tab=monitoring");
+
+    render(<OuchiPortal />);
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "ステータスカードの表示キー",
+      }),
+    ).toBeInTheDocument();
+    expect(window.location.hash).toContain("tab=monitoring");
   });
 
   it("loads the initial snapshot from the REST API", async () => {
@@ -705,6 +753,9 @@ describe("OuchiPortal", () => {
     expect(
       within(view).getByRole("button", { name: "タイトルを保存" }),
     ).toBeDisabled();
+    await user.click(
+      within(view).getByRole("tab", { name: "ユーティリティ" }),
+    );
     expect(
       within(view).getByLabelText("インポートするYAMLファイル"),
     ).toBeDisabled();
@@ -2102,6 +2153,7 @@ describe("OuchiPortal", () => {
       "サービス (2)",
       "関係",
       "共通設定",
+      "監視",
       "ユーティリティ",
     ]);
     expect(
@@ -2330,6 +2382,133 @@ describe("OuchiPortal", () => {
     ).toBeVisible();
   });
 
+  it("saves the status timeout from the monitoring tab", async () => {
+    const user = userEvent.setup();
+    let timeout = 300;
+    const fetchMock = vi.fn(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/settings") && init?.method === "PUT") {
+          timeout = JSON.parse(String(init.body)).statusTimeoutSeconds;
+          return jsonResponse({
+            domain: "ouchi.local",
+            title: "あなたのホームラボ",
+            properties: {},
+            statusTimeoutSeconds: timeout,
+          });
+        }
+        const snapshot = structuredClone(apiData);
+        snapshot.settings = {
+          domain: "ouchi.local",
+          title: "あなたのホームラボ",
+          properties: {},
+          statusTimeoutSeconds: timeout,
+        };
+        return jsonResponse(snapshot);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<OuchiPortal showTitle={false} />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "管理" }),
+    );
+    await user.click(screen.getByRole("tab", { name: "監視" }));
+    const input = screen.getByRole("spinbutton", {
+      name: "ステータスのタイムアウト（秒）",
+    });
+    expect(input).toHaveValue(300);
+    await user.clear(input);
+    await user.type(input, "120");
+    await user.click(
+      screen.getByRole("button", { name: "タイムアウトを保存" }),
+    );
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([request, init]) =>
+          String(request).endsWith("/api/settings") &&
+          init?.method === "PUT",
+      );
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+        title: "あなたのホームラボ",
+        statusTimeoutSeconds: 120,
+      });
+    });
+    expect(
+      screen.getByText("ステータスのタイムアウトを保存しました。"),
+    ).toBeVisible();
+  });
+
+  it("shows colour-only status bubbles from /api/status polling", async () => {
+    const statusResponse = {
+      timeoutSeconds: 300,
+      devices: [
+        {
+          id: 1,
+          level: "err",
+          description: "down",
+          properties: {},
+          lastModified: "2026-12-03T00:01:00.000Z",
+          timedOut: false,
+          effectiveLevel: "err",
+          aggregatedLevel: "err",
+        },
+        {
+          id: 2,
+          level: null,
+          description: null,
+          properties: {},
+          lastModified: "2026-12-03T00:00:00.000Z",
+          timedOut: true,
+          effectiveLevel: "err",
+          aggregatedLevel: "err",
+        },
+      ],
+      services: [
+        {
+          id: 1,
+          deviceId: 1,
+          level: "warning",
+          description: "hot",
+          message: "熱い",
+          properties: {},
+          lastModified: "2026-12-03T00:01:00.000Z",
+          timedOut: false,
+          effectiveLevel: "warning",
+          monitorEnabled: true,
+        },
+      ],
+    };
+    const fetchMock = vi.fn((input: string | URL | Request) =>
+      String(input).endsWith("/api/status")
+        ? jsonResponse(statusResponse)
+        : jsonResponse({ ok: true }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<OuchiPortal data={portalData} />);
+
+    expect(
+      await screen.findByRole("img", { name: "異常ステータス" }),
+    ).toBeVisible();
+    const warningBubble = screen.getByRole("img", {
+      name: "警告ステータス：熱い",
+    });
+    expect(warningBubble).toBeVisible();
+    expect(warningBubble).toHaveTextContent("熱い");
+    // Only the service tile carries the message: the owning device
+    // has its own reported err, which outranks the child's warning.
+    expect(
+      screen.getAllByRole("img", { name: "警告ステータス：熱い" }),
+    ).toHaveLength(1);
+    const timeoutBubble = screen.getByRole("img", {
+      name: "ステータス不明（タイムアウト）",
+    });
+    expect(timeoutBubble).toBeVisible();
+    expect(timeoutBubble).toHaveTextContent("ステータス不明");
+    expect(screen.queryByText("HELP!")).toBeNull();
+  });
+
   it("downloads YAML and requires a visible content check before importing", async () => {
     const user = userEvent.setup();
     const yaml = [
@@ -2385,7 +2564,7 @@ describe("OuchiPortal", () => {
     render(<OuchiPortal data={portalData} />);
 
     await user.click(screen.getByRole("button", { name: "管理" }));
-    await user.click(screen.getByRole("tab", { name: "共通設定" }));
+    await user.click(screen.getByRole("tab", { name: "ユーティリティ" }));
     await user.click(
       screen.getByRole("button", { name: "YAMLをエクスポート" }),
     );
@@ -2497,6 +2676,94 @@ describe("OuchiPortal", () => {
       within(dialog).getByRole("textbox", { name: "ユーザー名" }),
     ).toBeInTheDocument();
     expect(dialog.textContent).toContain("ssh://192.168.0.19:3000");
+  });
+
+  it("saves the service monitor checkbox from the base tab", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    // services[1] (Notion) is explicitly unmonitored.
+    render(
+      <EntityDialog
+        data={portalData}
+        editingId={portalData.services[1].id}
+        kind="service"
+        onClose={() => undefined}
+        onSave={onSave}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "サービスを編集" });
+    const checkbox = within(dialog).getByRole("checkbox", {
+      name: /監視する/,
+    });
+    expect(checkbox).not.toBeChecked();
+    await user.click(checkbox);
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(onSave).toHaveBeenCalledWith(
+      "service",
+      expect.objectContaining({ monitorEnabled: true }),
+    );
+  });
+
+  it("sends the interface monitor flag when saving a device in API mode", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(
+      (_input: string | URL | Request, _init?: RequestInit) =>
+        jsonResponse({ ok: true }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<OuchiPortal data={portalData} />);
+
+    await user.click(screen.getByRole("button", { name: "管理" }));
+    const view = screen.getByRole("region", { name: "ポータルを管理" });
+    await user.click(within(view).getByRole("tab", { name: /デバイス/ }));
+    await user.click(
+      within(view).getByRole("button", { name: "fortigateを編集" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "デバイスを編集" });
+    // Interface 10 starts monitored (fixture); turn it off and save.
+    const checkbox = within(dialog).getByLabelText("監視 1");
+    expect(checkbox).toBeChecked();
+    await user.click(checkbox);
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      const updateCall = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith("/api/interfaces/10") &&
+          init?.method === "PUT",
+      );
+      expect(updateCall).toBeDefined();
+      expect(JSON.parse(String(updateCall?.[1]?.body))).toEqual(
+        expect.objectContaining({ monitorEnabled: false }),
+      );
+    });
+  });
+
+  it("saves the interface monitor checkbox from the device dialog", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    render(
+      <EntityDialog
+        data={portalData}
+        editingId={portalData.devices[0].id}
+        kind="device"
+        onClose={() => undefined}
+        onSave={onSave}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "デバイスを編集" });
+    const checkbox = within(dialog).getByLabelText("監視 1");
+    expect(checkbox).toBeChecked();
+    await user.click(checkbox);
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(onSave).toHaveBeenCalledWith(
+      "device",
+      expect.objectContaining({
+        interfaces: expect.arrayContaining([
+          expect.objectContaining({ monitorEnabled: false }),
+        ]),
+      }),
+    );
   });
 
   it("can unset the icon from the launcher tab", async () => {
@@ -2997,6 +3264,68 @@ describe("OuchiPortal", () => {
     );
     await user.click(screen.getByText("実家"));
 
+    expect(screen.getByText("実家LAN")).toBeVisible();
+    expect(screen.queryByText("自宅LAN")).not.toBeInTheDocument();
+  });
+
+  it("carries the picked project in the URL hash and restores it from there", async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    const twoProjects: PortalDataV2 = {
+      ...portalData,
+      projects: [
+        {
+          id: "1",
+          name: "自宅",
+          title: "自宅のおうち",
+          color: "#b3543f",
+          properties: {},
+        },
+        {
+          id: "2",
+          name: "実家",
+          title: "実家のおうち",
+          color: "#3f6fb5",
+          properties: {},
+        },
+      ],
+      networks: [
+        {
+          id: "1",
+          projectId: "1",
+          name: "自宅LAN",
+          cidr: "192.168.0.0/24",
+          accent: "blue",
+          sortOrder: 10,
+        },
+        {
+          id: "2",
+          projectId: "2",
+          name: "実家LAN",
+          cidr: "192.168.1.0/24",
+          accent: "green",
+          sortOrder: 10,
+        },
+      ],
+      devices: [],
+      interfaces: [],
+      relationNames: [],
+      relations: [],
+      services: [],
+    };
+    const first = render(<OuchiPortal data={twoProjects} />);
+    await user.click(
+      screen.getByRole("button", { name: "サイドメニューを開く" }),
+    );
+    await user.click(screen.getByText("実家"));
+    expect(window.location.hash).toBe("#/board?project=2");
+    first.unmount();
+
+    // A bookmarked URL names its project: a fresh mount with the
+    // hash set starts on that project, not the remembered one.
+    window.localStorage.clear();
+    window.history.pushState(null, "", "/#/board?project=2");
+    render(<OuchiPortal data={twoProjects} />);
     expect(screen.getByText("実家LAN")).toBeVisible();
     expect(screen.queryByText("自宅LAN")).not.toBeInTheDocument();
   });

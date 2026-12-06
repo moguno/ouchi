@@ -23,6 +23,7 @@ import {
   sortServicesForDisplay,
 } from "./displayOrder";
 import { normalizeServiceIconReference } from "./iconCatalog";
+import type { StatusResponseView } from "./statusPresentation";
 import {
   normalizeNetworkAccent,
   projectColorFromName,
@@ -100,6 +101,7 @@ function interfacesFrom(
       networkId: iface.networkId === null ? null : String(iface.networkId),
       ip: iface.ip ?? "",
       mac: iface.mac ?? undefined,
+      monitorEnabled: iface.monitorEnabled ?? false,
       properties: iface.properties ?? {},
     })),
   );
@@ -120,6 +122,7 @@ function serviceFrom(service: PortalApiService) {
     monitorPath: service.monitorPath ?? "/",
     serviceUrl: service.serviceUrl ?? undefined,
     username: service.username ?? undefined,
+    monitorEnabled: service.monitorEnabled ?? false,
     iconKey: normalizeIconKey(service.iconKey),
     sortOrder: service.sortOrder,
     url: service.url,
@@ -159,6 +162,11 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
               port: device.sshPort ?? 22,
             }
           : undefined,
+      infoInterfaceId:
+        device.infoInterfaceId !== null &&
+        device.infoInterfaceId !== undefined
+          ? String(device.infoInterfaceId)
+          : null,
     }))),
     interfaces: interfacesFrom(data.devices),
     relationNames: sortRelationNamesForDisplay(data.relationNames.map((relationName) => ({
@@ -206,6 +214,11 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       domain: data.settings.domain,
       title: data.settings.title,
       properties: data.settings.properties ?? {},
+      // Deployment-wide status settings ride through the converter;
+      // dropping them here made the common settings tab fall back
+      // to defaults (300 seconds / no card keys).
+      statusTimeoutSeconds: data.settings.statusTimeoutSeconds,
+      statusCardKeys: data.settings.statusCardKeys,
     },
     projects: (data.projects ?? []).map((project) => ({
       id: String(project.id),
@@ -225,6 +238,12 @@ export async function fetchPortal(
     "/api/portal",
   );
   return normalizePortalData(data);
+}
+
+export async function fetchStatus(
+  apiBaseUrl = "",
+): Promise<StatusResponseView> {
+  return request<StatusResponseView>(apiBaseUrl, "/api/status");
 }
 
 export interface LedgerDownload {

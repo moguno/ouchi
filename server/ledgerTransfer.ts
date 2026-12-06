@@ -71,6 +71,7 @@ type DeviceRow = {
   meter_enabled: number;
   note: string | null;
   properties: string;
+  info_interface_id: number | null;
 };
 
 type InterfaceRow = {
@@ -80,6 +81,7 @@ type InterfaceRow = {
   network_id: number | null;
   ip: string | null;
   mac: string | null;
+  monitor_enabled: number;
   properties: string;
 };
 
@@ -121,6 +123,7 @@ type ServiceRow = {
   username: string | null;
   icon_key: string | null;
   favicon_url: string | null;
+  monitor_enabled: number;
   properties: string;
 };
 
@@ -214,14 +217,15 @@ export function createLedgerDocument(
   const devices = database
     .prepare(
       `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
-              meter_enabled, note, properties, sort_order
+              meter_enabled, note, properties, sort_order,
+              info_interface_id
        FROM devices WHERE project_id = ?
        ORDER BY sort_order, COALESCE(NULLIF(petname, ''), hostname), id`,
     )
     .all(pid) as DeviceRow[];
   const interfaces = database
     .prepare(
-      `SELECT i.id, i.device_id, i.name, i.network_id, i.ip, i.mac, i.properties
+      `SELECT i.id, i.device_id, i.name, i.network_id, i.ip, i.mac, i.monitor_enabled, i.properties
        FROM interfaces i
        JOIN devices d ON d.id = i.device_id
        WHERE d.project_id = ?
@@ -252,7 +256,7 @@ export function createLedgerDocument(
       `SELECT s.id, s.project_id, s.interface_id,
               s.petname, s.description, s.port, s.protocol, s.scheme,
               s.top_path, s.monitor_path, s.service_url, s.username, s.icon_key,
-              s.favicon_url, s.properties, s.sort_order
+              s.favicon_url, s.monitor_enabled, s.properties, s.sort_order
        FROM services s
        WHERE s.project_id = ?
        ORDER BY s.sort_order, s.petname, s.id`,
@@ -291,6 +295,7 @@ export function createLedgerDocument(
       network: iface.network_id,
       ip: iface.ip,
       mac: iface.mac,
+      monitorEnabled: Boolean(iface.monitor_enabled),
       // Interfaces sit nested inside devices, so an empty memo map is
       // omitted from the YAML instead of adding a properties: {} line
       // to every interface (top-level entities always carry theirs).
@@ -328,6 +333,12 @@ export function createLedgerDocument(
       meterEnabled: Boolean(device.meter_enabled),
       note: device.note,
       properties: parseStoredProperties(device.properties),
+      // The information-retrieval interface is emitted only when
+      // configured, to keep everyday exports free of empty fields.
+      ...(device.info_interface_id !== null &&
+      device.info_interface_id !== undefined
+        ? { infoInterface: device.info_interface_id }
+        : {}),
       interfaces: interfacesByDevice.get(device.id) ?? [],
     })),
     relationNames: relationNames.map((relationName) => ({
@@ -383,6 +394,7 @@ export function createLedgerDocument(
         service.icon_key,
         service.favicon_url,
       ),
+      monitorEnabled: Boolean(service.monitor_enabled),
       properties: parseStoredProperties(service.properties),
     })),
     sshKeys: sshKeys.map((key) => ({
@@ -596,8 +608,8 @@ function importProjectDocument(
 
   const interfaceIds = new Map<number, number>();
   const insertInterface = database.prepare(
-    `INSERT INTO interfaces (project_id, device_id, name, network_id, ip, mac, properties)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO interfaces (project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const device of document.devices) {
     for (const iface of device.interfaces) {
@@ -608,10 +620,27 @@ function importProjectDocument(
         iface.network === null ? null : networkIds.get(iface.network)!,
         iface.ip,
         iface.mac,
+        iface.monitorEnabled === true ? 1 : 0,
         JSON.stringify(iface.properties ?? {}),
       );
       interfaceIds.set(iface.id, asNumber(result.lastInsertRowid));
     }
+  }
+
+  // Information-retrieval references point at interfaces, so they
+  // are applied only now that the interface ids have been remapped.
+  const updateDeviceInfo = database.prepare(
+    `UPDATE devices SET info_interface_id = ? WHERE id = ?`,
+  );
+  for (const device of document.devices) {
+    if (device.infoInterface === undefined) {
+      continue;
+    }
+    const mapped = interfaceIds.get(device.infoInterface);
+    if (mapped === undefined) {
+      continue;
+    }
+    updateDeviceInfo.run(mapped, deviceIds.get(device.id)!);
   }
 
   const relationNameIds = new Map<number, number>();
@@ -635,8 +664,8 @@ function importProjectDocument(
     `INSERT INTO services
       (project_id, interface_id, petname, description, port, protocol,
        scheme, top_path, monitor_path, service_url, username, icon_key, favicon_url,
-       properties, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       monitor_enabled, properties, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const serviceIds = new Map<number, number>();
   document.services.forEach((service, index) => {
@@ -654,6 +683,7 @@ function importProjectDocument(
       service.username,
       service.iconKey,
       null,
+      service.monitorEnabled === true ? 1 : 0,
       JSON.stringify(service.properties),
       (index + 1) * 10,
     );

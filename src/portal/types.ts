@@ -96,6 +96,8 @@ export interface PortalDevice {
   note?: string;
   ssh?: PortalSshInfo;
   resources?: PortalDeviceResources;
+  /** Information-retrieval interface (client-side string id). */
+  infoInterfaceId?: string | null;
 }
 
 export interface PortalInterface {
@@ -106,6 +108,7 @@ export interface PortalInterface {
   networkId: string | null;
   ip: string;
   mac?: string;
+  monitorEnabled?: boolean;
   properties?: PortalProperties;
 }
 
@@ -163,6 +166,7 @@ export interface PortalService {
   monitorPath: string;
   serviceUrl?: string;
   username?: string;
+  monitorEnabled?: boolean;
   iconKey: PortalIconReference | null;
   url?: string | null;
   monitorUrl?: string | null;
@@ -173,6 +177,23 @@ export interface PortalSettings {
   domain: string;
   title: string;
   properties?: PortalProperties;
+  /** Seconds without a status update before a device or service is
+   * judged stale (err). Deployment-wide, not part of the ledger.
+   * Always present in API responses; optional here because demo and
+   * YAML data sources do not carry it. */
+  statusTimeoutSeconds?: number;
+  /** Display profile for the status view: the ordered property keys
+   * shown as metric rows on each device card. Empty or absent means
+   * every reported key in report order. Deployment-wide setting. */
+  statusCardKeys?: StatusCardKey[];
+}
+
+/** One entry of the status card display profile: a property key
+ * plus an optional display label (the key itself is shown when no
+ * label is set). */
+export interface StatusCardKey {
+  key: string;
+  label?: string;
 }
 
 export interface PortalProject {
@@ -266,6 +287,7 @@ export interface PortalApiInterface {
   networkId: number | null;
   ip: string | null;
   mac: string | null;
+  monitorEnabled: boolean;
   properties: PortalProperties;
 }
 
@@ -281,6 +303,11 @@ export interface PortalApiDevice {
   meterEnabled: boolean;
   note: string | null;
   sortOrder: number;
+  /** Information-retrieval interface: the device interface whose
+   * IP address an external checker pulls this device's metrics
+   * from. How it fetches them is the checker's business; ouchi
+   * holds only the reference. Null when not configured. */
+  infoInterfaceId: number | null;
   interfaces: PortalApiInterface[];
 }
 
@@ -335,6 +362,7 @@ export interface PortalApiService {
   serviceUrl: string | null;
   username: string | null;
   iconKey: PortalIconReference | null;
+  monitorEnabled: boolean;
   sortOrder: number;
   url: string | null;
   monitorUrl: string | null;
@@ -355,6 +383,8 @@ export interface PortalApiData {
 export interface PortalSettingsInput {
   title: string;
   properties?: PortalProperties;
+  statusTimeoutSeconds?: number;
+  statusCardKeys?: StatusCardKey[];
 }
 
 export interface PortalProjectInput {
@@ -386,6 +416,7 @@ export interface PortalDeviceInput {
   meterEnabled: boolean;
   note?: string | null;
   sortOrder?: number;
+  infoInterfaceId?: number | null;
 }
 
 export interface PortalInterfaceInput {
@@ -395,6 +426,7 @@ export interface PortalInterfaceInput {
   networkId: number | null;
   ip?: string | null;
   mac?: string | null;
+  monitorEnabled?: boolean;
   properties?: PortalProperties;
 }
 
@@ -434,6 +466,7 @@ export interface PortalServiceInput {
   monitorPath?: string | null;
   serviceUrl?: string | null;
   username?: string | null;
+  monitorEnabled?: boolean;
   iconKey?: PortalIconReference | null;
   sortOrder?: number;
 }
@@ -500,5 +533,8 @@ export const DEVICE_CATEGORY_LABELS: Record<PortalDeviceCategory, string> = {
   network: "ネットワーク機器",
   physical: "物理マシン",
   vm: "VM",
-  service: "サービス",
+  // The category key stays "service" in data, but the label is
+  // SaaS: the word サービス already means the service entity, and
+  // this category is for SaaS pseudo-devices (Notion, pCloud).
+  service: "SaaS",
 };

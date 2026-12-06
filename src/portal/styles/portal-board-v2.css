@@ -67,7 +67,9 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 6px;
+  /* 24px so a status bubble (18px above its card) clears the
+     category header instead of sliding under its count badge. */
+  gap: 24px;
 }
 
 .ouchi-device-category-header {
@@ -147,7 +149,8 @@
   min-width: 226px;
   min-height: 174px;
   padding: 12px 13px;
-  overflow: hidden;
+  /* visible so the status bubble can pop above the card's top edge */
+  overflow: visible;
   background: #fff;
   border: 1.5px solid #e0e5eb;
   border-radius: 13px;
@@ -261,6 +264,7 @@
 }
 
 .ouchi-service-tile {
+  position: relative;
   display: grid;
   width: 100%;
   min-width: 0;
@@ -282,6 +286,144 @@
 .ouchi-service-tile:hover {
   border-color: color-mix(in srgb, var(--network-color) 33%, #dfe4ea);
   box-shadow: 0 5px 12px rgba(34, 47, 60, 0.08);
+}
+
+/* Status bubble: warning is yellow, err and above is red (both
+   colour-only), a timeout is purple with "?" — state unknown. */
+.ouchi-status-bubble {
+  --ouchi-bubble-color: #f5b921;
+  position: absolute;
+  top: -18px;
+  right: 16px;
+  z-index: 3;
+  width: 42px;
+  height: 30px;
+  background: var(--ouchi-bubble-color);
+  border-radius: 999px;
+  filter: drop-shadow(0 2px 3px rgba(34, 47, 60, 0.25));
+  pointer-events: none;
+  transform-origin: 30% 100%;
+  animation:
+    ouchi-bubble-pop 350ms ease-out,
+    ouchi-bubble-bob 2.4s ease-in-out 350ms infinite alternate;
+}
+
+/* The mock's motion: pop in once, then a gentle bob so the eye is
+   drawn without blinking. */
+@keyframes ouchi-bubble-pop {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes ouchi-bubble-bob {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ouchi-status-bubble {
+    animation: none;
+  }
+}
+
+/* A real speech tail: a triangle hanging below the pill's left side,
+   long enough to stay visible against the card below. */
+.ouchi-status-bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -10px;
+  left: 9px;
+  width: 17px;
+  height: 12px;
+  background: var(--ouchi-bubble-color);
+  clip-path: polygon(0 0, 100% 0, 18% 100%);
+}
+
+.ouchi-status-bubble--alert {
+  --ouchi-bubble-color: #e5484d;
+}
+
+/* Timeout bubbles always carry the ステータス不明 label (or the last
+   reported message), so they render through the --text pill rules. */
+.ouchi-status-bubble--timeout {
+  --ouchi-bubble-color: #6259d8;
+  color: #fff;
+}
+
+/* With a message the bubble widens into a labelled pill. Yellow keeps
+   dark text for contrast; red and purple take white. The pill itself
+   must not clip: the speech tail hangs below it. Ellipsis lives on
+   the inner label span. */
+.ouchi-status-bubble--text {
+  display: grid;
+  place-items: center;
+  width: auto;
+  max-width: 250px;
+  padding: 0 9px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ouchi-status-bubble-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  /* The pill sets line-height: 1, but Japanese glyph ink (12px at
+     11px font) exceeds an 11px line box and overflow: hidden shaved
+     the tops. 1.4 gives the ink room while the pill stays 30px. */
+  line-height: 1.4;
+}
+
+.ouchi-status-bubble--warning.ouchi-status-bubble--text {
+  color: #4d3800;
+}
+
+.ouchi-status-bubble--alert.ouchi-status-bubble--text,
+.ouchi-status-bubble--timeout.ouchi-status-bubble--text {
+  color: #fff;
+}
+
+.ouchi-status-bubble--small.ouchi-status-bubble--text {
+  max-width: 110px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+.ouchi-status-bubble--small {
+  top: -11px;
+  right: 6px;
+  width: 28px;
+  height: 20px;
+}
+
+.ouchi-status-bubble--small::after {
+  bottom: -7px;
+  left: 5px;
+  width: 12px;
+  height: 8px;
+}
+
+.ouchi-list-node {
+  position: relative;
+}
+
+.ouchi-list-node > .ouchi-status-bubble {
+  top: -13px;
+  right: 12px;
+  width: 34px;
+  height: 24px;
 }
 
 .ouchi-service-tile--selected {

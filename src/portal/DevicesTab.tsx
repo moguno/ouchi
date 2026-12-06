@@ -76,7 +76,6 @@ export function DevicesTab({
         columns={columns}
         deleteDisabled={saveDisabled}
         deleteDisabledReason="デモモードでは保存されません。"
-        editButtonLabel="基本"
         emptyMessage="デバイスはまだ登録されていません。"
         rows={rows}
       />

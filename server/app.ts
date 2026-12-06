@@ -18,10 +18,19 @@ import {
   validateProjectPayload,
   validateRelationPayload,
   validateRelationNamePayload,
+  validatePropertiesPayload,
   validateServicePayload,
   validateSettingsPayload,
 } from "../src/portal/validation";
 import { PortalDatabase } from "./db";
+import {
+  isStatusLevel,
+  statusPropertyIssue,
+  StatusStore,
+  worstStatusLevel,
+  type StatusProperties,
+  type StatusReport,
+} from "./status";
 import {
   exportLedgerYaml,
   importLedgerYaml,
@@ -85,6 +94,9 @@ export interface CreateAppOptions {
    * self-hosted iconify service instead.
    */
   iconifyApiBase?: string;
+  /** In-memory status store. Injectable for tests; the server uses
+   * one store per process, created at startup. */
+  statusStore?: StatusStore;
 }
 
 const DEFAULT_ICONIFY_API_BASE = "https://api.iconify.design";
@@ -97,6 +109,7 @@ export function createApp(
   const iconifyApiBase = (
     options.iconifyApiBase ?? DEFAULT_ICONIFY_API_BASE
   ).replace(/\/+$/, "");
+  const statusStore = options.statusStore ?? new StatusStore();
 
   app.get("/api/health", (context) =>
     context.json({
@@ -321,15 +334,447 @@ export function createApp(
     const settingsInput = input as {
       title: string;
       properties?: PortalProperties;
+      statusTimeoutSeconds?: number;
+      statusCardKeys?: Array<{ key: string; label?: string }>;
     };
     return context.json(
-      Object.hasOwn(settingsInput, "properties")
-        ? database.updateSettings(
-            settingsInput.title,
-            settingsInput.properties,
-          )
-        : database.updateSettings(settingsInput.title),
+      database.updateSettings(
+        settingsInput.title,
+        Object.hasOwn(settingsInput, "properties")
+          ? settingsInput.properties
+          : undefined,
+        Object.hasOwn(settingsInput, "statusTimeoutSeconds")
+          ? settingsInput.statusTimeoutSeconds
+          : undefined,
+        Object.hasOwn(settingsInput, "statusCardKeys")
+          ? settingsInput.statusCardKeys
+          : undefined,
+      ),
     );
+  });
+
+  // ---- Runtime status (external monitors report, portal reads) ----
+  // Status is runtime-only state: it is kept in the StatusStore's
+  // memory, never written to the ledger DB or the YAML export.
+  const statusReportIssues = (input: unknown): ValidationIssue[] => {
+    if (typeof input !== "object" || input === null) {
+      return [{ path: "level", message: "ステータスを指定してください" }];
+    }
+    const value = input as {
+      level?: unknown;
+      description?: unknown;
+      message?: unknown;
+      properties?: unknown;
+    };
+    const issues: ValidationIssue[] = [];
+    if (!isStatusLevel(value.level)) {
+      issues.push({
+        path: "level",
+        message:
+          "ステータスは healthy / debug / info / notice / warning / err / crit / alert / emerg のいずれかで指定してください",
+      });
+    }
+    if (
+      typeof value.description !== "string" ||
+      value.description.trim() === ""
+    ) {
+      issues.push({
+        path: "description",
+        message: "説明（description）は必須です",
+      });
+    }
+    if (
+      Object.hasOwn(value, "message") &&
+      value.message !== undefined &&
+      (typeof value.message !== "string" || value.message.length > 100)
+    ) {
+      issues.push({
+        path: "message",
+        message: "吹き出し文（message）は100文字以内の文字列で指定してください",
+      });
+    }
+    if (Object.hasOwn(value, "properties") && value.properties !== undefined) {
+      // Status properties are structured metric values (2026-12-05),
+      // not the ledger's free-form string properties.
+      if (
+        typeof value.properties !== "object" ||
+        value.properties === null ||
+        Array.isArray(value.properties)
+      ) {
+        issues.push({
+          path: "properties",
+          message: "プロパティはオブジェクトで指定してください",
+        });
+      } else {
+        for (const [key, propertyValue] of Object.entries(value.properties)) {
+          const issue = statusPropertyIssue(propertyValue);
+          if (issue) {
+            issues.push({ path: `properties.${key}`, message: issue });
+          }
+        }
+      }
+    }
+    return issues;
+  };
+
+  const putStatus = async (
+    context: Context,
+    kind: "devices" | "services",
+  ) => {
+    const id = parseId(context.req.param("id") ?? "");
+    if (!id) {
+      return context.json({ error: "IDが不正です" }, 400);
+    }
+    const exists =
+      kind === "devices"
+        ? database.getDevice(id)
+        : database.getService(id);
+    if (!exists) {
+      return context.json(
+        {
+          error:
+            kind === "devices"
+              ? "デバイスが見つかりません"
+              : "サービスが見つかりません",
+        },
+        404,
+      );
+    }
+    const input = await jsonBody(context);
+    const issues = statusReportIssues(input);
+    if (issues.length > 0) {
+      const failure = invalid(issues);
+      return context.json(failure.body, failure.status);
+    }
+    const report = input as StatusReport;
+    const view =
+      kind === "devices"
+        ? statusStore.reportDevice(id, report)
+        : statusStore.reportService(id, report);
+    return context.json({ id, ...view });
+  };
+
+  app.put("/api/devices/:id/status", (context) =>
+    putStatus(context, "devices"),
+  );
+  app.put("/api/services/:id/status", (context) =>
+    putStatus(context, "services"),
+  );
+
+  // Device spec reports (2026-12-06): near-static identity
+  // properties (OS, kernel, CPU model, …) live apart from the
+  // status. The payload is properties only — the status fields
+  // are rejected so the two never mix in one report, mirroring
+  // how the interface monitoring payload rejects properties.
+  const specReportIssues = (input: unknown): ValidationIssue[] => {
+    if (typeof input !== "object" || input === null) {
+      return [
+        { path: "properties", message: "スペックを指定してください" },
+      ];
+    }
+    const value = input as Record<string, unknown>;
+    const issues: ValidationIssue[] = [];
+    for (const field of ["level", "description", "message"] as const) {
+      if (Object.hasOwn(value, field) && value[field] !== undefined) {
+        issues.push({
+          path: field,
+          message: `スペックに ${field} は含められません（デバイスのステータスで報告してください）`,
+        });
+      }
+    }
+    if (
+      !Object.hasOwn(value, "properties") ||
+      value.properties === undefined
+    ) {
+      issues.push({
+        path: "properties",
+        message: "プロパティ（properties）は必須です",
+      });
+    } else if (
+      typeof value.properties !== "object" ||
+      value.properties === null ||
+      Array.isArray(value.properties)
+    ) {
+      issues.push({
+        path: "properties",
+        message: "プロパティはオブジェクトで指定してください",
+      });
+    } else {
+      for (const [key, propertyValue] of Object.entries(
+        value.properties,
+      )) {
+        const issue = statusPropertyIssue(propertyValue);
+        if (issue) {
+          issues.push({ path: `properties.${key}`, message: issue });
+        }
+      }
+    }
+    return issues;
+  };
+
+  app.put("/api/devices/:id/spec", async (context) => {
+    const id = parseId(context.req.param("id") ?? "");
+    if (!id) {
+      return context.json({ error: "IDが不正です" }, 400);
+    }
+    if (!database.getDevice(id)) {
+      return context.json({ error: "デバイスが見つかりません" }, 404);
+    }
+    const input = await jsonBody(context);
+    const issues = specReportIssues(input);
+    if (issues.length > 0) {
+      const failure = invalid(issues);
+      return context.json(failure.body, failure.status);
+    }
+    const properties = (input as { properties: StatusProperties })
+      .properties;
+    const view = statusStore.reportSpec(id, properties);
+    return context.json({ id, ...view });
+  });
+
+  // Reachability monitoring reports, one per interface (2026-12-05
+  // payload separation). The payload is level / description /
+  // message only: properties belong to the device status and are
+  // rejected here so the two never mix in one entry.
+  const monitoringReportIssues = (input: unknown): ValidationIssue[] => {
+    if (typeof input !== "object" || input === null) {
+      return [{ path: "level", message: "監視結果を指定してください" }];
+    }
+    const value = input as {
+      level?: unknown;
+      description?: unknown;
+      message?: unknown;
+      properties?: unknown;
+    };
+    const issues: ValidationIssue[] = [];
+    if (!isStatusLevel(value.level)) {
+      issues.push({
+        path: "level",
+        message:
+          "ステータスは healthy / debug / info / notice / warning / err / crit / alert / emerg のいずれかで指定してください",
+      });
+    }
+    if (
+      typeof value.description !== "string" ||
+      value.description.trim() === ""
+    ) {
+      issues.push({
+        path: "description",
+        message: "説明（description）は必須です",
+      });
+    }
+    if (
+      Object.hasOwn(value, "message") &&
+      value.message !== undefined &&
+      (typeof value.message !== "string" || value.message.length > 100)
+    ) {
+      issues.push({
+        path: "message",
+        message: "吹き出し文（message）は100文字以内の文字列で指定してください",
+      });
+    }
+    if (Object.hasOwn(value, "properties")) {
+      issues.push({
+        path: "properties",
+        message:
+          "監視ペイロードにプロパティは含められません（デバイスのステータスで報告してください）",
+      });
+    }
+    return issues;
+  };
+
+  app.put("/api/interfaces/:id/monitoring", async (context) => {
+    const id = parseId(context.req.param("id") ?? "");
+    if (!id) {
+      return context.json({ error: "IDが不正です" }, 400);
+    }
+    if (!database.getInterface(id)) {
+      return context.json(
+        { error: "インターフェースが見つかりません" },
+        404,
+      );
+    }
+    const input = await jsonBody(context);
+    const issues = monitoringReportIssues(input);
+    if (issues.length > 0) {
+      const failure = invalid(issues);
+      return context.json(failure.body, failure.status);
+    }
+    const report = input as StatusReport;
+    const view = statusStore.reportInterface(id, {
+      ...report,
+      properties: {},
+    });
+    return context.json({ id, ...view });
+  });
+
+  // Monitoring targets for external checkers (2026-12-05 design):
+  // monitoring (reachability) and information retrieval are separate
+  // concerns. Reachability targets are the monitored interfaces,
+  // service targets carry their probe URL, and info targets are the
+  // devices with an information-retrieval interface configured.
+  // Checkers pull this list and report back through the status PUTs;
+  // severity judgements are the checker's responsibility.
+  app.get("/api/monitoring/targets", (context) => {
+    const settings = database.getSettings();
+    const devices = database.listDevices();
+    const services = database.listServices();
+    const deviceName = (device: (typeof devices)[number]) =>
+      device.petname || device.hostname;
+    const deviceIdByInterface = new Map<number, number>();
+    for (const device of devices) {
+      for (const iface of device.interfaces ?? []) {
+        deviceIdByInterface.set(iface.id, device.id);
+      }
+    }
+    return context.json({
+      version: 1,
+      timeoutSeconds: settings.statusTimeoutSeconds ?? 300,
+      report: {
+        interfaceMonitoring: "PUT /api/interfaces/{id}/monitoring",
+        deviceStatus: "PUT /api/devices/{id}/status",
+        deviceSpec: "PUT /api/devices/{id}/spec",
+        serviceStatus: "PUT /api/services/{id}/status",
+      },
+      reachability: devices.flatMap((device) =>
+        (device.interfaces ?? [])
+          .filter((iface) => iface.monitorEnabled && iface.ip)
+          .map((iface) => ({
+            deviceId: device.id,
+            deviceName: deviceName(device),
+            interfaceId: iface.id,
+            interfaceName: iface.name,
+            ip: iface.ip,
+          })),
+      ),
+      services: services
+        .filter((service) => service.monitorEnabled)
+        .flatMap((service) => {
+          const url = service.monitorUrl ?? service.url;
+          return url
+            ? [
+                {
+                  id: service.id,
+                  name: service.petname,
+                  deviceId:
+                    deviceIdByInterface.get(service.interfaceId) ?? null,
+                  url,
+                },
+              ]
+            : [];
+        }),
+      // Information retrieval: ouchi hands over only the IP address
+      // of the device's designated interface. How the checker
+      // fetches the metrics from that address is its own business.
+      info: devices.flatMap((device) => {
+        if (device.infoInterfaceId === null) {
+          return [];
+        }
+        const iface = (device.interfaces ?? []).find(
+          (item) => item.id === device.infoInterfaceId,
+        );
+        if (!iface || !iface.ip) {
+          return [];
+        }
+        return [
+          {
+            deviceId: device.id,
+            deviceName: deviceName(device),
+            interfaceId: iface.id,
+            interfaceName: iface.name,
+            ip: iface.ip,
+          },
+        ];
+      }),
+    });
+  });
+
+  app.get("/api/status", (context) => {
+    const timeoutSeconds =
+      database.getSettings().statusTimeoutSeconds ?? 300;
+    const timeoutMs = timeoutSeconds * 1000;
+    const devices = database.listDevices();
+    const services = database.listServices();
+    // Services reach their device through the interface they sit on.
+    const deviceIdByInterface = new Map<number, number>();
+    for (const device of devices) {
+      for (const iface of device.interfaces ?? []) {
+        deviceIdByInterface.set(iface.id, device.id);
+      }
+    }
+    const serviceViews = services.map((service) => {
+      const view = statusStore.serviceView(service.id, timeoutMs);
+      // Unmonitored services take no part in the status feature: no
+      // timeout judgement (and the aggregation below skips them).
+      return {
+        id: service.id,
+        deviceId: deviceIdByInterface.get(service.interfaceId) ?? null,
+        monitorEnabled: service.monitorEnabled,
+        ...(service.monitorEnabled
+          ? view
+          : { ...view, timedOut: false, effectiveLevel: view.level }),
+      };
+    });
+    // Reachability monitoring views, one per interface. Unmonitored
+    // interfaces take no part: no timeout judgement, no aggregation.
+    const interfaceViews = devices.flatMap((device) =>
+      (device.interfaces ?? []).map((iface) => {
+        const view = statusStore.interfaceView(iface.id, timeoutMs);
+        return {
+          id: iface.id,
+          deviceId: device.id,
+          monitorEnabled: iface.monitorEnabled,
+          ...(iface.monitorEnabled
+            ? view
+            : { ...view, timedOut: false, effectiveLevel: view.level }),
+        };
+      }),
+    );
+    const deviceViews = devices.map((device) => {
+      const own = statusStore.deviceView(device.id, timeoutMs);
+      // A device status is only expected (and only takes part in
+      // the judgement) when an information-retrieval interface is
+      // configured for the device (2026-12-05 separation).
+      const statusExpected = device.infoInterfaceId !== null;
+      // Aggregation for display: the device's judgement is the worst
+      // of its own effective level (when expected), its services'
+      // effective levels and its interfaces' reachability.
+      const monitoredServiceIds = new Set(
+        services
+          .filter((service) => service.monitorEnabled)
+          .map((service) => service.id),
+      );
+      const aggregated = worstStatusLevel([
+        statusExpected ? own.effectiveLevel : null,
+        ...serviceViews
+          .filter(
+            (view) =>
+              view.deviceId === device.id &&
+              monitoredServiceIds.has(view.id),
+          )
+          .map((view) => view.effectiveLevel),
+        ...interfaceViews
+          .filter(
+            (view) => view.deviceId === device.id && view.monitorEnabled,
+          )
+          .map((view) => view.effectiveLevel),
+      ]);
+      return {
+        id: device.id,
+        ...own,
+        statusExpected,
+        aggregatedLevel: aggregated,
+        // The device spec rides along for the future detail view;
+        // cards and judgements never read it.
+        spec: statusStore.specView(device.id),
+      };
+    });
+    return context.json({
+      timeoutSeconds,
+      devices: deviceViews,
+      services: serviceViews,
+      interfaces: interfaceViews,
+    });
   });
 
   app.get("/api/networks", (context) =>

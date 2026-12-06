@@ -168,6 +168,21 @@ export function MemoIcon(props: IconProps) {
   );
 }
 
+export function StatusIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path
+        d="M3 12h4l2.5-6 4 12 2.5-6h5"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+    </SvgBase>
+  );
+}
+
 export function IpamIcon(props: IconProps) {
   return (
     <SvgBase {...props}>

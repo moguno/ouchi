@@ -46,6 +46,7 @@ export type DeviceRow = {
   note: string | null;
   properties: string;
   sort_order: number;
+  info_interface_id: number | null;
 };
 
 export type InterfaceRow = {
@@ -56,6 +57,7 @@ export type InterfaceRow = {
   network_id: number | null;
   ip: string | null;
   mac: string | null;
+  monitor_enabled: number;
   properties: string;
 };
 
@@ -75,6 +77,7 @@ export type ServiceRow = {
   icon_key: string | null;
   favicon_url: string | null;
   ip: string | null;
+  monitor_enabled: number;
   properties: string;
   sort_order: number;
 };
@@ -209,6 +212,7 @@ export function toApiInterface(row: InterfaceRow): PortalApiInterface {
     networkId: row.network_id === null ? null : asNumber(row.network_id),
     ip: row.ip,
     mac: row.mac,
+    monitorEnabled: Boolean(row.monitor_enabled),
     properties: parseProperties(row.properties),
   };
 }
@@ -217,6 +221,10 @@ export function toApiDevice(
   row: DeviceRow,
   interfaces: PortalApiInterface[],
 ): PortalApiDevice {
+  const infoInterfaceId =
+    row.info_interface_id === null
+      ? null
+      : asNumber(row.info_interface_id);
   return {
     id: asNumber(row.id),
     projectId: asNumber(row.project_id),
@@ -229,6 +237,7 @@ export function toApiDevice(
     note: row.note,
     properties: parseProperties(row.properties),
     sortOrder: asNumber(row.sort_order),
+    infoInterfaceId,
     interfaces,
   };
 }
@@ -257,6 +266,7 @@ export function toApiService(row: ServiceRow): PortalApiService {
     serviceUrl: row.service_url,
     username: row.username,
     iconKey: normalizeServiceIconReference(row.icon_key, row.favicon_url),
+    monitorEnabled: Boolean(row.monitor_enabled),
     sortOrder: asNumber(row.sort_order),
     url: buildServiceUrl(base, { ip: row.ip ?? "" }),
     monitorUrl: buildMonitorUrl(base, { ip: row.ip ?? "" }),

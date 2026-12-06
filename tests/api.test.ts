@@ -1434,6 +1434,8 @@ describe("REST API v1", () => {
       domain: "ouchi.local",
       title: "あなたのホームラボ",
       properties: {},
+      statusTimeoutSeconds: 300,
+      statusCardKeys: [],
     });
 
     const update = await app.request("/api/settings", {
@@ -1446,6 +1448,8 @@ describe("REST API v1", () => {
       domain: "ouchi.local",
       title: "我が家のポータル",
       properties: {},
+      statusTimeoutSeconds: 300,
+      statusCardKeys: [],
     });
 
     const portal = await json<PortalApiData>(
@@ -1462,6 +1466,8 @@ describe("REST API v1", () => {
       domain: "ouchi.local",
       title: "我が家のポータル",
       properties: {},
+      statusTimeoutSeconds: 300,
+      statusCardKeys: [],
     });
   });
 

@@ -42,6 +42,7 @@ import type {
   PortalRelation,
   PortalRelationName,
   PortalService,
+  StatusCardKey,
 } from "./types";
 import type { EntityKind } from "./managementTypes";
 import { fetchDemoLedgerYaml } from "./yamlDataSource";
@@ -243,6 +244,38 @@ export function usePortalActions(deps: PortalActionsDeps) {
       setMessage("ポータルタイトルを保存しました。");
     }
 
+    async function handleSaveStatusTimeout(statusTimeoutSeconds: number) {
+      if (demoMode) {
+        return;
+      }
+      // The timeout is a deployment-wide setting on the singleton
+      // settings row, independent of which project is active; the
+      // settings endpoint requires the current title alongside it.
+      await updateSettings(apiBaseUrl, {
+        title: portalData.settings?.title ?? "あなたのホームラボ",
+        statusTimeoutSeconds,
+      });
+      await reload();
+      setMessage("ステータスのタイムアウトを保存しました。");
+    }
+
+    async function handleSaveStatusCardKeys(
+      statusCardKeys: StatusCardKey[],
+    ) {
+      if (demoMode) {
+        return;
+      }
+      // Same deployment-wide settings row as the timeout: the status
+      // view's display profile (which property keys the device cards
+      // show, in order).
+      await updateSettings(apiBaseUrl, {
+        title: portalData.settings?.title ?? "あなたのホームラボ",
+        statusCardKeys,
+      });
+      await reload();
+      setMessage("ステータスカードの表示キーを保存しました。");
+    }
+
     async function handleSave(kind: EntityKind, entity: PortalEntity) {
       if (demoMode) {
         return;
@@ -298,7 +331,21 @@ export function usePortalActions(deps: PortalActionsDeps) {
               "サービスや関係が紐づくインターフェースを削除する前に、サービスや関係を削除または移動してください",
             );
           }
+          const currentInterfaces = portalData.interfaces.filter(
+            (iface) => iface.deviceId === mutation.device.id,
+          );
+          // The information-retrieval interface may point at an
+          // interface created in this same save; the device row is
+          // written first, so such a reference is resolved and
+          // patched in after the interface exists.
+          const infoTarget = mutation.device.infoInterfaceId ?? null;
+          const infoTargetExists =
+            infoTarget !== null &&
+            currentInterfaces.some((item) => item.id === infoTarget);
           const deviceInput = toDeviceInput(mutation.device);
+          if (infoTarget !== null && !infoTargetExists) {
+            deviceInput.infoInterfaceId = null;
+          }
           let savedDeviceId = mutation.device.id;
           if (existing) {
             await updateDevice(apiBaseUrl, savedDeviceId, deviceInput);
@@ -310,14 +357,12 @@ export function usePortalActions(deps: PortalActionsDeps) {
             savedDeviceId = String(created.id);
           }
 
-          const currentInterfaces = portalData.interfaces.filter(
-            (iface) => iface.deviceId === savedDeviceId,
-          );
           for (const iface of currentInterfaces) {
             if (!nextInterfaceIds.has(iface.id)) {
               await deleteInterface(apiBaseUrl, iface.id);
             }
           }
+          const createdInterfaceIds = new Map<string, string>();
           for (const iface of mutation.interfaces) {
             const input = {
               deviceId: Number(savedDeviceId),
@@ -325,13 +370,27 @@ export function usePortalActions(deps: PortalActionsDeps) {
               networkId: iface.networkId ? Number(iface.networkId) : null,
               ip: iface.ip.trim() || null,
               mac: iface.mac?.trim() || null,
+              monitorEnabled: iface.monitorEnabled ?? false,
             };
             if (
               currentInterfaces.some((item) => item.id === iface.id)
             ) {
               await updateInterface(apiBaseUrl, iface.id, input);
             } else {
-              await createInterface(apiBaseUrl, input);
+              const createdIface = (await createInterface(
+                apiBaseUrl,
+                input,
+              )) as { id: number };
+              createdInterfaceIds.set(iface.id, String(createdIface.id));
+            }
+          }
+          if (infoTarget !== null && !infoTargetExists) {
+            const resolved = createdInterfaceIds.get(infoTarget);
+            if (resolved) {
+              await updateDevice(apiBaseUrl, savedDeviceId, {
+                ...toDeviceInput(mutation.device),
+                infoInterfaceId: Number(resolved),
+              });
             }
           }
         }
@@ -501,6 +560,8 @@ export function usePortalActions(deps: PortalActionsDeps) {
     handleExportLedger,
     handleImportLedger,
     handleSavePortalTitle,
+    handleSaveStatusTimeout,
+    handleSaveStatusCardKeys,
     handleSave,
     handleSaveRelation,
     handleRenumberDisplayOrder,

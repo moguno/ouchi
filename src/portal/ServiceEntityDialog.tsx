@@ -103,6 +103,9 @@ export function ServiceEntityDialog({
   const [description, setDescription] = useState(
     editing?.description ?? "",
   );
+  const [monitorEnabled, setMonitorEnabled] = useState(
+    editing?.monitorEnabled ?? false,
+  );
   const [interfaceId, setInterfaceId] = useState(
     editing?.interfaceId ?? data.interfaces[0]?.id ?? "",
   );
@@ -239,6 +242,7 @@ export function ServiceEntityDialog({
       monitorPath: monitorPath.trim(),
       serviceUrl: serviceUrl.trim() || undefined,
       username: effectiveUsername || undefined,
+      monitorEnabled,
       iconKey,
       sortOrder:
         sortOrder.trim() === "" ? undefined : Number(sortOrder),
@@ -329,6 +333,17 @@ export function ServiceEntityDialog({
           placeholder="例: Gitサーバ"
           value={description}
         />
+      </label>
+
+      <label className="ouchi-checkbox-field">
+        <input
+          checked={monitorEnabled}
+          onChange={(event) => setMonitorEnabled(event.target.checked)}
+          type="checkbox"
+        />
+        <span>
+          <strong>監視する</strong>
+        </span>
       </label>
 
       <label className="ouchi-field">

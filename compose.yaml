@@ -37,6 +37,36 @@ services:
     volumes:
       - iconify-cache:/data/iconify-api/cache
 
+  # pochi.local: the bundled simple monitor. Opt-in via the "pochi"
+  # profile — a plain `docker compose up -d` does not start it;
+  # use `docker compose --profile pochi up -d`. It polls the
+  # portal's monitoring targets and reports reachability and
+  # metrics back; the static page (how monitoring works + the SSH
+  # public key download) is published on :8091 by default.
+  ouchi-pochi:
+    profiles: ["pochi"]
+    image: ghcr.io/moguno/ouchi-pochi:latest
+    container_name: ouchi-pochi
+    restart: unless-stopped
+    environment:
+      OUCHI_URL: http://ouchi-portal:3000
+      POCHI_DATA_DIR: /data
+      # POCHI_INTERVAL_SECONDS: "60"
+      # POCHI_WARN_PERCENT: "85"
+      # POCHI_ERR_PERCENT: "95"
+    # The SSH key pair (and known_hosts) is all pochi persists.
+    volumes:
+      - ouchi-pochi-data:/data
+    ports:
+      - "${POCHI_WEB_HOST_PORT:-8091}:8080"
+    depends_on:
+      - ouchi-portal
+    # ping (ICMP) needs NET_RAW. It is in the default capability
+    # set, but say so explicitly.
+    cap_add:
+      - NET_RAW
+
 volumes:
   ouchi-data:
   iconify-cache:
+  ouchi-pochi-data:

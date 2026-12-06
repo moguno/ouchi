@@ -35,6 +35,7 @@ export interface LedgerInterface {
   network: number | null;
   ip: string | null;
   mac: string | null;
+  monitorEnabled: boolean;
   properties: PortalProperties;
 }
 
@@ -48,6 +49,9 @@ export interface LedgerDevice {
   meterEnabled: boolean;
   note: string | null;
   properties: PortalProperties;
+  /** Information-retrieval interface: the ledger id of one of this
+   * device's interfaces. Present only when configured. */
+  infoInterface?: number;
   interfaces: LedgerInterface[];
 }
 
@@ -98,6 +102,7 @@ export interface LedgerService {
   serviceUrl: string | null;
   username: string | null;
   iconKey: string | null;
+  monitorEnabled: boolean;
   properties: PortalProperties;
 }
 

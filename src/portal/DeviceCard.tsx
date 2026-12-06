@@ -17,6 +17,59 @@ import {
 } from "./portalPresentation";
 import { buildRdpFile, buildSftpUrl, downloadRdpFile } from "./urls";
 import { SshConnectMenuButton } from "./SshConnectMenu";
+import type {
+  StatusBubbleInfo,
+  StatusBubbleKind,
+} from "./statusPresentation";
+
+// Speech bubble for problem statuses: warning is a yellow bubble,
+// err and above is red (both colour-only), and a timeout is a purple
+// bubble labelled ステータス不明 because the real state is unknown.
+// The aria-label keeps the state available to assistive technology.
+const BUBBLE_LABELS: Record<StatusBubbleKind, string> = {
+  warning: "警告ステータス",
+  alert: "異常ステータス",
+  timeout: "ステータス不明（タイムアウト）",
+};
+
+export function StatusBubble({
+  info,
+  small = false,
+}: {
+  info?: StatusBubbleInfo | null;
+  small?: boolean;
+}) {
+  if (!info) {
+    return null;
+  }
+  const { kind, message } = info;
+  const fullText = message ?? (kind === "timeout" ? "ステータス不明" : null);
+  // Card bubbles show at most 20 characters (2026-12-04 spec); the
+  // aria-label above keeps the full message. Tile bubbles are much
+  // narrower and rely on the CSS ellipsis of the label span instead.
+  const text =
+    fullText && !small && fullText.length > 20
+      ? `${fullText.slice(0, 20)}…`
+      : fullText;
+  return (
+    <span
+      aria-label={message ? `${BUBBLE_LABELS[kind]}：${message}` : BUBBLE_LABELS[kind]}
+      className={[
+        "ouchi-status-bubble",
+        `ouchi-status-bubble--${kind}`,
+        small ? "ouchi-status-bubble--small" : "",
+        text ? "ouchi-status-bubble--text" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      role="img"
+    >
+      {text ? (
+        <span className="ouchi-status-bubble-label">{text}</span>
+      ) : null}
+    </span>
+  );
+}
 
 const DEVICE_CATEGORY_ICON_KEYS: Record<
   PortalDeviceCategory,
@@ -52,6 +105,7 @@ function ServiceTile({
   onDemoClick,
   selected,
   onSelect,
+  statusInfo,
 }: {
   service: PortalService;
   iface: PortalInterface;
@@ -61,6 +115,7 @@ function ServiceTile({
   onDemoClick: () => void;
   selected: boolean;
   onSelect: (serviceId: string) => void;
+  statusInfo?: StatusBubbleInfo | null;
 }) {
   const href = service.url ?? "";
   const rdpFile = buildRdpFile(service, iface);
@@ -144,6 +199,7 @@ function ServiceTile({
         onSelect(service.id);
       }}
     >
+      <StatusBubble info={statusInfo} small />
       {iconTarget}
       <span className="ouchi-service-copy">
         <strong>{name}</strong>
@@ -173,6 +229,8 @@ export function DeviceCard({
   iconBaseUrl,
   allowRemoteIcons,
   onDemoServiceClick,
+  statusInfo,
+  serviceStatusInfo,
 }: {
   iface: PortalInterface;
   device: PortalDevice;
@@ -187,6 +245,8 @@ export function DeviceCard({
   iconBaseUrl: string;
   allowRemoteIcons: boolean;
   onDemoServiceClick: () => void;
+  statusInfo?: StatusBubbleInfo | null;
+  serviceStatusInfo?: ReadonlyMap<string, StatusBubbleInfo>;
 }) {
   const selected = device.id === selectedDeviceId;
   const petname = device.petname?.trim();
@@ -219,6 +279,7 @@ export function DeviceCard({
       }}
       style={style}
     >
+      <StatusBubble info={statusInfo} />
       <header className="ouchi-node-header">
         <button
           aria-label={`${displayName}を${selected ? "選択解除" : "選択"}`}
@@ -257,6 +318,7 @@ export function DeviceCard({
               onDemoClick={onDemoServiceClick}
               onSelect={onSelectService}
               selected={service.id === selectedServiceId}
+              statusInfo={serviceStatusInfo?.get(service.id)}
             />
           ))}
         </div>

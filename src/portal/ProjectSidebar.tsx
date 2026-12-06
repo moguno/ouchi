@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import "./styles/project-sidebar.css";
-import { GridIcon, IpamIcon, LauncherIcon, MapIcon, MemoIcon, SettingsIcon } from "./icons";
+import { GridIcon, IpamIcon, LauncherIcon, MapIcon, MemoIcon, SettingsIcon, StatusIcon } from "./icons";
 import type { PortalProject } from "./types";
 
-export type PortalNavView = "board" | "launcher" | "memo" | "ipam" | "manage";
+export type PortalNavView = "board" | "launcher" | "memo" | "status" | "ipam" | "manage";
 
 const NAV_ITEMS: Array<{
   view: PortalNavView;
@@ -13,6 +13,7 @@ const NAV_ITEMS: Array<{
   { view: "board", label: "地図", Icon: MapIcon },
   { view: "launcher", label: "ランチャー", Icon: LauncherIcon },
   { view: "memo", label: "メモ", Icon: MemoIcon },
+  { view: "status", label: "ステータス", Icon: StatusIcon },
   { view: "ipam", label: "IPアドレス管理", Icon: IpamIcon },
   { view: "manage", label: "管理", Icon: SettingsIcon },
 ];

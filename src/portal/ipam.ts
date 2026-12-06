@@ -85,7 +85,8 @@ export const IPAM_CATEGORY_LABELS: Record<PortalDeviceCategory, string> = {
   network: "ネットワーク機器",
   physical: "物理マシン",
   vm: "VM",
-  service: "サービス",
+  // Label only: the category key stays "service" (see types.ts).
+  service: "SaaS",
 };
 
 export interface IpamSummary {

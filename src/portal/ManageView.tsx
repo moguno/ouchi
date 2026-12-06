@@ -8,19 +8,18 @@ import {
 import type {
   PortalDataV2,
   PortalRelationName,
+  StatusCardKey,
 } from "./types";
 import { PortalApiError } from "./apiClient";
 import { validateSettingsTitle } from "./validation";
 import type { EntityKind, ManageTab } from "./managementTypes";
-import {
-  CommonSettingsTab,
-  type LedgerImportFile,
-} from "./CommonSettingsTab";
+import { CommonSettingsTab } from "./CommonSettingsTab";
+import { MonitoringTab } from "./MonitoringTab";
 import { DevicesTab } from "./DevicesTab";
 import { NetworksTab } from "./NetworksTab";
 import { RelationsTab } from "./RelationsTab";
 import { ServicesTab } from "./ServicesTab";
-import { UtilityTab } from "./UtilityTab";
+import { UtilityTab, type LedgerImportFile } from "./UtilityTab";
 
 interface ManageViewProps {
   activeTab: ManageTab;
@@ -29,6 +28,8 @@ interface ManageViewProps {
   warning?: string;
   message?: string;
   onSavePortalTitle: (title: string) => Promise<void>;
+  onSaveStatusTimeout: (seconds: number) => Promise<void>;
+  onSaveStatusCardKeys: (keys: StatusCardKey[]) => Promise<void>;
   onExportLedger: () => Promise<string>;
   onImportLedger: (yaml: string) => Promise<string>;
   onTabChange: (tab: ManageTab) => void;
@@ -50,6 +51,7 @@ const TAB_LABELS: Record<ManageTab, string> = {
   services: "サービス",
   relations: "関係",
   settings: "共通設定",
+  monitoring: "監視",
   utility: "ユーティリティ",
 };
 
@@ -60,6 +62,8 @@ export function ManageView({
   warning,
   message,
   onSavePortalTitle,
+  onSaveStatusTimeout,
+  onSaveStatusCardKeys,
   onExportLedger,
   onImportLedger,
   onTabChange,
@@ -81,11 +85,119 @@ export function ManageView({
   const [transferError, setTransferError] = useState<string>();
   const [titleSaving, setTitleSaving] = useState(false);
   const [titleError, setTitleError] = useState<string>();
+  const statusTimeoutSeconds = data.settings?.statusTimeoutSeconds ?? 300;
+  const [statusTimeoutDraft, setStatusTimeoutDraft] = useState(
+    String(statusTimeoutSeconds),
+  );
+  const [statusTimeoutSaving, setStatusTimeoutSaving] = useState(false);
+  const [statusTimeoutError, setStatusTimeoutError] = useState<string>();
 
   useEffect(() => {
     setTitleDraft(portalTitle ?? "");
     setTitleError(undefined);
   }, [portalTitle]);
+
+  useEffect(() => {
+    setStatusTimeoutDraft(String(statusTimeoutSeconds));
+    setStatusTimeoutError(undefined);
+  }, [statusTimeoutSeconds]);
+
+  const parsedStatusTimeout = Number(statusTimeoutDraft);
+  const statusTimeoutValid =
+    Number.isInteger(parsedStatusTimeout) &&
+    parsedStatusTimeout >= 1 &&
+    parsedStatusTimeout <= 604_800;
+  const statusTimeoutSaveDisabled =
+    savingDisabled ||
+    !statusTimeoutValid ||
+    parsedStatusTimeout === statusTimeoutSeconds ||
+    statusTimeoutSaving;
+
+  async function saveStatusTimeout(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (savingDisabled) {
+      return;
+    }
+    if (!statusTimeoutValid) {
+      setStatusTimeoutError(
+        "タイムアウトは1〜604800秒の整数で指定してください",
+      );
+      return;
+    }
+    setStatusTimeoutSaving(true);
+    setStatusTimeoutError(undefined);
+    try {
+      await onSaveStatusTimeout(parsedStatusTimeout);
+    } catch (cause) {
+      setStatusTimeoutError(transferFailure(cause));
+    } finally {
+      setStatusTimeoutSaving(false);
+    }
+  }
+
+  // Status card display profile: a list of key entries, each with
+  // an optional display label. Drafts are compared and saved in
+  // normalized form (trimmed keys, empty labels dropped).
+  const statusCardKeys = data.settings?.statusCardKeys ?? [];
+  const normalizeCardKeys = (entries: StatusCardKey[]): StatusCardKey[] =>
+    entries.map((entry) => {
+      const label = entry.label?.trim();
+      return label
+        ? { key: entry.key.trim(), label }
+        : { key: entry.key.trim() };
+    });
+  const statusCardKeysSignature = JSON.stringify(
+    normalizeCardKeys(statusCardKeys),
+  );
+  const [statusCardKeysDraft, setStatusCardKeysDraft] =
+    useState<StatusCardKey[]>(statusCardKeys);
+  const [statusCardKeysSaving, setStatusCardKeysSaving] = useState(false);
+  const [statusCardKeysError, setStatusCardKeysError] = useState<string>();
+
+  useEffect(() => {
+    setStatusCardKeysDraft(statusCardKeys);
+    setStatusCardKeysError(undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statusCardKeysSignature]);
+
+  const parsedStatusCardKeys = normalizeCardKeys(statusCardKeysDraft);
+  const statusCardKeysValid =
+    parsedStatusCardKeys.length <= 30 &&
+    parsedStatusCardKeys.every(
+      (entry) =>
+        entry.key !== "" &&
+        entry.key.length <= 64 &&
+        (entry.label === undefined || entry.label.length <= 64),
+    ) &&
+    new Set(parsedStatusCardKeys.map((entry) => entry.key)).size ===
+      parsedStatusCardKeys.length;
+  const statusCardKeysSaveDisabled =
+    savingDisabled ||
+    !statusCardKeysValid ||
+    JSON.stringify(parsedStatusCardKeys) === statusCardKeysSignature ||
+    statusCardKeysSaving;
+
+  async function saveStatusCardKeys(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (savingDisabled) {
+      return;
+    }
+    if (!statusCardKeysValid) {
+      setStatusCardKeysError(
+        "表示キーは重複のないキー（64文字以内）を30件まで指定してください",
+      );
+      return;
+    }
+    setStatusCardKeysSaving(true);
+    setStatusCardKeysError(undefined);
+    try {
+      await onSaveStatusCardKeys(parsedStatusCardKeys);
+    } catch (cause) {
+      setStatusCardKeysError(transferFailure(cause));
+    } finally {
+      setStatusCardKeysSaving(false);
+    }
+  }
 
   const entityCounts = {
     networks: data.networks.length,
@@ -236,22 +348,30 @@ export function ManageView({
         {activeTab === "settings" && (
           <CommonSettingsTab
             data={data}
-            importFile={importFile}
-            onApplyImport={() => void applyImport()}
-            onExportLedger={() => void exportLedgerFile()}
             onSavePortalTitle={(event) => void savePortalTitle(event)}
-            onSelectImportFile={(event) =>
-              void selectImportFile(event)
-            }
             onTitleDraftChange={setTitleDraft}
             titleDraft={titleDraft}
             titleError={titleError}
             titleSaveDisabled={titleSaveDisabled}
             titleSaving={titleSaving}
-            transferBusy={transferBusy}
             saveDisabled={savingDisabled}
-            transferError={transferError}
-            transferNotice={transferNotice}
+          />
+        )}
+        {activeTab === "monitoring" && (
+          <MonitoringTab
+            onSaveStatusTimeout={(event) => void saveStatusTimeout(event)}
+            onStatusTimeoutDraftChange={setStatusTimeoutDraft}
+            statusTimeoutDraft={statusTimeoutDraft}
+            statusTimeoutError={statusTimeoutError}
+            statusTimeoutSaveDisabled={statusTimeoutSaveDisabled}
+            statusTimeoutSaving={statusTimeoutSaving}
+            onSaveStatusCardKeys={(event) => void saveStatusCardKeys(event)}
+            onStatusCardKeysDraftChange={setStatusCardKeysDraft}
+            statusCardKeysDraft={statusCardKeysDraft}
+            statusCardKeysError={statusCardKeysError}
+            statusCardKeysSaveDisabled={statusCardKeysSaveDisabled}
+            statusCardKeysSaving={statusCardKeysSaving}
+            saveDisabled={savingDisabled}
           />
         )}
         {activeTab === "networks" && (
@@ -266,8 +386,17 @@ export function ManageView({
         {activeTab === "utility" && (
           <UtilityTab
             data={data}
+            importFile={importFile}
+            onApplyImport={() => void applyImport()}
+            onExportLedger={() => void exportLedgerFile()}
             onRenumberDisplayOrder={onRenumberDisplayOrder}
+            onSelectImportFile={(event) =>
+              void selectImportFile(event)
+            }
             saveDisabled={savingDisabled}
+            transferBusy={transferBusy}
+            transferError={transferError}
+            transferNotice={transferNotice}
           />
         )}
         {activeTab === "devices" && (

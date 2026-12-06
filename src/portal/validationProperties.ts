@@ -123,5 +123,59 @@ export function validateSettingsPayload(
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
   }
+  if (Object.hasOwn(input, "statusTimeoutSeconds")) {
+    const value = input.statusTimeoutSeconds;
+    if (
+      typeof value !== "number" ||
+      !Number.isInteger(value) ||
+      value < 1 ||
+      value > 604_800
+    ) {
+      issues.push({
+        path: "statusTimeoutSeconds",
+        message: "ステータスのタイムアウトは1〜604800秒の整数で指定してください",
+      });
+    }
+  }
+  if (Object.hasOwn(input, "statusCardKeys")) {
+    const value = input.statusCardKeys;
+    // Entries are {key, label?}; bare strings are accepted as
+    // key-only entries for compatibility with the first version.
+    const keys = Array.isArray(value)
+      ? value.map((entry) =>
+          typeof entry === "string"
+            ? entry
+            : typeof entry === "object" && entry !== null
+              ? (entry as { key?: unknown }).key
+              : undefined,
+        )
+      : [];
+    const labelIssue =
+      Array.isArray(value) &&
+      value.some(
+        (entry) =>
+          typeof entry === "object" &&
+          entry !== null &&
+          (entry as { label?: unknown }).label !== undefined &&
+          (typeof (entry as { label?: unknown }).label !== "string" ||
+            ((entry as { label?: string }).label as string).length > 64),
+      );
+    if (
+      !Array.isArray(value) ||
+      value.length > 30 ||
+      keys.some(
+        (key) =>
+          typeof key !== "string" || key.trim() === "" || key.length > 64,
+      ) ||
+      new Set(keys).size !== keys.length ||
+      labelIssue
+    ) {
+      issues.push({
+        path: "statusCardKeys",
+        message:
+          "ステータスカードの表示キーは重複のないキー（64文字以内）を30件までで指定してください",
+      });
+    }
+  }
   return issues;
 }

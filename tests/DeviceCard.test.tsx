@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { DeviceCard } from "../src/portal/DeviceCard";
+import { DeviceCard, StatusBubble } from "../src/portal/DeviceCard";
 import type {
   PortalDevice,
   PortalInterface,
@@ -108,5 +108,26 @@ describe("DeviceCard service tiles", () => {
     fireEvent.click(screen.getByRole("button", { name: "SSH接続を開く" }));
     expect(onDemoServiceClick).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("StatusBubble", () => {
+  it("truncates card bubble text at 20 characters, keeping the full message in the label", () => {
+    const message = "外部APIへの接続がタイムアウトしました（再試行中）";
+    render(<StatusBubble info={{ kind: "alert", message }} />);
+    const bubble = screen.getByRole("img", {
+      name: `異常ステータス：${message}`,
+    });
+    expect(bubble).toHaveTextContent(
+      "外部APIへの接続がタイムアウトしました…",
+    );
+    expect(bubble.textContent).not.toContain("再試行中");
+  });
+
+  it("shows the timeout label for a timed-out entry without a message", () => {
+    render(<StatusBubble info={{ kind: "timeout" }} />);
+    expect(
+      screen.getByRole("img", { name: "ステータス不明（タイムアウト）" }),
+    ).toHaveTextContent("ステータス不明");
   });
 });

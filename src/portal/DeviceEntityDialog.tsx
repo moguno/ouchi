@@ -86,6 +86,9 @@ export function DeviceEntityDialog({
       ),
     ];
   });
+  const [infoInterfaceId, setInfoInterfaceId] = useState<string>(
+    editing?.infoInterfaceId ?? "",
+  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formIssues, setFormIssues] = useState<ValidationIssue[]>([]);
   const [activeTab, setActiveTab] = useState("base");
@@ -108,6 +111,14 @@ export function DeviceEntityDialog({
         }
         return { ...iface, [field]: value };
       }),
+    );
+  }
+
+  function updateInterfaceMonitor(id: string, value: boolean) {
+    setInterfaces((current) =>
+      current.map((iface) =>
+        iface.id === id ? { ...iface, monitorEnabled: value } : iface,
+      ),
     );
   }
 
@@ -144,6 +155,7 @@ export function DeviceEntityDialog({
       ssh: editing?.ssh,
       sortOrder:
         sortOrder.trim() === "" ? undefined : Number(sortOrder),
+      infoInterfaceId: infoInterfaceId === "" ? null : infoInterfaceId,
     };
 
     const issues = validateDeviceInput(
@@ -205,6 +217,16 @@ export function DeviceEntityDialog({
       }
       localIps.add(iface.ip);
     });
+
+    if (
+      infoInterfaceId !== "" &&
+      !normalizedInterfaces.some((iface) => iface.id === infoInterfaceId)
+    ) {
+      issues.push({
+        path: "infoInterfaceId",
+        message: "情報取得インターフェースが存在しません",
+      });
+    }
 
     if (issues.length > 0) {
       setIssues(issues, setErrors);
@@ -406,15 +428,31 @@ export function DeviceEntityDialog({
                 </label>
               </div>
               <div className="ouchi-editor-row-foot">
+                <label className="ouchi-checkbox-field">
+                  <input
+                    aria-label={`監視 ${index + 1}`}
+                    checked={iface.monitorEnabled === true}
+                    onChange={(event) =>
+                      updateInterfaceMonitor(iface.id, event.target.checked)
+                    }
+                    type="checkbox"
+                  />
+                  <span>
+                    <strong>監視する</strong>
+                  </span>
+                </label>
                 <button
                   aria-label={`インターフェース ${index + 1}を削除`}
                   className="ouchi-manage-danger"
                   disabled={interfaces.length === 1}
-                  onClick={() =>
+                  onClick={() => {
                     setInterfaces((current) =>
                       current.filter((item) => item.id !== iface.id),
-                    )
-                  }
+                    );
+                    if (infoInterfaceId === iface.id) {
+                      setInfoInterfaceId("");
+                    }
+                  }}
                   type="button"
                 >
                   削除
@@ -422,6 +460,36 @@ export function DeviceEntityDialog({
               </div>
             </div>
           ))}
+        </div>
+      </section>
+
+      <section className="ouchi-form-section">
+        <header>
+          <div>
+            <strong>情報取得インターフェース</strong>
+            <small>
+              外部チェッカーがこのデバイスの情報を取りに行く先です。ouchi
+              が持つのは対象インターフェース（そのIPアドレス）だけで、取りに行き方はチェッカー側の仕事です。
+            </small>
+          </div>
+        </header>
+        <div className="ouchi-form-grid">
+          <label className="ouchi-field">
+            <span>対象インターフェース</span>
+            <select
+              aria-label="情報取得インターフェース"
+              onChange={(event) => setInfoInterfaceId(event.target.value)}
+              value={infoInterfaceId}
+            >
+              <option value="">（なし）</option>
+              {interfaces.map((iface, index) => (
+                <option key={iface.id} value={iface.id}>
+                  {iface.name || `インターフェース ${index + 1}`}
+                  {iface.ip ? `（${iface.ip}）` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </section>
         </>

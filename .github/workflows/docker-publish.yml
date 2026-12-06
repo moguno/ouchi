@@ -44,23 +44,34 @@ jobs:
             T="${{ github.event.release.tag_name }}"
           fi
           V="${T#v}"
+          # latest はプレリリースかどうかで決める（バージョン文字列
+          # のハイフン有無では決めない）。手動実行では従来どおり
+          # ハイフンなしの版だけ latest を付ける。本体と pochi で
+          # 同じ規則にするため、先に判定だけ済ませる。
+          LATEST=""
+          if [ "${{ github.event_name }}" = "release" ]; then
+            if [ "${{ github.event.release.prerelease }}" != "true" ]; then
+              LATEST="1"
+            fi
+          else
+            case "$V" in
+              *-*) ;;
+              *) LATEST="1" ;;
+            esac
+          fi
           {
             echo "tags<<EOF_TAGS"
             echo "ghcr.io/${{ github.repository }}:${V}"
-            # latest はプレリリースかどうかで決める（バージョン文字列
-            # のハイフン有無では決めない）。手動実行では従来どおり
-            # ハイフンなしの版だけ latest を付ける。
-            if [ "${{ github.event_name }}" = "release" ]; then
-              if [ "${{ github.event.release.prerelease }}" != "true" ]; then
-                echo "ghcr.io/${{ github.repository }}:latest"
-              fi
-            else
-              case "$V" in
-                *-*) ;;
-                *) echo "ghcr.io/${{ github.repository }}:latest" ;;
-              esac
+            if [ -n "$LATEST" ]; then
+              echo "ghcr.io/${{ github.repository }}:latest"
             fi
             echo "EOF_TAGS"
+            echo "pochi_tags<<EOF_POCHI_TAGS"
+            echo "ghcr.io/${{ github.repository }}-pochi:${V}"
+            if [ -n "$LATEST" ]; then
+              echo "ghcr.io/${{ github.repository }}-pochi:latest"
+            fi
+            echo "EOF_POCHI_TAGS"
           } >> "$GITHUB_OUTPUT"
 
       - name: Build and push (multi-arch)
@@ -70,5 +81,15 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+      - name: Build and push pochi (multi-arch)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./pochi
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.pochi_tags }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

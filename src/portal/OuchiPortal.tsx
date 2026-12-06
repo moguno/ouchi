@@ -35,9 +35,16 @@ import {
 import {
   PortalApiError,
   createProject,
+  fetchStatus,
   updateProject,
 } from "./apiClient";
+import {
+  statusBubbleMaps,
+  type StatusBubbleMaps,
+  type StatusResponseView,
+} from "./statusPresentation";
 import { MemoView, type MemoTargetKind } from "./MemoView";
+import { StatusView } from "./StatusView";
 import {
   PortalConnectorLayer,
   usePortalConnectors,
@@ -51,6 +58,110 @@ import {
   type RelationDisplayModes,
 } from "./relationDisplay";
 import { RelationDialog } from "./RelationDialog";
+
+// Each view has its own hash URL ("#/status", "#/board", …) so a
+// view can be bookmarked or linked; the active project rides along
+// as "?project=<id>" so a bookmark restores both, and the manage
+// view's tab can ride along as "&tab=<tab>". The hash never
+// reaches the server, so no server-side routing is involved.
+const NAV_VIEWS: readonly PortalNavView[] = [
+  "board",
+  "launcher",
+  "memo",
+  "status",
+  "ipam",
+  "manage",
+];
+
+const MANAGE_TABS: readonly ManageTab[] = [
+  "networks",
+  "devices",
+  "services",
+  "relations",
+  "settings",
+  "monitoring",
+  "utility",
+];
+
+function parseViewHash(
+  hash: string,
+): { view: PortalNavView; projectId?: string; tab?: ManageTab } | null {
+  if (!hash.startsWith("#/")) {
+    return null;
+  }
+  const rest = hash.slice(2);
+  const queryAt = rest.indexOf("?");
+  const name = queryAt >= 0 ? rest.slice(0, queryAt) : rest;
+  if (!(NAV_VIEWS as readonly string[]).includes(name)) {
+    return null;
+  }
+  let projectId: string | undefined;
+  let tab: ManageTab | undefined;
+  if (queryAt >= 0) {
+    const params = new URLSearchParams(rest.slice(queryAt + 1));
+    projectId = params.get("project") ?? undefined;
+    // The management tab rides along for the manage view only, so
+    // the status view's warning can deep-link to the monitoring
+    // tab: "#/manage?project=2&tab=monitoring" (2026-12-06).
+    const tabParam = params.get("tab");
+    if (
+      name === "manage" &&
+      tabParam &&
+      (MANAGE_TABS as readonly string[]).includes(tabParam)
+    ) {
+      tab = tabParam as ManageTab;
+    }
+  }
+  return { view: name as PortalNavView, projectId, tab };
+}
+
+function buildViewHash(
+  view: PortalNavView,
+  projectId?: string,
+  tab?: ManageTab,
+): string {
+  const params = new URLSearchParams();
+  if (projectId) {
+    params.set("project", projectId);
+  }
+  if (view === "manage" && tab && tab !== "networks") {
+    params.set("tab", tab);
+  }
+  const query = params.toString();
+  return `#/${view}` + (query ? `?${query}` : "");
+}
+
+function pushViewHash(
+  view: PortalNavView,
+  projectId?: string,
+  tab?: ManageTab,
+) {
+  const target = buildViewHash(view, projectId, tab);
+  if (window.location.hash !== target) {
+    window.history.pushState(null, "", target);
+  }
+}
+
+// Same sync without a history entry: for project changes that are
+// not navigations (creation, deletion of the active project).
+function replaceViewHash(
+  view: PortalNavView,
+  projectId?: string,
+  tab?: ManageTab,
+) {
+  const target = buildViewHash(view, projectId, tab);
+  if (window.location.hash !== target) {
+    window.history.replaceState(null, "", target);
+  }
+}
+
+function projectIdFromHash(): string | undefined {
+  try {
+    return parseViewHash(window.location.hash)?.projectId;
+  } catch {
+    return undefined;
+  }
+}
 import type { EntityKind, ManageTab } from "./managementTypes";
 import {
   type OuchiPortalProps,
@@ -123,9 +234,47 @@ export function OuchiPortal({
     reload,
   } = usePortalData({ seed, apiBaseUrl, yamlUrl, onDataChange });
   const portalData = loadedData ?? EMPTY_DATA;
+  // Volatile status bubbles: poll GET /api/status in API mode and
+  // keep only the level maps the boards need. Failures keep the
+  // previous snapshot; statuses never block the portal itself.
+  const [statusLevels, setStatusLevels] = useState<StatusBubbleMaps>({
+    byDevice: new Map(),
+    byService: new Map(),
+  });
+  // The full response backs the status view; the bubble maps are
+  // derived from the same snapshot.
+  const [statusResponse, setStatusResponse] =
+    useState<StatusResponseView | null>(null);
+  useEffect(() => {
+    if (demoMode) {
+      return;
+    }
+    let cancelled = false;
+    const loadStatus = async () => {
+      try {
+        const response = await fetchStatus(apiBaseUrl);
+        if (!cancelled) {
+          setStatusResponse(response);
+          setStatusLevels(statusBubbleMaps(response));
+        }
+      } catch {
+        // Keep the previous levels on transient failures.
+      }
+    };
+    void loadStatus();
+    const timer = setInterval(() => void loadStatus(), 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [apiBaseUrl, demoMode]);
+  // The URL hash wins over the remembered project: a bookmarked
+  // link names the project it was copied from.
   const [storedProjectId, setStoredProjectId] = useState<
     string | undefined
-  >(loadActiveProjectId);
+  >(() => projectIdFromHash() ?? loadActiveProjectId());
+  const storedProjectIdRef = useRef(storedProjectId);
+  storedProjectIdRef.current = storedProjectId;
   // The side menu always starts collapsed and its open state is
   // deliberately not remembered (user decision, 2026-11-28):
   // toggling lasts for this view only, a reload starts collapsed.
@@ -167,6 +316,11 @@ export function OuchiPortal({
         domain: portalData.settings?.domain ?? "ouchi.local",
         title: activeProject.title,
         properties: activeProject.properties ?? {},
+        // Deployment-wide status settings are not project-scoped:
+        // they ride along so the common settings tab and the status
+        // view see the live values under any active project.
+        statusTimeoutSeconds: portalData.settings?.statusTimeoutSeconds,
+        statusCardKeys: portalData.settings?.statusCardKeys,
       },
       projects: [activeProject],
     };
@@ -183,6 +337,7 @@ export function OuchiPortal({
   const [viewMode, setViewMode] = useState<ViewMode>("icons");
   const [manageOpen, setManageOpen] = useState(false);
   const [memoOpen, setMemoOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
   const [ipamOpen, setIpamOpen] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
   // Back to the portal top: leave any sub-view and scroll to the top.
@@ -191,8 +346,10 @@ export function OuchiPortal({
   const goHome = () => {
     setManageOpen(false);
     setMemoOpen(false);
+    setStatusOpen(false);
     setIpamOpen(false);
     setLauncherOpen(false);
+    pushViewHash("board", activeProject?.id);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -200,16 +357,22 @@ export function OuchiPortal({
     ? "manage"
     : memoOpen
       ? "memo"
-      : ipamOpen
-        ? "ipam"
-        : launcherOpen
-          ? "launcher"
-          : "board";
+      : statusOpen
+        ? "status"
+        : ipamOpen
+          ? "ipam"
+          : launcherOpen
+            ? "launcher"
+            : "board";
 
   // Sidebar navigation: exactly one view is open at a time.
-  function navigate(view: PortalNavView) {
+  // applyView only moves the view state; navigate also records the
+  // view in the URL hash. The hashchange listener below uses
+  // applyView so back / forward buttons don't push new entries.
+  function applyView(view: PortalNavView) {
     setManageOpen(view === "manage");
     setMemoOpen(view === "memo");
+    setStatusOpen(view === "status");
     setIpamOpen(view === "ipam");
     setLauncherOpen(view === "launcher");
     if (view === "manage") {
@@ -217,6 +380,49 @@ export function OuchiPortal({
     }
     setMessage(undefined);
   }
+
+  function navigate(view: PortalNavView) {
+    applyView(view);
+    pushViewHash(view, activeProject?.id);
+  }
+
+  // The status view's hidden-reports warning links here: the
+  // management view with its monitoring tab open, URL included.
+  function openMonitoringSettings() {
+    applyView("manage");
+    setManageTab("monitoring");
+    pushViewHash("manage", activeProject?.id, "monitoring");
+  }
+
+  // Open the view (and project) named by the URL hash on first
+  // load, and follow later hash changes (back / forward, manual
+  // edits, bookmarks). The project half is applied by the caller
+  // below through applyProject, declared with selectProject.
+  useEffect(() => {
+    const applyHash = () => {
+      const parsed = parseViewHash(window.location.hash);
+      if (!parsed) {
+        return;
+      }
+      applyView(parsed.view);
+      if (parsed.view === "manage" && parsed.tab) {
+        setManageTab(parsed.tab);
+      }
+      if (
+        parsed.projectId &&
+        parsed.projectId !== storedProjectIdRef.current
+      ) {
+        applyProject(parsed.projectId);
+      }
+    };
+    applyHash();
+    window.addEventListener("hashchange", applyHash);
+    return () => window.removeEventListener("hashchange", applyHash);
+    // Mount-only: applyView / applyProject read stable state
+    // setters and the project ref only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (goHomeRef) {
       goHomeRef.current = goHome;
@@ -323,17 +529,24 @@ export function OuchiPortal({
   }
 
   function openManagement() {
-    setManageTab("networks");
-    setManageOpen(true);
-    setMessage(undefined);
+    navigate("manage");
   }
 
-  function selectProject(id: string) {
+  // Switching projects switches the whole ouchi: the selection
+  // and message reset. applyProject is the state-only half (used
+  // by the hash listener); selectProject also records the project
+  // in the URL.
+  function applyProject(id: string) {
     setStoredProjectId(id);
     saveActiveProjectId(id);
     setSelectedDeviceId(undefined);
     setSelectedServiceId(undefined);
     setMessage(undefined);
+  }
+
+  function selectProject(id: string) {
+    applyProject(id);
+    pushViewHash(activeView, id);
   }
 
   function requestDeleteProject(project: PortalProject) {
@@ -349,6 +562,7 @@ export function OuchiPortal({
     // project (or to the empty state when none are left).
     setStoredProjectId(undefined);
     clearActiveProjectId();
+    replaceViewHash(activeView);
     setSelectedDeviceId(undefined);
     setSelectedServiceId(undefined);
   }
@@ -371,6 +585,7 @@ export function OuchiPortal({
         const created = await createProject(apiBaseUrl, input);
         setStoredProjectId(String(created.id));
         saveActiveProjectId(String(created.id));
+        replaceViewHash(activeView, String(created.id));
         setMessage("プロジェクトを追加しました。");
       }
       await reload();
@@ -507,6 +722,8 @@ export function OuchiPortal({
     handleExportLedger,
     handleImportLedger,
     handleSavePortalTitle,
+    handleSaveStatusTimeout,
+    handleSaveStatusCardKeys,
     handleSave,
     handleSaveRelation,
     handleRenumberDisplayOrder,
@@ -656,6 +873,29 @@ export function OuchiPortal({
     );
   }
 
+  if (canOpenManage && statusOpen) {
+    return (
+      <>
+        <section
+          aria-label={`${portalTitle || "ouchi.local"} ポータル`}
+          className={`ouchi-portal${className ? ` ${className}` : ""}`}
+        >
+        <div className="ouchi-portal-body">
+          {sidebar}
+          <StatusView
+            cardKeys={portalData.settings?.statusCardKeys ?? []}
+            data={scopedData}
+            onOpenMonitoringSettings={openMonitoringSettings}
+            status={statusResponse}
+          />
+        </div>
+        </section>
+        {dialogs}
+        {projectOverlays}
+      </>
+    );
+  }
+
   if (canOpenManage && ipamOpen) {
     return (
       <>
@@ -729,11 +969,14 @@ export function OuchiPortal({
           onExportLedger={handleExportLedger}
           onImportLedger={handleImportLedger}
           onSavePortalTitle={handleSavePortalTitle}
+          onSaveStatusTimeout={handleSaveStatusTimeout}
+          onSaveStatusCardKeys={handleSaveStatusCardKeys}
           onSaveRelationName={handleSaveRelationName}
           savingDisabled={demoMode}
           onTabChange={(tab) => {
             setManageTab(tab);
             setMessage(undefined);
+            replaceViewHash("manage", activeProject?.id, tab);
           }}
           portalTitle={portalTitle}
           warning={seedWarning ?? apiError}
@@ -895,6 +1138,7 @@ export function OuchiPortal({
         ) : viewMode === "icons" ? (
           <IconBoard
             data={scopedData}
+            deviceStatusInfo={statusLevels.byDevice}
             relationModes={relationModes}
             demoMode={isReadOnly}
             allowRemoteIcons={!isReadOnly}
@@ -904,10 +1148,12 @@ export function OuchiPortal({
             onSelectService={selectService}
             selectedDeviceId={selectedDeviceId}
             selectedServiceId={selectedServiceId}
+            serviceStatusInfo={statusLevels.byService}
           />
         ) : (
           <ListBoard
             data={scopedData}
+            deviceStatusInfo={statusLevels.byDevice}
             relationModes={relationModes}
             demoMode={isReadOnly}
             onDemoServiceClick={() => setDemoServiceNoticeOpen(true)}
