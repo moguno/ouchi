@@ -31,47 +31,80 @@ describe("StatusStore", () => {
     expect(stale.level).toBeNull();
   });
 
+  it("resolves the reporting plugin for file callbacks", () => {
+    const store = new StatusStore(
+      () => 1_000,
+      (pluginId) => (pluginId === 5 ? 8091 : null),
+    );
+    const named = store.reportDevice(7, {
+      description: "ok",
+      properties: {},
+      pluginId: 5,
+    });
+    expect(named.reporter).toEqual({ pluginId: 5, port: 8091 });
+    // A later report that names no plugin clears the reporter.
+    const cleared = store.reportDevice(7, {
+      description: "ok",
+      properties: {},
+    });
+    expect(cleared.reporter).toBeNull();
+    // Unreported entries have no reporter.
+    expect(store.deviceView(8, 0).reporter).toBeNull();
+  });
+
   it("refreshes lastModified on every report, even an unchanged one", () => {
     let now = 5_000;
     const store = new StatusStore(() => now);
     store.reportDevice(7, {
-      level: "healthy",
       description: "ok",
       properties: {},
     });
     now = 9_000;
     const view = store.reportDevice(7, {
-      level: "healthy",
       description: "ok",
       properties: {},
     });
     expect(view.lastModified).toBe(new Date(9_000).toISOString());
   });
 
-  it("keeps the reported level when timed out and clears on the next report", () => {
+  it("derives the level from the properties' alarms and keeps it when timed out", () => {
     let now = 0;
     const store = new StatusStore(() => now);
     store.reportService(3, {
-      level: "warning",
       description: "hot",
-      properties: { CPU: { type: "int", value: 92, unit: "%" } },
+      properties: {
+        CPU: {
+          type: "int",
+          value: 92,
+          unit: "%",
+          alarm: { level: "warning", message: "熱い" },
+        },
+      },
     });
     now = 61_000;
     const stale = store.serviceView(3, 60_000);
     expect(stale.timedOut).toBe(true);
+    // The derived level survives the timeout as a fact; the
+    // effective level carries the judgement.
     expect(stale.level).toBe("warning");
     expect(stale.effectiveLevel).toBe("err");
     expect(stale.properties).toEqual({
-      CPU: { type: "int", value: 92, unit: "%" },
+      CPU: {
+        type: "int",
+        value: 92,
+        unit: "%",
+        alarm: { level: "warning", message: "熱い" },
+      },
     });
 
     store.reportService(3, {
-      level: "healthy",
       description: "ok",
       properties: {},
     });
     const fresh = store.serviceView(3, 60_000);
     expect(fresh.timedOut).toBe(false);
+    // No alarms: a plain report derives healthy.
+    expect(fresh.level).toBe("healthy");
     expect(fresh.effectiveLevel).toBe("healthy");
   });
 
@@ -126,9 +159,15 @@ describe("status API", () => {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        level: "warning",
         description: "CPU 92%",
-        properties: { CPU: { type: "int", value: 92, unit: "%" } },
+        properties: {
+          CPU: {
+            type: "int",
+            value: 92,
+            unit: "%",
+            alarm: { level: "warning", message: "熱い" },
+          },
+        },
       }),
     });
     expect(put.status).toBe(200);
@@ -149,64 +188,148 @@ describe("status API", () => {
     };
     expect(status.timeoutSeconds).toBe(300);
     const service = status.services.find((item) => item.id === serviceId)!;
+    // The read level is derived from the property's alarm.
     expect(service.level).toBe("warning");
     expect(service.description).toBe("CPU 92%");
     expect(service.properties).toEqual({
-      CPU: { type: "int", value: 92, unit: "%" },
+      CPU: {
+        type: "int",
+        value: 92,
+        unit: "%",
+        alarm: { level: "warning", message: "熱い" },
+      },
     });
     expect(service.timedOut).toBe(false);
-    // The owning device never reported itself. Its own status only
-    // counts once an information-retrieval interface is configured
-    // (2026-12-05 separation): without one, the aggregation is just
-    // the service's warning.
+    // The owning device never reported itself, and services never
+    // aggregate into their device (2026-12-08): the service keeps
+    // its own warning above. The owner's summary is driven by its
+    // own channels only — its reachability (active) is expected
+    // (monitored, addressed interface) and silent since startup,
+    // so the timeout judgement makes the summary err.
     const owner = status.devices.find(
       (item) => item.id === (service as { deviceId?: number }).deviceId,
     )!;
-    expect(owner.aggregatedLevel).toBe("warning");
+    expect(owner.aggregatedLevel).toBe("err");
+    // Once reachability reports reachable, the summary follows
+    // it; the service's warning still does not leak in.
+    const activePut = await app.request(
+      `/api/devices/${owner.id}/active`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: true }),
+      },
+    );
+    expect(activePut.status).toBe(200);
+    const after = (await (await app.request("/api/status")).json()) as {
+      devices: Array<{ id: number; aggregatedLevel: string | null }>;
+    };
+    expect(
+      after.devices.find((item) => item.id === owner.id)!.aggregatedLevel,
+    ).toBe("healthy");
     void deviceId;
   });
 
-  it("round-trips the bubble message and clears it when omitted", async () => {
+  it("round-trips a property alarm and validates its shape", async () => {
     const { serviceId } = await firstIds();
-    const put = await app.request(`/api/services/${serviceId}/status`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        level: "warning",
-        description: "CPU 92%",
-        message: "熱い",
-      }),
+    const report = (properties: unknown) =>
+      app.request(`/api/services/${serviceId}/status`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: "CPU 92%", properties }),
+      });
+    const put = await report({
+      CPU: {
+        type: "int",
+        value: 92,
+        unit: "%",
+        alarm: { level: "warning", message: "熱い" },
+      },
     });
     expect(put.status).toBe(200);
-    expect((await put.json()).message).toBe("熱い");
 
     const readBack = async () => {
       const status = (await (await app.request("/api/status")).json()) as {
-        services: Array<{ id: number; message: string | null }>;
+        services: Array<{
+          id: number;
+          level: string | null;
+          properties: Record<string, { alarm?: unknown }>;
+        }>;
       };
       return status.services.find((item) => item.id === serviceId)!;
     };
-    expect((await readBack()).message).toBe("熱い");
+    expect((await readBack()).properties.CPU.alarm).toEqual({
+      level: "warning",
+      message: "熱い",
+    });
+    expect((await readBack()).level).toBe("warning");
 
-    // A report without a message clears it (full-replace semantics).
-    const cleared = await app.request(`/api/services/${serviceId}/status`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ level: "healthy", description: "ok" }),
+    // A report without the alarm clears it (full-replace
+    // semantics) and the derived level falls back to healthy.
+    const cleared = await report({
+      CPU: { type: "int", value: 40, unit: "%" },
     });
     expect(cleared.status).toBe(200);
-    expect((await readBack()).message).toBeNull();
+    expect((await readBack()).properties.CPU.alarm).toBeUndefined();
+    expect((await readBack()).level).toBe("healthy");
 
-    const badMessage = await app.request(`/api/services/${serviceId}/status`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        level: "warning",
-        description: "x",
-        message: "あ".repeat(101),
-      }),
-    });
-    expect(badMessage.status).toBe(400);
+    // Alarm levels start at warning: notice and below are not
+    // alarms, and the message obeys the 100-character cap.
+    expect(
+      (
+        await report({
+          CPU: {
+            type: "int",
+            value: 1,
+            alarm: { level: "notice", message: "x" },
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await report({
+          CPU: {
+            type: "int",
+            value: 1,
+            alarm: { level: "warning", message: "あ".repeat(101) },
+          },
+        })
+      ).status,
+    ).toBe(400);
+    // An alarm belongs to a top-level key only: inside a map's
+    // items it is rejected.
+    expect(
+      (
+        await report({
+          Disks: {
+            type: "map",
+            items: {
+              sda: {
+                type: "int",
+                value: 1,
+                alarm: { level: "err", message: "x" },
+              },
+            },
+          },
+        })
+      ).status,
+    ).toBe(400);
+    // The body's own level / message fields were abolished with
+    // the alarm redesign: they are unknown fields now.
+    const withLevel = await app.request(
+      `/api/services/${serviceId}/status`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          level: "warning",
+          description: "x",
+          message: "熱い",
+        }),
+      },
+    );
+    expect(withLevel.status).toBe(400);
   });
 
   it("excludes unmonitored services from timeout and aggregation", async () => {
@@ -234,8 +357,14 @@ describe("status API", () => {
         body: JSON.stringify(body),
       });
     await report(`/api/services/${serviceId}/status`, {
-      level: "warning",
       description: "hot",
+      properties: {
+        CPU: {
+          type: "int",
+          value: 92,
+          alarm: { level: "warning", message: "熱い" },
+        },
+      },
     });
     now += 10 * 60_000;
     // The owning device reports fresh after the service went stale.
@@ -249,12 +378,14 @@ describe("status API", () => {
     const ownerDevice = database.getDevice(ownerId)!;
     database.updateDevice(ownerId, {
       ...ownerDevice,
-      infoInterfaceId: ownerDevice.interfaces[0]?.id ?? null,
+      managementInterfaceId: ownerDevice.interfaces[0]?.id ?? null,
     });
     await report(`/api/devices/${ownerId}/status`, {
-      level: "healthy",
       description: "ok",
     });
+    // Reachability too: a silent active would win the aggregation
+    // with its timeout, masking the fresh status (2026-12-10).
+    await report(`/api/devices/${ownerId}/active`, { active: true });
 
     const status = (await (await app.request("/api/status")).json()) as {
       devices: Array<{
@@ -282,21 +413,23 @@ describe("status API", () => {
     void deviceId;
   });
 
-  it("rejects an unknown level, a missing description and a missing entity", async () => {
+  it("rejects a body level, a missing description and a missing entity", async () => {
     const { deviceId } = await firstIds();
-    const badLevel = await app.request(`/api/devices/${deviceId}/status`, {
+    // The body carries no level since the alarm redesign: the
+    // field is unknown and rejected like any other.
+    const withLevel = await app.request(`/api/devices/${deviceId}/status`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ level: "down", description: "x" }),
+      body: JSON.stringify({ level: "err", description: "x" }),
     });
-    expect(badLevel.status).toBe(400);
+    expect(withLevel.status).toBe(400);
 
     const noDescription = await app.request(
       `/api/devices/${deviceId}/status`,
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ level: "err" }),
+        body: JSON.stringify({ properties: {} }),
       },
     );
     expect(noDescription.status).toBe(400);
@@ -304,7 +437,7 @@ describe("status API", () => {
     const missing = await app.request(`/api/devices/999999/status`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ level: "err", description: "x" }),
+      body: JSON.stringify({ description: "x" }),
     });
     expect(missing.status).toBe(404);
   });
@@ -330,7 +463,7 @@ describe("status API", () => {
     await app.request(`/api/devices/${deviceId}/status`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ level: "healthy", description: "ok" }),
+      body: JSON.stringify({ description: "ok" }),
     });
     now += 61_000;
     const status = (await (await app.request("/api/status")).json()) as {
@@ -354,7 +487,6 @@ describe("status API", () => {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          level: "healthy",
           description: "ok",
           properties,
         }),
@@ -486,6 +618,63 @@ describe("status API", () => {
         })
       ).status,
     ).toBe(400);
+    // Files are callback references (2026-12-10): a name and a
+    // callback path — never the content. A plain file is
+    // type "file" with a /file/<deviceId>/<real path>; a log is
+    // its own type "logfile" with a /log/<deviceId>/<real path>,
+    // and the type and the prefix must agree. The path's device
+    // segment must name the reported device, and dot segments
+    // are not paths. The shape is the same standalone and as an
+    // array element.
+    const file = {
+      type: "logfile",
+      name: "messages",
+      path: `/log/${deviceId}/var/log/messages`,
+    };
+    expect((await put({ messages: file })).status).toBe(200);
+    expect(
+      (await put({ ログ: { type: "array", value: [file, file] } }))
+        .status,
+    ).toBe(200);
+    expect(
+      (
+        await put({
+          hosts: {
+            type: "file",
+            name: "hosts",
+            path: `/file/${deviceId}/etc/hosts`,
+          },
+        })
+      ).status,
+    ).toBe(200);
+    for (const bad of [
+      { ...file, name: "" },
+      { ...file, name: "x".repeat(101) },
+      { ...file, path: "" },
+      { ...file, path: 42 },
+      { ...file, path: "/var/log/messages" },
+      { ...file, path: `/log/${deviceId + 999}/var/log/messages` },
+      { ...file, path: `/log/${deviceId}/../etc/passwd` },
+      { ...file, content: "line one\n" },
+      // The type and the callback prefix must agree.
+      {
+        type: "file",
+        name: "messages",
+        path: `/log/${deviceId}/var/log/messages`,
+      },
+      {
+        type: "logfile",
+        name: "hosts",
+        path: `/file/${deviceId}/etc/hosts`,
+      },
+    ]) {
+      expect((await put({ messages: bad })).status).toBe(400);
+    }
+    // A file never sits in a map (keys there label measurements).
+    expect(
+      (await put({ ログ: { type: "map", items: { messages: file } } }))
+        .status,
+    ).toBe(400);
     // Maps: no nesting, no empty item maps, elements still typed,
     // and an items array is a form error.
     expect(
@@ -536,60 +725,56 @@ describe("status API", () => {
     ).toBe(400);
   });
 
-  it("round-trips the status card keys setting", async () => {
+  it("no longer carries the retired status card keys setting", async () => {
+    // The display profile was abolished (2026-12-10): card keys
+    // are declared by the reporter through the `important` flag.
+    // The setting is ignored on write and absent on read.
     const put = await app.request("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         title: "テスト",
-        statusCardKeys: [
-          { key: "CPU" },
-          { key: "MemFree", label: "空きメモリ" },
-        ],
+        statusCardKeys: [{ key: "CPU" }],
       }),
     });
     expect(put.status).toBe(200);
     const settings = (await (
       await app.request("/api/portal")
-    ).json()) as {
-      settings: {
-        statusCardKeys?: Array<{ key: string; label?: string }>;
-      };
-    };
-    expect(settings.settings.statusCardKeys).toEqual([
-      { key: "CPU" },
-      { key: "MemFree", label: "空きメモリ" },
-    ]);
+    ).json()) as { settings: Record<string, unknown> };
+    expect(settings.settings).not.toHaveProperty("statusCardKeys");
+  });
 
-    // Bare strings from the first version are read as key-only.
-    const legacy = await app.request("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: "テスト",
-        statusCardKeys: ["CPU", "MemFree"],
-      }),
+  it("accepts the important flag on properties and rejects non-boolean values", async () => {
+    const { deviceId } = await firstIds();
+    const put = (properties: unknown) =>
+      app.request(`/api/devices/${deviceId}/status`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: "ok",
+          properties,
+        }),
+      });
+    const ok = await put({
+      CPU: { type: "double", value: 12.5, important: true },
+      Disks: {
+        type: "map",
+        important: true,
+        items: { "/": { type: "range-double", current: 40, max: 100 } },
+      },
     });
-    expect(legacy.status).toBe(200);
-    const legacySettings = (await (
-      await app.request("/api/portal")
-    ).json()) as {
-      settings: {
-        statusCardKeys?: Array<{ key: string; label?: string }>;
-      };
+    expect(ok.status).toBe(200);
+    const status = (await (await app.request("/api/status")).json()) as {
+      devices: Array<{
+        id: number;
+        properties: Record<string, { important?: boolean }>;
+      }>;
     };
-    expect(legacySettings.settings.statusCardKeys).toEqual([
-      { key: "CPU" },
-      { key: "MemFree" },
-    ]);
-
-    const bad = await app.request("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: "テスト",
-        statusCardKeys: [{ key: "CPU" }, { key: "CPU" }],
-      }),
+    const device = status.devices.find((item) => item.id === deviceId)!;
+    expect(device.properties.CPU.important).toBe(true);
+    expect(device.properties.Disks.important).toBe(true);
+    const bad = await put({
+      CPU: { type: "double", value: 12.5, important: "yes" },
     });
     expect(bad.status).toBe(400);
   });
@@ -615,13 +800,11 @@ describe("status API", () => {
       return res.json();
     };
 
-    // Enable reachability monitoring on the interface, monitoring
-    // on the first service, and point the device's information-
-    // retrieval interface at the interface.
-    await putJson(`/api/interfaces/${iface.id}`, {
-      ...iface,
-      monitorEnabled: true,
-    });
+    // Enable monitoring on the first service, and point the
+    // device's information-retrieval interface at the interface.
+    // (Reachability needs no per-interface setup since 2026-12-10:
+    // it is device-level — a monitored device with an addressed
+    // interface is a target.)
     const service = portal.services[0];
     await putJson(`/api/services/${service.id}`, {
       ...service,
@@ -629,7 +812,7 @@ describe("status API", () => {
     });
     await putJson(`/api/devices/${device.id}`, {
       ...device,
-      infoInterfaceId: iface.id,
+      managementInterfaceId: iface.id,
     });
 
     const targets = (await (
@@ -642,19 +825,28 @@ describe("status API", () => {
       services: Array<{ id: number; url: string }>;
       info: Array<{ deviceId: number; ip: string }>;
     };
-    expect(targets.version).toBe(1);
+    expect(targets.version).toBe(4);
     expect(targets.timeoutSeconds).toBe(300);
-    expect(targets.report.interfaceMonitoring).toBe(
-      "PUT /api/interfaces/{id}/monitoring",
+    expect(targets.report.deviceActive).toBe(
+      "PUT /api/devices/{id}/active",
     );
-    expect(targets.reachability).toEqual([
+    // One reachability entry per device, addressed at the
+    // management interface's IP when one is designated.
+    const ownReach = targets.reachability.filter(
+      (item) => item.deviceId === device.id,
+    );
+    expect(ownReach).toEqual([
       expect.objectContaining({ deviceId: device.id, ip: iface.ip }),
     ]);
+    expect(
+      new Set(targets.reachability.map((item) => item.deviceId)).size,
+    ).toBe(targets.reachability.length);
     expect(targets.services).toHaveLength(1);
     expect(targets.services[0].id).toBe(service.id);
     expect(targets.services[0].url).toContain(String(iface.ip));
-    // ouchi hands over only the IP address: no URL, no port, no
-    // path — fetching is the checker's business.
+    // ouchi hands over the IP address (no URL, no path —
+    // fetching is the checker's business). This device has no
+    // designated SSH port, so none rides along either.
     expect(targets.info).toEqual([
       {
         deviceId: device.id,
@@ -667,8 +859,8 @@ describe("status API", () => {
 
     // The info reference survives a YAML export/import round trip
     // (interface ids are remapped, the IP follows).
-    const yaml = await (await app.request("/api/export")).text();
-    expect(yaml).toContain("infoInterface:");
+    const yaml = await (await app.request("/api/export?project=1")).text();
+    expect(yaml).toContain("managementInterface:");
     const imported = await app.request("/api/import", {
       method: "POST",
       headers: { "Content-Type": "text/yaml" },
@@ -680,9 +872,174 @@ describe("status API", () => {
     ).json()) as typeof targets;
     expect(after.info).toHaveLength(1);
     expect(after.info[0].ip).toBe(iface.ip);
+
+    // A designated SSH port rides along in info (2026-12-09);
+    // the login user does not — checkers connect with their own
+    // monitoring account. (The import above remapped the ids, so
+    // re-read the current device first.)
+    const current = (await (
+      await app.request(`/api/devices/${after.info[0].deviceId}`)
+    ).json()) as Record<string, unknown>;
+    await putJson(`/api/devices/${after.info[0].deviceId}`, {
+      ...current,
+      sshUser: "someone",
+      sshPort: 2222,
+    });
+    const withPort = (await (
+      await app.request("/api/monitoring/targets")
+    ).json()) as typeof targets;
+    expect(withPort.info).toHaveLength(1);
+    expect(
+      (withPort.info[0] as Record<string, unknown>).sshPort,
+    ).toBe(2222);
+    expect(withPort.info[0]).not.toHaveProperty("sshUser");
   });
 
-  it("keeps interface monitoring separate from device status", async () => {
+  it("stores the connect-menu switches and round-trips them through YAML", async () => {
+    const portal = (await (await app.request("/api/portal")).json()) as {
+      devices: Array<Record<string, unknown>>;
+    };
+    const device = portal.devices[0];
+    // Defaults: SSH offered, no admin web UI.
+    expect(device.sshEnabled).toBe(true);
+    expect(device.sftpEnabled).toBe(true);
+    expect(device.monitorEnabled).toBe(true);
+    expect(device.adminWebEnabled).toBe(false);
+    expect(device.adminWebScheme).toBeNull();
+    expect(device.adminWebPort).toBeNull();
+
+    const putJson = async (url: string, body: unknown) => {
+      const res = await app.request(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+      return res.json() as Promise<Record<string, unknown>>;
+    };
+    const updated = await putJson(`/api/devices/${device.id}`, {
+      ...device,
+      sshEnabled: false,
+      sftpEnabled: false,
+      monitorEnabled: false,
+      adminWebEnabled: true,
+      adminWebScheme: "https",
+      adminWebPort: 8443,
+    });
+    expect(updated.sshEnabled).toBe(false);
+    expect(updated.sftpEnabled).toBe(false);
+    expect(updated.monitorEnabled).toBe(false);
+    expect(updated.adminWebEnabled).toBe(true);
+    expect(updated.adminWebScheme).toBe("https");
+    expect(updated.adminWebPort).toBe(8443);
+
+    // An invalid admin web scheme is rejected.
+    const rejected = await app.request(`/api/devices/${device.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...device, adminWebScheme: "ftp" }),
+    });
+    expect(rejected.status).toBe(400);
+
+    // The switches ride the ledger (emitted only when they
+    // differ from the defaults) and survive the round trip.
+    const yaml = await (await app.request("/api/export?project=1")).text();
+    expect(yaml).toContain("sshEnabled: false");
+    expect(yaml).toContain("sftpEnabled: false");
+    expect(yaml).toContain("monitorEnabled: false");
+    expect(yaml).toContain("adminWebEnabled: true");
+    expect(yaml).toContain('adminWebScheme: "https"');
+    expect(yaml).toContain("adminWebPort: 8443");
+    const imported = await app.request("/api/import", {
+      method: "POST",
+      headers: { "Content-Type": "text/yaml" },
+      body: yaml,
+    });
+    expect(imported.status).toBe(200);
+    const after = (await (await app.request("/api/portal")).json()) as {
+      devices: Array<Record<string, unknown>>;
+    };
+    const roundTripped = after.devices.find(
+      (item) => item.hostname === device.hostname,
+    )!;
+    expect(roundTripped.sshEnabled).toBe(false);
+    expect(roundTripped.sftpEnabled).toBe(false);
+    expect(roundTripped.monitorEnabled).toBe(false);
+    expect(roundTripped.adminWebEnabled).toBe(true);
+    expect(roundTripped.adminWebScheme).toBe("https");
+    expect(roundTripped.adminWebPort).toBe(8443);
+
+    // A /18 document (no switch keys at all) still imports,
+    // with the devices sitting at the defaults.
+    const legacyYaml = yaml
+      .replace("ouchi-ledger/21", "ouchi-ledger/18")
+      .replace(/^.*(sshEnabled|sftpEnabled|monitorEnabled|adminWeb).*$/gm, "");
+    const legacyImported = await app.request("/api/import", {
+      method: "POST",
+      headers: { "Content-Type": "text/yaml" },
+      body: legacyYaml,
+    });
+    expect(legacyImported.status).toBe(200);
+    const legacyAfter = (await (
+      await app.request("/api/portal")
+    ).json()) as { devices: Array<Record<string, unknown>> };
+    const legacyDevice = legacyAfter.devices.find(
+      (item) => item.hostname === device.hostname,
+    )!;
+    expect(legacyDevice.sshEnabled).toBe(true);
+    expect(legacyDevice.sftpEnabled).toBe(true);
+    expect(legacyDevice.monitorEnabled).toBe(true);
+    expect(legacyDevice.adminWebEnabled).toBe(false);
+  });
+
+  it("excludes a monitoring-off device from targets and status judgement", async () => {
+    const portal = (await (await app.request("/api/portal")).json()) as {
+      devices: Array<Record<string, unknown> & {
+        interfaces: Array<Record<string, unknown>>;
+      }>;
+    };
+    const device = portal.devices[0];
+    // Give the device a management interface so it would normally
+    // appear in every target list, then switch its monitoring off.
+    const iface = device.interfaces[0];
+    await app.request(`/api/devices/${device.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...device,
+        managementInterfaceId: iface.id,
+        monitorEnabled: false,
+      }),
+    });
+    const targets = (await (
+      await app.request("/api/monitoring/targets")
+    ).json()) as {
+      reachability: Array<{ deviceId: number }>;
+      info: Array<{ deviceId: number }>;
+      services: Array<{ deviceId: number | null }>;
+    };
+    expect(
+      targets.reachability.some((item) => item.deviceId === device.id),
+    ).toBe(false);
+    expect(targets.info.some((item) => item.deviceId === device.id)).toBe(
+      false,
+    );
+    const status = (await (await app.request("/api/status")).json()) as {
+      devices: Array<Record<string, unknown>>;
+    };
+    const deviceView = status.devices.find((item) => item.id === device.id)!;
+    expect(deviceView.monitorEnabled).toBe(false);
+    expect(deviceView.statusExpected).toBe(false);
+    expect(deviceView.timedOut).toBe(false);
+    // Reachability is out of the judgement too: not expected, no
+    // timeout, and no aggregation.
+    expect(deviceView.activeExpected).toBe(false);
+    const active = deviceView.active as { timedOut: boolean };
+    expect(active.timedOut).toBe(false);
+    expect(deviceView.aggregatedLevel).toBeNull();
+  });
+
+  it("keeps device active separate from device status", async () => {
     const portal = (await (await app.request("/api/portal")).json()) as {
       devices: Array<Record<string, unknown> & {
         interfaces: Array<Record<string, unknown>>;
@@ -704,35 +1061,55 @@ describe("status API", () => {
       return res.json();
     };
 
-    await putJson(`/api/interfaces/${iface.id}`, {
-      ...iface,
-      monitorEnabled: true,
+    // Designate the management interface so a device status is
+    // expected as well — both channels then take part.
+    await putJson(`/api/devices/${device.id}`, {
+      ...device,
+      managementInterfaceId: iface.id,
     });
 
-    // A monitoring report carrying properties is rejected: the two
-    // payloads never mix.
+    // An active report carrying properties is rejected: the two
+    // payloads never mix. The pre-simplification level /
+    // description shape is rejected too — the payload is the
+    // boolean and the optional message only (2026-12-10).
     await putJson(
-      `/api/interfaces/${iface.id}/monitoring`,
+      `/api/devices/${device.id}/active`,
       {
-        level: "healthy",
-        description: "ping ok",
+        active: true,
         properties: { CPU: { type: "double", value: 1 } },
       },
       400,
     );
-    // Unknown interface 404s.
     await putJson(
-      "/api/interfaces/999999/monitoring",
+      `/api/devices/${device.id}/active`,
+      { level: "healthy", description: "ping ok" },
+      400,
+    );
+    // A non-boolean active is rejected.
+    await putJson(
+      `/api/devices/${device.id}/active`,
+      { active: "yes" },
+      400,
+    );
+    // Unknown device 404s.
+    await putJson(
+      "/api/devices/999999/active",
+      { active: true },
+      404,
+    );
+    // The retired per-interface monitoring endpoint is gone.
+    await putJson(
+      `/api/interfaces/${iface.id}/monitoring`,
       { level: "healthy", description: "ping ok" },
       404,
     );
 
-    const reported = (await putJson(
-      `/api/interfaces/${iface.id}/monitoring`,
-      { level: "err", description: "ping timeout", message: "到達不可" },
-    )) as { level: string; properties: Record<string, unknown> };
-    expect(reported.level).toBe("err");
-    expect(reported.properties).toEqual({});
+    const reported = (await putJson(`/api/devices/${device.id}/active`, {
+      active: false,
+      message: "ping 応答なし",
+    })) as { active: boolean; message: string | null };
+    expect(reported.active).toBe(false);
+    expect(reported.message).toBe("ping 応答なし");
 
     const status = (await (
       await app.request("/api/status")
@@ -740,32 +1117,56 @@ describe("status API", () => {
       devices: Array<{
         id: number;
         statusExpected: boolean;
+        activeExpected: boolean;
         aggregatedLevel: string | null;
-      }>;
-      interfaces: Array<{
-        id: number;
-        deviceId: number;
-        monitorEnabled: boolean;
-        level: string | null;
-        effectiveLevel: string | null;
+        active: {
+          active: boolean | null;
+          effectiveLevel: string | null;
+        } | null;
       }>;
     };
-    const ifaceView = status.interfaces.find(
-      (entry) => entry.id === iface.id,
-    );
-    expect(ifaceView).toMatchObject({
-      deviceId: device.id,
-      monitorEnabled: true,
-      level: "err",
-      effectiveLevel: "err",
-    });
-    // The reachability failure aggregates onto the device even
-    // though no device status is expected for it.
     const deviceView = status.devices.find(
       (entry) => entry.id === device.id,
-    );
-    expect(deviceView?.statusExpected).toBe(false);
-    expect(deviceView?.aggregatedLevel).toBe("err");
+    )!;
+    expect(deviceView.active).toMatchObject({
+      active: false,
+      effectiveLevel: "err",
+    });
+    // The reachability failure aggregates onto the device, and
+    // the response carries no per-interface entries anymore.
+    expect(deviceView.statusExpected).toBe(true);
+    expect(deviceView.activeExpected).toBe(true);
+    expect(deviceView.aggregatedLevel).toBe("err");
+    const raw = (await (await app.request("/api/status")).json()) as Record<
+      string,
+      unknown
+    >;
+    expect(raw).not.toHaveProperty("interfaces");
+
+    // The summary level is a plain worst-of across the channels
+    // (2026-12-10 alarm redesign): a crit alarm outranks the
+    // reachability err here. Which source the portal's bubble
+    // leads with is a separate presentation order — timeouts,
+    // then reachability, then alarms — not the summary level.
+    await putJson(`/api/devices/${device.id}/status`, {
+      description: "very bad metrics",
+      properties: {
+        CPU: {
+          type: "int",
+          value: 99,
+          alarm: { level: "crit", message: "CPU 99%" },
+        },
+      },
+    });
+    const contested = (await (
+      await app.request("/api/status")
+    ).json()) as {
+      devices: Array<{ id: number; aggregatedLevel: string | null }>;
+    };
+    expect(
+      contested.devices.find((entry) => entry.id === device.id)
+        ?.aggregatedLevel,
+    ).toBe("crit");
   });
 
   it("does not leak status into the ledger export", async () => {
@@ -774,15 +1175,21 @@ describe("status API", () => {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        level: "emerg",
         description: "should stay runtime-only",
+        properties: {
+          CPU: {
+            type: "int",
+            value: 100,
+            alarm: { level: "emerg", message: "should stay runtime-only" },
+          },
+        },
       }),
     });
-    const exported = await (await app.request("/api/export")).text();
+    const exported = await (await app.request("/api/export?project=1")).text();
     expect(exported).not.toContain("should stay runtime-only");
   });
 
-  it("accepts a device spec and reads it back without touching the status judgement", async () => {
+  it("accepts device attribute reports per resource and reads them back without touching the status judgement", async () => {
     const { deviceId } = await firstIds();
     const putSpec = (body: unknown) =>
       app.request(`/api/devices/${deviceId}/spec`, {
@@ -810,11 +1217,16 @@ describe("status API", () => {
     });
     expect(view.lastModified).toBe(new Date(now).toISOString());
 
-    // A later report replaces the properties wholesale and
-    // refreshes the received time.
+    // A later report replaces the resource wholesale and
+    // refreshes the received time. Naming facts (the former
+    // identity) ride in spec as ordinary keys.
     now += 60_000;
     const replaced = await putSpec({
-      properties: { OS: { type: "long-string", value: "Debian 14" } },
+      properties: {
+        OS: { type: "long-string", value: "Debian 14" },
+        Machine: { type: "string", value: "qemu-test-machine" },
+        Hostname: { type: "string", value: "sandbox-identity-host" },
+      },
     });
     expect(replaced.status).toBe(200);
 
@@ -830,67 +1242,161 @@ describe("status API", () => {
       }>;
     };
     const device = status.devices.find((item) => item.id === deviceId)!;
-    // The spec rides along on the device entry, but the status
-    // side is untouched: no level, no properties, no judgement.
+    // The attributes ride along on the device entry, but the
+    // status side is untouched: no level, no properties, no
+    // judgement. There is no separate identity field anymore.
     expect(device.spec).toEqual({
-      properties: { OS: { type: "long-string", value: "Debian 14" } },
+      properties: {
+        OS: { type: "long-string", value: "Debian 14" },
+        Machine: { type: "string", value: "qemu-test-machine" },
+        Hostname: { type: "string", value: "sandbox-identity-host" },
+      },
       lastModified: new Date(now).toISOString(),
     });
+    expect(device).not.toHaveProperty("identity");
     expect(device.level).toBeNull();
     expect(device.properties).toEqual({});
 
-    // Devices that never reported a spec read back null.
+    // Devices that never reported read back null.
     const other = status.devices.find((item) => item.id !== deviceId)!;
     expect(other.spec).toBeNull();
 
-    // The spec is runtime-only state: it never reaches the ledger.
-    const exported = await (await app.request("/api/export")).text();
+    // Attributes are runtime-only state: they never reach the
+    // ledger.
+    const exported = await (await app.request("/api/export?project=1")).text();
     expect(exported).not.toContain("Debian 14");
+    expect(exported).not.toContain("sandbox-identity-host");
   });
 
-  it("rejects status fields and invalid properties in a spec", async () => {
+  it("retires the file resource and records the reporting plugin for callbacks", async () => {
     const { deviceId } = await firstIds();
-    const putSpec = (url: string, body: unknown) =>
+    // The /file resource is gone (2026-12-10 callback form):
+    // file contents are fetched from the reporting plugin.
+    const retired = await app.request(`/api/devices/${deviceId}/file`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ properties: {} }),
+    });
+    expect(retired.status).toBe(404);
+
+    const putStatus = (body: unknown) =>
+      app.request(`/api/devices/${deviceId}/status`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const file = {
+      type: "logfile",
+      name: "messages",
+      path: `/log/${deviceId}/var/log/messages`,
+    };
+    // An unregistered pluginId is a 400; a report that names no
+    // plugin is fine but its files cannot be called back.
+    expect(
+      (
+        await putStatus({
+          description: "ok",
+          pluginId: 999999,
+          properties: { Logs: { type: "array", value: [file] } },
+        })
+      ).status,
+    ).toBe(400);
+
+    const registered = await app.request("/api/plugins", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ slotUrl: "http://checker.invalid:8091" }),
+    });
+    const pluginId = ((await registered.json()) as { plugin: { id: number } })
+      .plugin.id;
+    const put = await putStatus({
+      description: "ok",
+      pluginId,
+      properties: { Logs: { type: "array", value: [file] } },
+    });
+    expect(put.status).toBe(200);
+
+    // The entry records the reporter: the plugin's id and the
+    // port it announced at join (none here, so null — the
+    // portal cannot fetch until the plugin announces one).
+    const status = (await (await app.request("/api/status")).json()) as {
+      devices: Array<{
+        id: number;
+        properties: Record<string, unknown>;
+        reporter: { pluginId: number; port: number | null } | null;
+      }>;
+    };
+    const device = status.devices.find((item) => item.id === deviceId)!;
+    expect(device.properties).toEqual({
+      Logs: { type: "array", value: [file] },
+    });
+    expect(device.reporter).toEqual({ pluginId, port: null });
+    expect(device).not.toHaveProperty("file");
+  });
+
+  it("rejects status fields and invalid properties in an attribute report", async () => {
+    const { deviceId } = await firstIds();
+    const putReport = (url: string, body: unknown) =>
       app.request(url, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+    const url = `/api/devices/${deviceId}/spec`;
 
-    // level / description belong to the status report, not the spec.
+    // level / description belong to the status report, not here.
     expect(
       (
-        await putSpec(`/api/devices/${deviceId}/spec`, {
+        await putReport(url, {
           level: "healthy",
           description: "mixed payload",
           properties: {},
         })
       ).status,
     ).toBe(400);
+    // The retired category field is an unknown field now.
+    expect(
+      (
+        await putReport(url, { category: "spec", properties: {} })
+      ).status,
+    ).toBe(400);
     // Properties follow the same type rules as the status payload.
     expect(
       (
-        await putSpec(`/api/devices/${deviceId}/spec`, {
+        await putReport(url, {
           properties: { Cores: { type: "int", value: 1.5 } },
         })
       ).status,
     ).toBe(400);
     // Properties are required.
-    expect(
-      (await putSpec(`/api/devices/${deviceId}/spec`, {})).status,
-    ).toBe(400);
+    expect((await putReport(url, {})).status).toBe(400);
     // Unknown devices are a 404, like the status routes.
     expect(
       (
-        await putSpec("/api/devices/999999/spec", { properties: {} })
+        await putReport("/api/devices/999999/spec", { properties: {} })
+      ).status,
+    ).toBe(404);
+    // The retired unified report endpoint no longer exists.
+    expect(
+      (
+        await putReport(`/api/devices/${deviceId}/report`, {
+          category: "spec",
+          properties: {},
+        })
       ).status,
     ).toBe(404);
   });
 
-  it("advertises the spec endpoint in the monitoring targets", async () => {
+  it("advertises the split report endpoints and version 4 in the monitoring targets", async () => {
     const targets = (await (
       await app.request("/api/monitoring/targets")
-    ).json()) as { report: Record<string, string> };
-    expect(targets.report.deviceSpec).toBe("PUT /api/devices/{id}/spec");
+    ).json()) as { version: number; report: Record<string, string> };
+    expect(targets.version).toBe(4);
+    expect(targets.report).toEqual({
+      deviceActive: "PUT /api/devices/{id}/active",
+      deviceStatus: "PUT /api/devices/{id}/status",
+      deviceSpec: "PUT /api/devices/{id}/spec",
+      serviceStatus: "PUT /api/services/{id}/status",
+    });
   });
 });

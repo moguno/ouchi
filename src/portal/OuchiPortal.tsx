@@ -39,7 +39,9 @@ import {
   updateProject,
 } from "./apiClient";
 import {
+  NO_NETWORK_KEY,
   statusBubbleMaps,
+  statusBubbleStructure,
   type StatusBubbleMaps,
   type StatusResponseView,
 } from "./statusPresentation";
@@ -80,6 +82,7 @@ const MANAGE_TABS: readonly ManageTab[] = [
   "relations",
   "settings",
   "monitoring",
+  "plugins",
   "utility",
 ];
 
@@ -180,6 +183,12 @@ import {
 } from "./types";
 import { serviceName } from "./portalPresentation";
 import { usePortalData } from "./usePortalData";
+import { NoticeSnackbars, useNotices } from "./NoticeSnackbars";
+import {
+  PluginActionDialogHost,
+  configurePluginActions,
+} from "./PluginActionMenu";
+import { configureRegistryReset } from "./registryReset";
 import {
   deleteKindLabel,
   usePortalActions,
@@ -234,15 +243,14 @@ export function OuchiPortal({
     reload,
   } = usePortalData({ seed, apiBaseUrl, yamlUrl, onDataChange });
   const portalData = loadedData ?? EMPTY_DATA;
-  // Volatile status bubbles: poll GET /api/status in API mode and
-  // keep only the level maps the boards need. Failures keep the
-  // previous snapshot; statuses never block the portal itself.
-  const [statusLevels, setStatusLevels] = useState<StatusBubbleMaps>({
-    byDevice: new Map(),
-    byService: new Map(),
-  });
-  // The full response backs the status view; the bubble maps are
-  // derived from the same snapshot.
+  // Plugin notices (commit outcomes etc.) as snackbars, API mode
+  // only; the hook lives in NoticeSnackbars.tsx.
+  const { notices, dismiss: dismissNotice } = useNotices(!demoMode);
+  // Volatile status bubbles: poll GET /api/status in API mode.
+  // Failures keep the previous snapshot; statuses never block the
+  // portal itself. The full response backs the status view; the
+  // bubble maps are derived from it (and the ledger structure)
+  // below, once the project-scoped data is known.
   const [statusResponse, setStatusResponse] =
     useState<StatusResponseView | null>(null);
   useEffect(() => {
@@ -255,7 +263,6 @@ export function OuchiPortal({
         const response = await fetchStatus(apiBaseUrl);
         if (!cancelled) {
           setStatusResponse(response);
-          setStatusLevels(statusBubbleMaps(response));
         }
       } catch {
         // Keep the previous levels on transient failures.
@@ -286,6 +293,16 @@ export function OuchiPortal({
   const activeProject =
     projects.find((project) => project.id === storedProjectId) ??
     projects[0];
+  // Plugin action surfaces (device / interface / service menus)
+  // share one store; keep it configured with the mode and the
+  // active project as they change.
+  useEffect(() => {
+    configurePluginActions({
+      enabled: !demoMode,
+      projectId: activeProject ? Number(activeProject.id) : null,
+    });
+    configureRegistryReset(!demoMode);
+  }, [demoMode, activeProject]);
   // A project is one whole ouchi and shares nothing with the
   // others: every view below works on the active project's slice.
   const scopedData: PortalDataV2 = useMemo(() => {
@@ -320,11 +337,29 @@ export function OuchiPortal({
         // they ride along so the common settings tab and the status
         // view see the live values under any active project.
         statusTimeoutSeconds: portalData.settings?.statusTimeoutSeconds,
-        statusCardKeys: portalData.settings?.statusCardKeys,
       },
       projects: [activeProject],
     };
   }, [portalData, activeProject]);
+  // Bubble maps for the boards: the tiered per-card judgement
+  // needs the ledger structure (interface → network, and each
+  // device's management interface) alongside the
+  // volatile status snapshot.
+  const statusLevels: StatusBubbleMaps = useMemo(() => {
+    if (!statusResponse) {
+      return { byDeviceNetwork: new Map(), byService: new Map() };
+    }
+    return statusBubbleMaps(
+      statusResponse,
+      statusBubbleStructure({
+        interfaces: scopedData.interfaces.map((iface) => ({
+          id: Number(iface.id),
+          deviceId: Number(iface.deviceId),
+          networkKey: iface.networkId ?? NO_NETWORK_KEY,
+        })),
+      }),
+    );
+  }, [statusResponse, scopedData]);
   const portalTitle =
     scopedData.settings?.title.trim() || DEFAULT_PORTAL_TITLE;
   // Every project deleted: the main pane goes blank (mock20) — the
@@ -384,14 +419,6 @@ export function OuchiPortal({
   function navigate(view: PortalNavView) {
     applyView(view);
     pushViewHash(view, activeProject?.id);
-  }
-
-  // The status view's hidden-reports warning links here: the
-  // management view with its monitoring tab open, URL included.
-  function openMonitoringSettings() {
-    applyView("manage");
-    setManageTab("monitoring");
-    pushViewHash("manage", activeProject?.id, "monitoring");
   }
 
   // Open the view (and project) named by the URL hash on first
@@ -723,7 +750,6 @@ export function OuchiPortal({
     handleImportLedger,
     handleSavePortalTitle,
     handleSaveStatusTimeout,
-    handleSaveStatusCardKeys,
     handleSave,
     handleSaveRelation,
     handleRenumberDisplayOrder,
@@ -749,6 +775,8 @@ export function OuchiPortal({
     setSelectedDeviceId,
     setSelectedServiceId,
   });
+
+
   function toggleSelection(deviceId: string) {
     setSelectedDeviceId((current) =>
       current === deviceId ? undefined : deviceId,
@@ -770,6 +798,7 @@ export function OuchiPortal({
   const screenReaderSummary = `${scopedData.networks.length}ネットワーク、${scopedData.devices.length}デバイス（VM ${vmCount}）、${scopedData.interfaces.length}インターフェース、${scopedData.relations.length}関係、${scopedData.services.length}サービス`;
   const dialogs = (
     <>
+      <NoticeSnackbars notices={notices} onDismiss={dismissNotice} />
       {canOpenManage && dialog && (
         <EntityDialog
           data={scopedData}
@@ -839,6 +868,7 @@ export function OuchiPortal({
 
   const projectOverlays = (
     <>
+      <PluginActionDialogHost />
       {projectDialog && (
         <ProjectDialog
           editing={projectDialog.editing}
@@ -882,12 +912,7 @@ export function OuchiPortal({
         >
         <div className="ouchi-portal-body">
           {sidebar}
-          <StatusView
-            cardKeys={portalData.settings?.statusCardKeys ?? []}
-            data={scopedData}
-            onOpenMonitoringSettings={openMonitoringSettings}
-            status={statusResponse}
-          />
+          <StatusView data={scopedData} status={statusResponse} />
         </div>
         </section>
         {dialogs}
@@ -955,6 +980,7 @@ export function OuchiPortal({
         <div className="ouchi-portal-body">
           {sidebar}
           <ManageView
+          activeProjectId={activeProject ? Number(activeProject.id) : null}
           activeTab={manageTab}
           data={scopedData}
           message={message}
@@ -970,7 +996,6 @@ export function OuchiPortal({
           onImportLedger={handleImportLedger}
           onSavePortalTitle={handleSavePortalTitle}
           onSaveStatusTimeout={handleSaveStatusTimeout}
-          onSaveStatusCardKeys={handleSaveStatusCardKeys}
           onSaveRelationName={handleSaveRelationName}
           savingDisabled={demoMode}
           onTabChange={(tab) => {
@@ -1138,7 +1163,7 @@ export function OuchiPortal({
         ) : viewMode === "icons" ? (
           <IconBoard
             data={scopedData}
-            deviceStatusInfo={statusLevels.byDevice}
+            deviceStatusInfo={statusLevels.byDeviceNetwork}
             relationModes={relationModes}
             demoMode={isReadOnly}
             allowRemoteIcons={!isReadOnly}
@@ -1153,7 +1178,7 @@ export function OuchiPortal({
         ) : (
           <ListBoard
             data={scopedData}
-            deviceStatusInfo={statusLevels.byDevice}
+            deviceStatusInfo={statusLevels.byDeviceNetwork}
             relationModes={relationModes}
             demoMode={isReadOnly}
             onDemoServiceClick={() => setDemoServiceNoticeOpen(true)}

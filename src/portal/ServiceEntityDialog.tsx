@@ -23,9 +23,12 @@ import {
   FormActions,
   FormNotice,
   PropertiesEditor,
+  RegistryPane,
   propertiesFromDrafts,
   propertyDraftsFrom,
   setIssues,
+  instructionDraftsFrom,
+  pluginPropertyEntriesFrom,
 } from "./EntityFormParts";
 import { IconPicker } from "./IconPicker";
 import { SettingsPane, SettingsTabs } from "./SettingsTabs";
@@ -135,6 +138,9 @@ export function ServiceEntityDialog({
   const [propertyDrafts, setPropertyDrafts] = useState<PropertyDraft[]>(
     () => propertyDraftsFrom(editing?.properties),
   );
+  const pluginPropertyEntries = pluginPropertyEntriesFrom(editing);
+  const [instructionDrafts, setInstructionDrafts] =
+    useState<PropertyDraft[]>(() => instructionDraftsFrom(editing));
   const [sortOrder, setSortOrder] = useState(
     editing?.sortOrder !== undefined ? String(editing.sortOrder) : "",
   );
@@ -234,6 +240,9 @@ export function ServiceEntityDialog({
       properties: normalizeProperties(
         propertiesFromDrafts(propertyDrafts),
       ),
+      instructionProperties: normalizeProperties(
+        propertiesFromDrafts(instructionDrafts),
+      ),
       interfaceId,
       scheme,
       port: Number(port),
@@ -302,6 +311,7 @@ export function ServiceEntityDialog({
           { id: "base", label: "基本" },
           { id: "launcher", label: "ランチャー" },
           { id: "memo", label: "メモ" },
+          ...(editing ? [{ id: "registry", label: "レジストリ" }] : []),
         ]}
       />
       <div className="ouchi-settings-panes">
@@ -523,6 +533,15 @@ export function ServiceEntityDialog({
         <PropertiesEditor
           drafts={propertyDrafts}
           setDrafts={setPropertyDrafts}
+        />
+      </SettingsPane>
+      <SettingsPane active={activeTab === "registry"}>
+        <RegistryPane
+          entityId={editing?.id}
+          entityType="services"
+          instructionDrafts={instructionDrafts}
+          pluginEntries={pluginPropertyEntries}
+          setInstructionDrafts={setInstructionDrafts}
         />
       </SettingsPane>
       </div>

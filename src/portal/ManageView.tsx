@@ -5,16 +5,13 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
-import type {
-  PortalDataV2,
-  PortalRelationName,
-  StatusCardKey,
-} from "./types";
+import type { PortalDataV2, PortalRelationName } from "./types";
 import { PortalApiError } from "./apiClient";
 import { validateSettingsTitle } from "./validation";
 import type { EntityKind, ManageTab } from "./managementTypes";
 import { CommonSettingsTab } from "./CommonSettingsTab";
 import { MonitoringTab } from "./MonitoringTab";
+import { PluginsTab } from "./PluginsTab";
 import { DevicesTab } from "./DevicesTab";
 import { NetworksTab } from "./NetworksTab";
 import { RelationsTab } from "./RelationsTab";
@@ -23,13 +20,13 @@ import { UtilityTab, type LedgerImportFile } from "./UtilityTab";
 
 interface ManageViewProps {
   activeTab: ManageTab;
+  activeProjectId?: number | null;
   data: PortalDataV2;
   portalTitle?: string;
   warning?: string;
   message?: string;
   onSavePortalTitle: (title: string) => Promise<void>;
   onSaveStatusTimeout: (seconds: number) => Promise<void>;
-  onSaveStatusCardKeys: (keys: StatusCardKey[]) => Promise<void>;
   onExportLedger: () => Promise<string>;
   onImportLedger: (yaml: string) => Promise<string>;
   onTabChange: (tab: ManageTab) => void;
@@ -52,18 +49,19 @@ const TAB_LABELS: Record<ManageTab, string> = {
   relations: "関係",
   settings: "共通設定",
   monitoring: "監視",
+  plugins: "プラグイン",
   utility: "ユーティリティ",
 };
 
 export function ManageView({
   activeTab,
+  activeProjectId,
   data,
   portalTitle,
   warning,
   message,
   onSavePortalTitle,
   onSaveStatusTimeout,
-  onSaveStatusCardKeys,
   onExportLedger,
   onImportLedger,
   onTabChange,
@@ -132,70 +130,6 @@ export function ManageView({
       setStatusTimeoutError(transferFailure(cause));
     } finally {
       setStatusTimeoutSaving(false);
-    }
-  }
-
-  // Status card display profile: a list of key entries, each with
-  // an optional display label. Drafts are compared and saved in
-  // normalized form (trimmed keys, empty labels dropped).
-  const statusCardKeys = data.settings?.statusCardKeys ?? [];
-  const normalizeCardKeys = (entries: StatusCardKey[]): StatusCardKey[] =>
-    entries.map((entry) => {
-      const label = entry.label?.trim();
-      return label
-        ? { key: entry.key.trim(), label }
-        : { key: entry.key.trim() };
-    });
-  const statusCardKeysSignature = JSON.stringify(
-    normalizeCardKeys(statusCardKeys),
-  );
-  const [statusCardKeysDraft, setStatusCardKeysDraft] =
-    useState<StatusCardKey[]>(statusCardKeys);
-  const [statusCardKeysSaving, setStatusCardKeysSaving] = useState(false);
-  const [statusCardKeysError, setStatusCardKeysError] = useState<string>();
-
-  useEffect(() => {
-    setStatusCardKeysDraft(statusCardKeys);
-    setStatusCardKeysError(undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusCardKeysSignature]);
-
-  const parsedStatusCardKeys = normalizeCardKeys(statusCardKeysDraft);
-  const statusCardKeysValid =
-    parsedStatusCardKeys.length <= 30 &&
-    parsedStatusCardKeys.every(
-      (entry) =>
-        entry.key !== "" &&
-        entry.key.length <= 64 &&
-        (entry.label === undefined || entry.label.length <= 64),
-    ) &&
-    new Set(parsedStatusCardKeys.map((entry) => entry.key)).size ===
-      parsedStatusCardKeys.length;
-  const statusCardKeysSaveDisabled =
-    savingDisabled ||
-    !statusCardKeysValid ||
-    JSON.stringify(parsedStatusCardKeys) === statusCardKeysSignature ||
-    statusCardKeysSaving;
-
-  async function saveStatusCardKeys(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (savingDisabled) {
-      return;
-    }
-    if (!statusCardKeysValid) {
-      setStatusCardKeysError(
-        "表示キーは重複のないキー（64文字以内）を30件まで指定してください",
-      );
-      return;
-    }
-    setStatusCardKeysSaving(true);
-    setStatusCardKeysError(undefined);
-    try {
-      await onSaveStatusCardKeys(parsedStatusCardKeys);
-    } catch (cause) {
-      setStatusCardKeysError(transferFailure(cause));
-    } finally {
-      setStatusCardKeysSaving(false);
     }
   }
 
@@ -365,14 +299,11 @@ export function ManageView({
             statusTimeoutError={statusTimeoutError}
             statusTimeoutSaveDisabled={statusTimeoutSaveDisabled}
             statusTimeoutSaving={statusTimeoutSaving}
-            onSaveStatusCardKeys={(event) => void saveStatusCardKeys(event)}
-            onStatusCardKeysDraftChange={setStatusCardKeysDraft}
-            statusCardKeysDraft={statusCardKeysDraft}
-            statusCardKeysError={statusCardKeysError}
-            statusCardKeysSaveDisabled={statusCardKeysSaveDisabled}
-            statusCardKeysSaving={statusCardKeysSaving}
             saveDisabled={savingDisabled}
           />
+        )}
+        {activeTab === "plugins" && (
+          <PluginsTab activeProjectId={activeProjectId ?? null} />
         )}
         {activeTab === "networks" && (
           <NetworksTab

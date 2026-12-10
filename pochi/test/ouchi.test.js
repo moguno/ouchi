@@ -1,25 +1,49 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeTargets, OuchiClient } from "../src/ouchi.js";
+import { normalizeTargets, parseSshPort, OuchiClient } from "../src/ouchi.js";
 
-test("normalizeTargets: ip 形式（確定設計）を通す", () => {
+test("normalizeTargets: v3 のデバイス単位 reachability を通す", () => {
   const targets = normalizeTargets({
-    version: 1,
+    version: 3,
     timeoutSeconds: 300,
     reachability: [
-      { deviceId: 1, deviceName: "host-a", interfaceId: 10, interfaceName: "eth0", ip: "192.168.0.19" },
-      { deviceId: 1, interfaceId: 11, ip: "" },
+      { deviceId: 1, deviceName: "host-a", ip: "192.168.0.19" },
+      { deviceId: 2, deviceName: "host-b", ip: "" },
+      { deviceName: "host-c", ip: "192.168.0.21" },
     ],
     info: [{ deviceId: 1, deviceName: "host-a", ip: "192.168.0.19" }],
   });
+  assert.equal(targets.version, 3);
   assert.equal(targets.reachability.length, 1);
+  assert.deepEqual(targets.reachability[0], {
+    deviceId: 1,
+    deviceName: "host-a",
+    ip: "192.168.0.19",
+  });
   assert.equal(targets.info.length, 1);
   assert.equal(targets.info[0].ip, "192.168.0.19");
 });
 
+test("normalizeTargets: 旧形式の I/F 単位 reachability はデバイス単位へ畳む", () => {
+  const targets = normalizeTargets({
+    version: 2,
+    reachability: [
+      { deviceId: 1, deviceName: "host-a", interfaceId: 10, interfaceName: "eth0", ip: "192.168.0.19" },
+      { deviceId: 1, deviceName: "host-a", interfaceId: 11, interfaceName: "eth1", ip: "192.168.0.20" },
+      { deviceId: 2, deviceName: "host-b", interfaceId: 12, interfaceName: "eth0", ip: "192.168.0.21" },
+    ],
+    info: [],
+  });
+  // 同じデバイスの複数 I/F は1件（最初の IP）へ畳まれる
+  assert.deepEqual(targets.reachability, [
+    { deviceId: 1, deviceName: "host-a", ip: "192.168.0.19" },
+    { deviceId: 2, deviceName: "host-b", ip: "192.168.0.21" },
+  ]);
+});
+
 test("normalizeTargets: 旧形式 info.url からホストを取り出す", () => {
   const targets = normalizeTargets({
-    info: [{ deviceId: 2, url: "http://192.168.0.32:9100/metrics" }],
+    info: [{ deviceId: 2, url: "http://192.168.0.32:8080/status" }],
   });
   assert.equal(targets.info[0].ip, "192.168.0.32");
 });
@@ -27,6 +51,7 @@ test("normalizeTargets: 旧形式 info.url からホストを取り出す", () =
 test("normalizeTargets: 不正な応答でも落ちない", () => {
   const empty = normalizeTargets(null);
   assert.equal(empty.timeoutSeconds, null);
+  assert.equal(empty.version, null);
   assert.deepEqual(empty.reachability, []);
   assert.deepEqual(empty.info, []);
   assert.deepEqual(normalizeTargets("x").info, []);
@@ -35,13 +60,16 @@ test("normalizeTargets: 不正な応答でも落ちない", () => {
 test("normalizeTargets: トップレベルの report テンプレートを読む", () => {
   const targets = normalizeTargets({
     report: {
-      interfaceMonitoring: "PUT /api/interfaces/{id}/monitoring",
+      deviceActive: "PUT /api/devices/{id}/active",
       deviceStatus: "PUT /api/devices/{id}/status",
+      deviceSpec: "PUT /api/devices/{id}/spec",
       serviceStatus: "PUT /api/services/{id}/status",
     },
   });
-  assert.equal(targets.reportTemplates.interfaceMonitoring, "/api/interfaces/{id}/monitoring");
+  assert.equal(targets.reportTemplates.deviceActive, "/api/devices/{id}/active");
   assert.equal(targets.reportTemplates.deviceStatus, "/api/devices/{id}/status");
+  assert.equal(targets.reportTemplates.deviceSpec, "/api/devices/{id}/spec");
+  assert.equal(targets.reportTemplates.serviceStatus, "/api/services/{id}/status");
 });
 
 test("OuchiClient: fetchTargets で得たテンプレートを報告先に使う", async () => {
@@ -68,7 +96,7 @@ test("OuchiClient: fetchTargets で得たテンプレートを報告先に使う
   assert.equal(calls[1], "http://ouchi:3000/api/v2/devices/7/status");
 });
 
-test("OuchiClient: 報告先 URL を組み立てる", async () => {
+test("OuchiClient: 報告先 URL を組み立てる（active はデバイス単位）", async () => {
   const calls = [];
   const client = new OuchiClient("http://ouchi:3000/", {
     fetchImpl: async (url, init) => {
@@ -76,21 +104,21 @@ test("OuchiClient: 報告先 URL を組み立てる", async () => {
       return { ok: true, status: 200 };
     },
   });
-  await client.reportInterfaceMonitoring({ interfaceId: 10 }, { level: "healthy" });
+  await client.reportDeviceActive({ deviceId: 10 }, { active: true });
   await client.reportDeviceStatus({ deviceId: 1 }, { level: "healthy", description: "ok" });
-  assert.equal(calls[0].url, "http://ouchi:3000/api/interfaces/10/monitoring");
+  assert.equal(calls[0].url, "http://ouchi:3000/api/devices/10/active");
   assert.equal(calls[1].url, "http://ouchi:3000/api/devices/1/status");
   assert.equal(calls[0].init.method, "PUT");
-});
-
-test("normalizeTargets: report テンプレートの deviceSpec を読む", () => {
-  const targets = normalizeTargets({
-    report: { deviceSpec: "PUT /api/devices/{id}/spec" },
+  // active のボディは {active, message?} だけ（level / description は無い）
+  assert.deepEqual(JSON.parse(calls[0].init.body), { active: true });
+  // pluginId 未設定の status 報告には pluginId を同梱しない
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    level: "healthy",
+    description: "ok",
   });
-  assert.equal(targets.reportTemplates.deviceSpec, "/api/devices/{id}/spec");
 });
 
-test("OuchiClient: reportDeviceSpec は {properties} だけを PUT する", async () => {
+test("OuchiClient: setPluginId 後は status 報告に pluginId を同梱する", async () => {
   const calls = [];
   const client = new OuchiClient("http://ouchi:3000", {
     fetchImpl: async (url, init) => {
@@ -98,15 +126,22 @@ test("OuchiClient: reportDeviceSpec は {properties} だけを PUT する", asyn
       return { ok: true, status: 200 };
     },
   });
-  await client.reportDeviceSpec({ deviceId: 3 }, { OS: { type: "long-string", value: "Debian" } });
-  assert.equal(calls[0].url, "http://ouchi:3000/api/devices/3/spec");
-  assert.equal(calls[0].init.method, "PUT");
+  client.setPluginId(2);
+  await client.reportDeviceStatus(
+    { deviceId: 1 },
+    { description: "ok", properties: {} },
+  );
   assert.deepEqual(JSON.parse(calls[0].init.body), {
-    properties: { OS: { type: "long-string", value: "Debian" } },
+    description: "ok",
+    properties: {},
+    pluginId: 2,
   });
+  // 不正な ID は採用しない
+  client.setPluginId(-1);
+  assert.equal(client.pluginId, null);
 });
 
-test("OuchiClient: reportDeviceSpec は targets のテンプレートを使う", async () => {
+test("OuchiClient: reportDeviceActive は targets のテンプレートを使う", async () => {
   const calls = [];
   const client = new OuchiClient("http://ouchi:3000", {
     fetchImpl: async (url, init) => {
@@ -116,7 +151,7 @@ test("OuchiClient: reportDeviceSpec は targets のテンプレートを使う",
           ok: true,
           status: 200,
           json: async () => ({
-            report: { deviceSpec: "PUT /api/v2/devices/{id}/spec" },
+            report: { deviceActive: "PUT /api/v2/devices/{id}/active" },
             info: [],
             reachability: [],
           }),
@@ -126,6 +161,154 @@ test("OuchiClient: reportDeviceSpec は targets のテンプレートを使う",
     },
   });
   await client.fetchTargets();
-  await client.reportDeviceSpec({ deviceId: 7 }, {});
-  assert.equal(calls[1], "http://ouchi:3000/api/v2/devices/7/spec");
+  await client.reportDeviceActive({ deviceId: 7 }, { active: false, message: "ping 応答なし" });
+  assert.equal(calls[1], "http://ouchi:3000/api/v2/devices/7/active");
+});
+
+test("OuchiClient: reportDeviceSpec は {properties} だけを PUT する", async () => {
+  const calls = [];
+  const client = new OuchiClient("http://ouchi:3000", {
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      if (url.endsWith("/api/monitoring/targets")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            report: {
+              deviceSpec: "PUT /api/devices/{id}/spec",
+            },
+            info: [],
+            reachability: [],
+          }),
+        };
+      }
+      return { ok: true, status: 200 };
+    },
+  });
+  await client.fetchTargets();
+  await client.reportDeviceSpec({ deviceId: 3 }, {
+    OS: { type: "long-string", value: "Debian" },
+    Hostname: { type: "string", value: "host-a" },
+  });
+  assert.equal(calls[1].url, "http://ouchi:3000/api/devices/3/spec");
+  assert.equal(calls[1].init.method, "PUT");
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    properties: {
+      OS: { type: "long-string", value: "Debian" },
+      Hostname: { type: "string", value: "host-a" },
+    },
+  });
+});
+
+test("OuchiClient: reportDeviceSpec はテンプレートが無ければ送らず null を返す", async () => {
+  const calls = [];
+  const client = new OuchiClient("http://ouchi:3000", {
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      if (url.endsWith("/api/monitoring/targets")) {
+        return {
+          ok: true,
+          status: 200,
+          // 旧 ouchi の targets: deviceSpec テンプレートが無い
+          json: async () => ({
+            report: { deviceReport: "PUT /api/devices/{id}/report" },
+            info: [],
+            reachability: [],
+          }),
+        };
+      }
+      return { ok: true, status: 200 };
+    },
+  });
+  await client.fetchTargets();
+  const specResult = await client.reportDeviceSpec({ deviceId: 7 }, {
+    OS: { type: "long-string", value: "Debian" },
+  });
+  assert.equal(specResult, null);
+  // targets 取得以外にリクエストは飛んでいない
+  assert.equal(calls.length, 1);
+});
+
+test("OuchiClient: fetchDeviceRegistryFiles はデバイスを取得し、指示層優先で file/log のパスを解決する", async () => {
+  const calls = [];
+  const client = new OuchiClient("http://ouchi:3000", {
+    fetchImpl: async (url) => {
+      calls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 5,
+          pluginProperties: {
+            "pochi.file.files": "/plugin.log",
+            "pochi.log.files": "/plugin-tail.log",
+          },
+          instructionProperties: { "pochi.file.files": " /var/log/messages : /var/log/auth.log " },
+        }),
+      };
+    },
+  });
+  const result = await client.fetchDeviceRegistryFiles(5);
+  assert.equal(calls[0], "http://ouchi:3000/api/devices/5");
+  assert.deepEqual(result, {
+    filePaths: ["/var/log/messages", "/var/log/auth.log"],
+    logPaths: ["/plugin-tail.log"],
+  });
+  // file.files だけの取得も同じ解決を通る
+  assert.deepEqual(await client.fetchDeviceFilePaths(5), [
+    "/var/log/messages",
+    "/var/log/auth.log",
+  ]);
+});
+
+test("OuchiClient: fetchDeviceRegistryFiles はレジストリが無いデバイスでは空を返す", async () => {
+  const client = new OuchiClient("http://ouchi:3000", {
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 5, pluginProperties: {}, instructionProperties: {} }),
+    }),
+  });
+  assert.deepEqual(await client.fetchDeviceRegistryFiles(5), { filePaths: [], logPaths: [] });
+});
+
+test("OuchiClient: fetchDeviceRegistryFiles は HTTP エラーで例外にする", async () => {
+  const client = new OuchiClient("http://ouchi:3000", {
+    fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+  });
+  await assert.rejects(() => client.fetchDeviceRegistryFiles(5), /HTTP 404/);
+});
+
+test("parseSshPort: 1〜65535 の整数だけを通し、それ以外は null（未指定）に倒す", () => {
+  assert.equal(parseSshPort(22), 22);
+  assert.equal(parseSshPort(2222), 2222);
+  assert.equal(parseSshPort(1), 1);
+  assert.equal(parseSshPort(65535), 65535);
+  assert.equal(parseSshPort(undefined), null);
+  assert.equal(parseSshPort(null), null);
+  assert.equal(parseSshPort("2222"), null);
+  assert.equal(parseSshPort(0), null);
+  assert.equal(parseSshPort(65536), null);
+  assert.equal(parseSshPort(-22), null);
+  assert.equal(parseSshPort(22.5), null);
+  assert.equal(parseSshPort(NaN), null);
+});
+
+test("normalizeTargets: info の sshPort を取り込み、不正値は未指定に倒す", () => {
+  const targets = normalizeTargets({
+    info: [
+      { deviceId: 1, deviceName: "host-a", ip: "192.168.0.19", sshPort: 2222 },
+      { deviceId: 2, deviceName: "host-b", ip: "192.168.0.20" },
+      { deviceId: 3, deviceName: "host-c", ip: "192.168.0.21", sshPort: "2222" },
+      { deviceId: 4, deviceName: "host-d", ip: "192.168.0.22", sshPort: 0 },
+      { deviceId: 5, deviceName: "host-e", ip: "192.168.0.23", sshPort: 70000 },
+    ],
+  });
+  assert.equal(targets.info.length, 5);
+  assert.equal(targets.info[0].sshPort, 2222);
+  assert.equal(targets.info[1].sshPort, null);
+  assert.equal(targets.info[2].sshPort, null);
+  assert.equal(targets.info[3].sshPort, null);
+  assert.equal(targets.info[4].sshPort, null);
 });

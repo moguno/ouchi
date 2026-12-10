@@ -42,7 +42,6 @@ import type {
   PortalRelation,
   PortalRelationName,
   PortalService,
-  StatusCardKey,
 } from "./types";
 import type { EntityKind } from "./managementTypes";
 import { fetchDemoLedgerYaml } from "./yamlDataSource";
@@ -259,23 +258,6 @@ export function usePortalActions(deps: PortalActionsDeps) {
       setMessage("ステータスのタイムアウトを保存しました。");
     }
 
-    async function handleSaveStatusCardKeys(
-      statusCardKeys: StatusCardKey[],
-    ) {
-      if (demoMode) {
-        return;
-      }
-      // Same deployment-wide settings row as the timeout: the status
-      // view's display profile (which property keys the device cards
-      // show, in order).
-      await updateSettings(apiBaseUrl, {
-        title: portalData.settings?.title ?? "あなたのホームラボ",
-        statusCardKeys,
-      });
-      await reload();
-      setMessage("ステータスカードの表示キーを保存しました。");
-    }
-
     async function handleSave(kind: EntityKind, entity: PortalEntity) {
       if (demoMode) {
         return;
@@ -289,6 +271,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
             accent: network.accent,
             note: network.note || null,
             properties: network.properties ?? {},
+            instructionProperties: network.instructionProperties ?? {},
             dhcpRanges: network.dhcpRanges ?? [],
             sortOrder: network.sortOrder,
           };
@@ -334,17 +317,17 @@ export function usePortalActions(deps: PortalActionsDeps) {
           const currentInterfaces = portalData.interfaces.filter(
             (iface) => iface.deviceId === mutation.device.id,
           );
-          // The information-retrieval interface may point at an
+          // The management interface may point at an
           // interface created in this same save; the device row is
           // written first, so such a reference is resolved and
           // patched in after the interface exists.
-          const infoTarget = mutation.device.infoInterfaceId ?? null;
+          const infoTarget = mutation.device.managementInterfaceId ?? null;
           const infoTargetExists =
             infoTarget !== null &&
             currentInterfaces.some((item) => item.id === infoTarget);
           const deviceInput = toDeviceInput(mutation.device);
           if (infoTarget !== null && !infoTargetExists) {
-            deviceInput.infoInterfaceId = null;
+            deviceInput.managementInterfaceId = null;
           }
           let savedDeviceId = mutation.device.id;
           if (existing) {
@@ -389,7 +372,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
             if (resolved) {
               await updateDevice(apiBaseUrl, savedDeviceId, {
                 ...toDeviceInput(mutation.device),
-                infoInterfaceId: Number(resolved),
+                managementInterfaceId: Number(resolved),
               });
             }
           }
@@ -410,7 +393,11 @@ export function usePortalActions(deps: PortalActionsDeps) {
         return;
       }
       try {
-        const input = toRelationInput(relation, relation.properties);
+        const input = toRelationInput(
+          relation,
+          relation.properties,
+          relation.instructionProperties,
+        );
         if (
           portalData.relations.some((candidate) => candidate.id === relation.id)
         ) {
@@ -561,7 +548,6 @@ export function usePortalActions(deps: PortalActionsDeps) {
     handleImportLedger,
     handleSavePortalTitle,
     handleSaveStatusTimeout,
-    handleSaveStatusCardKeys,
     handleSave,
     handleSaveRelation,
     handleRenumberDisplayOrder,

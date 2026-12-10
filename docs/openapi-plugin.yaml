@@ -1,0 +1,346 @@
+openapi: 3.1.0
+info:
+  title: ouchi.local プラグイン API（メールスロット）
+  version: 2.0.0-rc6
+  description: |
+    ouchi.local のプラグインを作る人向けの定義。プラグイン側がサーバとなり、
+    ouchi がイベントを HTTP POST で投函する受け口（メールスロット）を記述する。
+    ouchi 本体の API（台帳・監視報告など）は docs/openapi.yaml が正であり、
+    ここには複製しない。
+
+    ## 契約の要点
+
+    - プラグインは ouchi と同じホストに同居するものだけ。リモートプラグインは不可。
+    - 登録は ouchi の管理画面でプラグインのベース URL（スキーム＋ホスト＋ポートまででよい）を登録する儀式による。イベントはベース URL の末尾に /events を付けたメールスロットへ届く。プラグインから
+      自己登録する仕組みはない。登録されたものだけが ouchi に知られる。
+    - ouchi は登録プラグインのスロットへイベントを投函する。プラグインに
+      メールスロットはあっても、ouchi 側にイベント受信用の口はない（非対称）。
+    - 配達はベストエフォート。再送はなく、欠落は許容される。欠落は tick と
+      ouchi API の取り直しで自然に癒える前提で設計すること。
+    - スロットは 1500ms 以内に応答すること。重い処理は応答を返してから裏で行う。
+    - tick（5秒ごと）が時報でありポーリングである。プラグインはタイマーを持たず、
+      自分の周期は tick を数えて作る（例: 60秒 = 12 tick）。
+    - tick の bootId が変わったら ouchi が再起動している。再度参入イベントを出し、
+      spec も送り直すこと。bootId の記録がない初回も同じ扱い。
+    - tick の連番が飛んでいたら、その間のイベントを取りこぼしている。
+      必要な状態は ouchi API から取り直すこと。
+    - 未知の type のイベントは無視すること（前方互換）。
+
+    ## プラグインが ouchi へ使う API（詳細は docs/openapi.yaml）
+
+    - GET /api/monitoring/targets（監視対象と報告テンプレートの取得）
+    - PUT /api/devices/{id}/status（デバイスステータス報告。プラグインは本体に pluginId を入れて名乗ること）
+    - PUT /api/devices/{id}/active（デバイス到達確認の報告）
+    - PUT /api/devices/{id}/spec（属性報告 spec。Machine/Hostname もここ）
+    - PUT /api/services/{id}/status（サービスステータス報告）
+    - PUT /api/plugin-properties/{entityType}/{entityId}（レジストリへの書き込み）
+    - DELETE /api/plugin-properties/{entityType}/{entityId}/{key}（自分のレジストリの掃除）
+
+    接続先のベース URL は接続イベントの apiBaseUrl で知らされる。
+
+    ## ファイルのコールバック（プラグインが応える側）
+
+    ファイルの内容は報告に乗らない。status の値は参照 {type, name, path}
+    で、通常ファイルは type: "file"、ログファイルは type: "logfile"。
+    path はコールバックパスで、接頭辞は型と一致させること
+    （file は /file/<デバイスID>/<実パス>、logfile は
+    /log/<デバイスID>/<実パス>。食い違う宣言は 400）。
+    ログ特化の扱い（末尾だけ返す等）をしているものは logfile で
+    申告すること。ポータルのビューアは logfile をテーリング表示する。
+    ポータルは表示時に、報告プラグインの join で発表されたポートへ
+    現在のホスト名で接続し、path へ取得しに行く。プラグインは:
+
+    - 自分が status で申告したパスにだけ応答すること（許可リスト方式。
+      任意ファイル読み取り口にしてはならない）
+    - 成功時は本文を text/plain で返すこと。対象が消えていれば 404
+    - ポータルとは別オリジンになるため、応答に CORS ヘッダ
+      （Access-Control-Allow-Origin: *）を付けること
+
+    ## レジストリの読み方（有効値の解決規則）
+
+    各エンティティのレジストリは2層ある。pluginProperties はプラグインが
+    専用 API で書く層、instructionProperties は利用者が書く指示キーの層で、
+    エンティティ取得 API の応答に両方が載る。有効値はキー単位で解決する:
+    同じキーが両層にある場合は instructionProperties の値が有効（指示が
+    優先される。例: プラグインが discover.autoupdate=1 と書いたキーに
+    利用者が指示層で 0 と書けば、そのプラグインは対象へ手を出さない）。
+    指示層にないキーは pluginProperties の値がそのまま有効。
+    利用者のメモ（properties）はプラグイン向けではないので読まないこと。
+servers:
+  - url: "http://ouchi-pochi:8080"
+    description: "プラグインのスロット（例: pochi）。パスはプラグインが決め、登録時にその URL が使われる"
+tags:
+  - name: メールスロット
+    description: ouchi からプラグインへのイベント投函
+paths:
+  /events:
+    post:
+      tags: [メールスロット]
+      summary: イベントの受け口（メールスロット）
+      description: |
+        ouchi がイベントを投函する。応答ボディが読まれるのは tick のときだけ
+        （プラグイン発イベントの相乗り）。それ以外のイベントへの応答ボディは
+        読まれない。失敗（非200・タイムアウト）は生死記録にのみ影響する。
+      operationId: receiveEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OutboundEvent"
+            examples:
+              connect:
+                summary: 接続イベント
+                value:
+                  type: connect
+                  apiBaseUrl: "http://ouchi-portal:3000"
+                  bootId: "121d4df4-3072-4771-80ba-832dc4742d2c"
+              tick:
+                summary: tick
+                value:
+                  type: tick
+                  tick: 42
+                  bootId: "121d4df4-3072-4771-80ba-832dc4742d2c"
+                  at: "2026-12-08T09:05:26.594Z"
+      responses:
+        "200":
+          description: 受理。tick のときはプラグイン発イベントを相乗りさせてよい
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TickResponse"
+              example:
+                events:
+                  - type: join
+                    name: pochi
+                    description: デバイスの死活監視と情報収集を行うプラグイン
+                    settings:
+                      port: 8091
+                      path: /
+components:
+  schemas:
+    OutboundEvent:
+      description: ouchi → プラグインのイベント
+      oneOf:
+        - $ref: "#/components/schemas/ConnectEvent"
+        - $ref: "#/components/schemas/TickEvent"
+        - $ref: "#/components/schemas/TargetsChangedEvent"
+        - $ref: "#/components/schemas/CommitRequestEvent"
+        - $ref: "#/components/schemas/ActionEvent"
+        - $ref: "#/components/schemas/RegistryResetEvent"
+    ActionEvent:
+      type: object
+      required: [type, actionId, requestId, projectId, params, target]
+      description: |
+        アクションイベント。利用者がポータルで、参入イベントで宣言した
+        アクションを押したときに、そのプラグインだけへ届く。
+        projectId は押した時点のアクティブプロジェクト（文脈であり、
+        パラメータではない。プロジェクトに無関係なアクションは無視してよい）。
+        target はアクションが押された対象（文脈）。宣言で targets を
+        指定したアクションでは、押された場所に応じて対象が入る。
+        targets を宣言していないアクションでは常に type=project で、
+        他の id はすべて null。対象の実在と所属は ouchi が検証済み。
+        params は宣言に照らして検証済みの値（省略分は既定値で補完済み）。
+        結果は notify イベントに requestId を写して返すこと。
+      properties:
+        type: { type: string, enum: [action] }
+        actionId: { type: string, description: 宣言したアクションの id }
+        requestId: { type: string, description: 相関 ID（結果の notify に写して返す） }
+        projectId: { type: ["integer", "null"], description: 押した時点のアクティブプロジェクト }
+        target:
+          type: object
+          required: [type, deviceId, interfaceId, serviceId]
+          description: 押された対象。その種別で使わない id は null
+          properties:
+            type: { type: string, enum: [project, device, device-management-interface, interface, service] }
+            deviceId: { type: ["integer", "null"] }
+            interfaceId: { type: ["integer", "null"], description: interface ではその I/F、device-management-interface ではデバイスの管理I/F、service ではサービスが載る I/F }
+            serviceId: { type: ["integer", "null"] }
+        params:
+          type: object
+          description: パラメータの値
+          additionalProperties: true
+    ConnectEvent:
+      type: object
+      required: [type, apiBaseUrl, bootId]
+      description: |
+        接続イベント。登録時と、管理画面からの手動送信のときにだけ届く
+        （ouchi の起動時には届かない。再起動の検知は tick の bootId で行う）。
+      properties:
+        type: { type: string, enum: [connect] }
+        apiBaseUrl:
+          type: string
+          description: ouchi API のベース URL。以後の API 呼び出しはこれを使う
+        bootId:
+          type: string
+          description: ouchi の起動 ID（プロセス起動ごとに変わる）
+        pluginId:
+          type: integer
+          description: 自分のプラグインID（登録時の採番）。status 報告の pluginId に入れて名乗る（ファイルのコールバック先解決に使う）
+    TickEvent:
+      type: object
+      required: [type, tick, bootId, at]
+      description: 時報（5秒ごと）。生死ポーリングとプラグイン発イベントの回収を兼ねる
+      properties:
+        type: { type: string, enum: [tick] }
+        tick: { type: integer, description: 連番（1始まり） }
+        bootId: { type: string, description: ouchi の起動 ID }
+        at: { type: string, description: 投函時刻（ISO 8601） }
+        pluginId:
+          type: integer
+          description: 宛先プラグイン自身のID（プラグインごとに個別配送されるため同梱できる）。connect と同じく status 報告で名乗るためのもの
+    TargetsChangedEvent:
+      type: object
+      required: [type]
+      description: 予約済み（ouchi 側に発行元はまだない）。届いたら targets を取り直すのが将来の想定
+      properties:
+        type: { type: string, enum: [targets-changed] }
+    CommitRequestEvent:
+      type: object
+      required: [type, requestId]
+      description: 予約済み（ouchi 側に発行元はまだない）。コミットは原則としてアクションの仕組みで各プラグインが自分で用意する想定に変わったため、このイベントは当面発行されない
+      properties:
+        type: { type: string, enum: [commit-request] }
+        requestId: { type: string, description: 相関 ID（結果イベントに写して返す） }
+    RegistryResetEvent:
+      type: object
+      required: [type, entityType, entityId, plugin, deleted, keys]
+      description: |
+        レジストリリセットイベント。利用者がポータルでこのプラグインの
+        リセットを行ったときに、そのプラグインだけへ届く。対象エンティティの
+        レジストリ（pluginProperties と instructionProperties の両層）から、
+        プラグイン名を先頭セグメントに持つキーが一括削除済み。
+        プラグインは必要に応じて自分の状態を取り直し、初期化に参加すること。
+      properties:
+        type: { type: string, enum: [registry-reset] }
+        entityType: { type: string, enum: [projects, networks, devices, interfaces, services, relations], description: リセットされたエンティティの種別 }
+        entityId: { type: integer, description: リセットされたエンティティの id }
+        plugin: { type: string, description: リセット対象のプラグイン名（キーの先頭セグメント） }
+        deleted: { type: integer, description: 削除されたキーの件数（両層の和集合） }
+        keys:
+          type: array
+          items: { type: string }
+          description: 削除されたキー（ソート済み）
+    TickResponse:
+      type: object
+      description: tick への応答。プラグイン発イベントを配列で相乗りさせる。イベントがなければ空でよい
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/PluginEvent"
+    PluginEvent:
+      description: プラグイン → ouchi のイベント（tick 応答に相乗り）
+      oneOf:
+        - $ref: "#/components/schemas/JoinEvent"
+        - $ref: "#/components/schemas/NotifyEvent"
+    JoinEvent:
+      type: object
+      required: [type]
+      description: |
+        参入イベント。プラグインの基本情報を ouchi に知らせる唯一の経路。
+        ouchi は全量置き換えで保存するため、省略した項目は消える（null に戻る）。
+        毎回、完全な情報を送ること。値は ouchi 側で長さ制限に合わせて切り詰められる。
+      properties:
+        type: { type: string, enum: [join] }
+        name:
+          type: string
+          maxLength: 100
+          description: プラグイン名（管理画面のカードに出る）
+        description:
+          type: string
+          maxLength: 300
+          description: 説明（管理画面のカードに出る）
+        icon:
+          type: string
+          maxLength: 200
+          description: アイコン参照（任意）
+        settings:
+          type: object
+          description: 設定画面の所在。ポータルは「今開いているホスト名＋このポート／パス」で設定画面 URL を組み立てる（プラグインのコンテナはホストのアドレスを知り得ないため）
+          properties:
+            port:
+              type: integer
+              minimum: 1
+              maximum: 65535
+              description: 設定画面のポート（ブラウザから見えるホスト側のポート）
+            path:
+              type: string
+              pattern: "^/"
+              description: 設定画面のパス（/ 始まり）
+        actions:
+          type: array
+          maxItems: 8
+          description: |
+            提供するアクションの宣言。ポータルがプラグインカードにボタン／
+            メニューとして描き、押されるとアクションイベントが届く。
+            コミットのような操作は、この仕組みで各プラグインが自分で
+            用意する（ouchi にコミット専用の口はない）。不正な宣言は
+            項目ごとに落とされる。
+          items:
+            type: object
+            required: [id, label]
+            properties:
+              id:
+                type: string
+                pattern: "^[a-z0-9][a-z0-9-]{0,31}$"
+                description: 識別子（プラグイン内で一意）
+              label: { type: string, maxLength: 30, description: ボタン／メニューの表示名 }
+              icon: { type: string, maxLength: 200 }
+              presentation:
+                type: string
+                enum: [button, menu]
+                default: button
+                description: ボタンで出すか、メニューに入れるか
+              targets:
+                type: array
+                maxItems: 5
+                description: |
+                  アクションの対象種別。複数指定でき、ポータルは対象ごとに
+                  対応する場所（デバイス詳細・ステータスカード・管理I/F・
+                  I/F 行・IP 管理・サービス詳細・ランチャー）にメニューを出す。
+                  省略時は project（従来どおりプラグインタブにだけ出る）。
+                items:
+                  type: string
+                  enum: [project, device, device-management-interface, interface, service]
+              params:
+                type: array
+                maxItems: 5
+                description: パラメータ宣言。ある場合は押下時にポータルが入力ダイアログを出す
+                items:
+                  type: object
+                  required: [name, label]
+                  properties:
+                    name: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }
+                    label: { type: string, maxLength: 30 }
+                    type: { type: string, enum: [string, number, boolean, select], default: string }
+                    default: { description: 既定値（型に一致するものだけ有効） }
+                    options:
+                      type: array
+                      maxItems: 10
+                      description: type が select のとき必須
+                      items: { type: string, maxLength: 50 }
+    NotifyEvent:
+      type: object
+      required: [type]
+      description: |
+        通知イベント。プラグイン自身の事実を ouchi に知らせる。
+        message を含むものは「お知らせ」として ouchi に貯められ、ポータルが
+        スナックバーで表示する（GET /api/notices）。message のないものは
+        表示されずに捨てられる。語彙は事実の通知に限ること
+        （宛先指定・応答要求は持ち込まない）。
+      properties:
+        type: { type: string, enum: [notify] }
+        kind:
+          type: string
+          maxLength: 64
+          description: "種別（例: commit-succeeded / commit-failed）。末尾が -failed のものは失敗として表示される"
+        requestId:
+          type: string
+          maxLength: 64
+          description: 対応するコミット依頼の requestId（コミット結果のとき）
+        message:
+          type: string
+          maxLength: 200
+          description: スナックバーに出す一言（これがあるものだけが表示される）
+      additionalProperties: true

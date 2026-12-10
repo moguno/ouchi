@@ -135,6 +135,15 @@
   border-top: 0;
 }
 
+/* Small group label inside the registry section, above the
+   instruction rows: a label only, not another heading. */
+.ouchi-manage-dialog .ouchi-registry-group-label {
+  margin: 12px 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #66727d;
+}
+
 .ouchi-manage-view-body {
   max-width: 960px;
   min-height: calc(100vh - 118px);
@@ -475,6 +484,10 @@
   flex: 1 1 180px;
 }
 
+.ouchi-manage-dialog .ouchi-form-grid > .ouchi-field-wide {
+  flex: 1 1 100%;
+}
+
 .ouchi-manage-dialog .ouchi-form-section,
 .ouchi-manage-dialog .ouchi-relation-row {
   margin-top: 14px;
@@ -557,6 +570,41 @@
   display: grid;
   grid-template-columns: 1fr 1fr auto;
   gap: 8px;
+}
+
+.ouchi-manage-dialog .ouchi-property-row--registry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f4f4f4;
+}
+
+.ouchi-manage-dialog .ouchi-plugin-property-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+/* The writer mark on a registry row: plugin-written entries
+   carry 自動； the user's instruction keys live in their own
+   editor section below, headed 指示キー. */
+.ouchi-manage-dialog .ouchi-registry-writer {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #eef1f4;
+  color: #55606a;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+
+.ouchi-manage-dialog .ouchi-plugin-property-value {
+  color: #444;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .ouchi-manage-dialog .ouchi-inline-hint {

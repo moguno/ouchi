@@ -981,20 +981,24 @@ const TOOLS: McpTool[] = [
       name: "export_ledger_yaml",
       title: "YAMLエクスポート",
       description:
-        "REST API から1プロジェクト分の台帳 YAML（ouchi-ledger/16）を取得します。" +
-        "YAML はプロジェクト単位で独立しており、project_id 省略時は先頭のプロジェクトを返します。",
-      inputSchema: objectSchema({
-        project_id: {
-          type: "integer",
-          description: "エクスポートするプロジェクトのID（省略時は先頭のプロジェクト）",
+        "REST API から1プロジェクト分の台帳 YAML（ouchi-ledger/21）を取得します。" +
+        "YAML はプロジェクト単位で独立しており、project_id の指定が必須です（2026-12-08 API是正: 省略時の暗黙デフォルトを廃止）。",
+      inputSchema: objectSchema(
+        {
+          project_id: {
+            type: "integer",
+            description: "エクスポートするプロジェクトのID（必須）",
+          },
         },
-      }),
+        ["project_id"],
+      ),
       annotations: withAnnotations("YAMLエクスポート", readAnnotations),
     },
     async (args, client) => {
-      const yaml = await client.exportYaml(
-        typeof args.project_id === "number" ? args.project_id : undefined,
-      );
+      if (typeof args.project_id !== "number") {
+        throw new Error("project_id は必須です");
+      }
+      const yaml = await client.exportYaml(args.project_id);
       return { text: yaml };
     },
   ),
@@ -1017,6 +1021,85 @@ const TOOLS: McpTool[] = [
     },
     async (args, client) => {
       const result = await client.importYaml(stringArgument(args, "yaml"));
+      return jsonResult(result, result);
+    },
+  ),
+  tool(
+    {
+      name: "set_plugin_property",
+      title: "レジストリ設定",
+      description:
+        "台帳エンティティにレジストリを書きます。レジストリは通常の作成・更新では変更できず、" +
+        "ポータルでは表示のみのメモで、プラグインが「自分のもの」という印に使います。" +
+        "同名のユーザーメモがある場合はレジストリへ昇格します。" +
+        "entity_type は projects / networks / devices / interfaces / services / relations のいずれかです。",
+      inputSchema: objectSchema(
+        {
+          entity_type: {
+            type: "string",
+            enum: [
+              "projects",
+              "networks",
+              "devices",
+              "interfaces",
+              "services",
+              "relations",
+            ],
+            description: "対象エンティティの種別",
+          },
+          entity_id: { type: "integer", description: "対象エンティティのID" },
+          key: { type: "string", description: "メモのキー" },
+          value: { type: "string", description: "メモの値（文字列、複数行可）" },
+        },
+        ["entity_type", "entity_id", "key", "value"],
+      ),
+      annotations: withAnnotations("レジストリ設定", updateAnnotations),
+    },
+    async (args, client) => {
+      const result = await client.setPluginProperty(
+        stringArgument(args, "entity_type"),
+        numberArgument(args, "entity_id"),
+        stringArgument(args, "key"),
+        stringArgument(args, "value"),
+      );
+      return jsonResult(result, result);
+    },
+  ),
+  tool(
+    {
+      name: "delete_plugin_property",
+      title: "レジストリ削除",
+      description:
+        "台帳エンティティのレジストリを消します。印が消えたエンティティは、" +
+        "付けたプラグインから見て「自分のもの」ではなくなります。" +
+        "レジストリでないキーを指定するとエラーになります。",
+      inputSchema: objectSchema(
+        {
+          entity_type: {
+            type: "string",
+            enum: [
+              "projects",
+              "networks",
+              "devices",
+              "interfaces",
+              "services",
+              "relations",
+            ],
+            description: "対象エンティティの種別",
+          },
+          entity_id: { type: "integer", description: "対象エンティティのID" },
+          key: { type: "string", description: "メモのキー" },
+        },
+        ["entity_type", "entity_id", "key"],
+      ),
+      annotations: withAnnotations("レジストリ削除", deleteAnnotations),
+    },
+    async (args, client) => {
+      const result = await client.deletePluginProperty(
+        stringArgument(args, "entity_type"),
+        numberArgument(args, "entity_id"),
+        stringArgument(args, "key"),
+      );
       return jsonResult(result, result);
     },
   )

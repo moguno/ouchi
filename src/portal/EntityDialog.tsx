@@ -5,10 +5,11 @@ import { DeviceEntityDialog } from "./DeviceEntityDialog";
 import { NetworkEntityDialog } from "./NetworkEntityDialog";
 import { ServiceEntityDialog } from "./ServiceEntityDialog";
 import type {
+  EntityFormProps,
   EntitySaveHandler,
   FirstFieldRef,
 } from "./entityDialogTypes";
-import type { PortalDataV2, PortalInterface } from "./types";
+import type { PortalDataV2, PortalDevice, PortalInterface } from "./types";
 
 export { ConfirmDialog } from "./ConfirmDialog";
 export type {

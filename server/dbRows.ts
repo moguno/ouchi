@@ -20,6 +20,8 @@ export type ProjectRow = {
   title: string;
   color: string;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
 };
 
 export type NetworkRow = {
@@ -30,6 +32,8 @@ export type NetworkRow = {
   accent: string;
   note: string | null;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
   dhcp_ranges: string;
   sort_order: number;
 };
@@ -42,11 +46,19 @@ export type DeviceRow = {
   category: PortalApiDevice["category"];
   ssh_user: string | null;
   ssh_port: number | null;
+  ssh_enabled: number;
+  sftp_enabled: number;
+  monitor_enabled: number;
+  admin_web_enabled: number;
+  admin_web_scheme: string | null;
+  admin_web_port: number | null;
   meter_enabled: number;
   note: string | null;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
   sort_order: number;
-  info_interface_id: number | null;
+  management_interface_id: number | null;
 };
 
 export type InterfaceRow = {
@@ -59,6 +71,8 @@ export type InterfaceRow = {
   mac: string | null;
   monitor_enabled: number;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
 };
 
 export type ServiceRow = {
@@ -79,6 +93,8 @@ export type ServiceRow = {
   ip: string | null;
   monitor_enabled: number;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
   sort_order: number;
 };
 
@@ -104,6 +120,8 @@ export type RelationRow = {
   port: number | null;
   protocol: PortalServiceProtocol | null;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
   color: string;
 };
 
@@ -186,6 +204,8 @@ export function toApiProject(row: ProjectRow): PortalApiProject {
     title: row.title,
     color: row.color,
     properties: parseProperties(row.properties),
+    pluginProperties: parseProperties(row.plugin_properties),
+    instructionProperties: parseProperties(row.instruction_properties),
   };
 }
 
@@ -198,6 +218,8 @@ export function toApiNetwork(row: NetworkRow): PortalApiNetwork {
     accent: row.accent,
     note: row.note,
     properties: parseProperties(row.properties),
+    pluginProperties: parseProperties(row.plugin_properties),
+    instructionProperties: parseProperties(row.instruction_properties),
     dhcpRanges: parseDhcpRanges(row.dhcp_ranges),
     sortOrder: asNumber(row.sort_order),
   };
@@ -214,6 +236,8 @@ export function toApiInterface(row: InterfaceRow): PortalApiInterface {
     mac: row.mac,
     monitorEnabled: Boolean(row.monitor_enabled),
     properties: parseProperties(row.properties),
+    pluginProperties: parseProperties(row.plugin_properties),
+    instructionProperties: parseProperties(row.instruction_properties),
   };
 }
 
@@ -221,10 +245,10 @@ export function toApiDevice(
   row: DeviceRow,
   interfaces: PortalApiInterface[],
 ): PortalApiDevice {
-  const infoInterfaceId =
-    row.info_interface_id === null
+  const managementInterfaceId =
+    row.management_interface_id === null
       ? null
-      : asNumber(row.info_interface_id);
+      : asNumber(row.management_interface_id);
   return {
     id: asNumber(row.id),
     projectId: asNumber(row.project_id),
@@ -233,11 +257,23 @@ export function toApiDevice(
     category: row.category,
     sshUser: row.ssh_user,
     sshPort: row.ssh_port === null ? null : asNumber(row.ssh_port),
+    sshEnabled: Boolean(row.ssh_enabled),
+    sftpEnabled: Boolean(row.sftp_enabled),
+    monitorEnabled: Boolean(row.monitor_enabled),
+    adminWebEnabled: Boolean(row.admin_web_enabled),
+    adminWebScheme:
+      row.admin_web_scheme === "http" || row.admin_web_scheme === "https"
+        ? row.admin_web_scheme
+        : null,
+    adminWebPort:
+      row.admin_web_port === null ? null : asNumber(row.admin_web_port),
     meterEnabled: Boolean(row.meter_enabled),
     note: row.note,
     properties: parseProperties(row.properties),
+    pluginProperties: parseProperties(row.plugin_properties),
+    instructionProperties: parseProperties(row.instruction_properties),
     sortOrder: asNumber(row.sort_order),
-    infoInterfaceId,
+    managementInterfaceId,
     interfaces,
   };
 }
@@ -258,6 +294,8 @@ export function toApiService(row: ServiceRow): PortalApiService {
     petname: row.petname ?? "",
     description: row.description,
     properties: parseProperties(row.properties),
+    pluginProperties: parseProperties(row.plugin_properties),
+    instructionProperties: parseProperties(row.instruction_properties),
     port: row.port,
     protocol: row.protocol,
     scheme: row.scheme,
@@ -298,6 +336,8 @@ export function toApiRelation(row: RelationRow): PortalApiRelation {
     port: nullableNumber(row.port),
     protocol: row.protocol,
     properties: parseProperties(row.properties),
+    pluginProperties: parseProperties(row.plugin_properties),
+    instructionProperties: parseProperties(row.instruction_properties),
     color: row.color,
     lineStart: row.line_start,
     lineEnd: row.line_end,
@@ -327,7 +367,7 @@ export const RELATION_SELECT = `
          r.from_service_id, r.to_service_id,
          fs.petname AS from_service_name,
          ts.petname AS to_service_name,
-         r.from_label, r.to_label, r.port, r.protocol, r.properties
+         r.from_label, r.to_label, r.port, r.protocol, r.properties, r.plugin_properties, r.instruction_properties
   FROM relations r
   JOIN relation_names n ON n.id = r.relation_name_id
   LEFT JOIN interfaces fi ON fi.id = r.from_interface_id

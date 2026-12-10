@@ -1,22 +1,46 @@
 # ouchi.local 技術リファレンス
 
-利用者向けの案内は [README](../README.md) を見てください。ここは構成・REST API・MCP・YAML 形式などの技術情報です（v1 時代の README から移設）。
+利用者向けの案内は [README](../README.md) を、pochi の仕様は
+[pochi の README](../pochi/README.md) を見てください。ここは構成・
+REST API・MCP・YAML 形式などの技術情報です。
 
 ## 構成
 
 - `src/portal/`: 表示・編集 UI、API クライアント、共有型・検証
 - `server/`: Hono API、SQLite リポジトリ、SPA 静的配信
 - `mcp/`: REST API 上に載る MCP サーバー、地図テキスト、MCP ツール
-- `contract-v1/`: 台帳スキーマ v0.8、シード、起動時移行、検証スクリプト
-- `docs/design-notes.md`: 表示仕様や未決事項などの設計メモ（開発者向け）
-- `data/ouchi.sqlite`: 初回起動時に生成される台帳（Git 管理外）
-- `dist/`: 埋め込み用 React ライブラリ
-- `demo-dist/`: SPA の本番ビルド
-- `server-dist/`: API サーバーの本番ビルド
-- `mcp-dist/`: MCP サーバーの本番ビルド
+- `pochi/`: 同梱の監視プログラム（[pochi の README](../pochi/README.md)）
+- `contract-v1/`: 台帳スキーマ、シード、起動時移行、検証スクリプト
+- `docs/design-notes.md`: 設計上の決定事項と未決事項（開発者向け）
+- `data/ouchi.sqlite`: 台帳 DB（Git 管理外。Docker ではボリューム内）
 
 API は `node:sqlite` を使うためネイティブ npm モジュールが不要です。
-Node.js 22.22 以降を想定しています。
+Node.js 22 以降を想定しています。
+
+## データモデル
+
+台帳の階層は **プロジェクト → ネットワーク → デバイス → サービス** です。
+
+- **プロジェクト**: ouchi 全体を切り替える単位。識別子である「名前」と
+  表示用の「タイトル」は別値で、色は作成時に名前のハッシュで決まります。
+  新規インストール時は、空のデフォルトプロジェクト（チュートリアル付き）と
+  サンプル台帳のプロジェクトができます
+- **デバイス**: 物理マシン、VM、ネットワーク機器のほか、インターフェースを
+  持たない SaaS の疑似デバイスも登録できます。種別の表示名は
+  ネットワーク機器／物理マシン／VM／SaaS です
+- **インターフェース**: デバイスの接続点。ネットワークは最大1つ、IP は
+  最大1つ（IP のないものは NULL）。関係はデバイス同士ではなく
+  インターフェース同士を結びます（サービスを端点にすることもできます）
+- **サービス**: デバイスにぶら下がる Web 画面や DB など。名前は必須で、
+  重複もできます
+- **関係**: 関係名（名前と色のカテゴリー）と、始点／終点の
+  インターフェース、両端の自由文ラベル、宛先ポート＋プロトコル
+  （tcp／udp、両方セットか両方未指定）を持ちます
+- 一意性が要るのはネットワーク名・ホスト名・関係名だけです
+- 全エンティティに自由なメモ欄（properties）があります
+
+DB の移行は起動時に自動適用されます（移行番号 033 まで）。
+旧イメージで新しい DB を開く巻き戻しは想定していません。
 
 ## 起動
 
@@ -37,43 +61,11 @@ npm run build
 npm start
 ```
 
-既定値は `http://0.0.0.0:3000`、台帳は `data/ouchi.sqlite` です。
-必要に応じて次の環境変数を指定できます。
-
 | 変数 | 既定値 |
 | --- | --- |
 | `PORT` | `3000` |
 | `HOST` | `0.0.0.0` |
 | `OUCHI_DB_PATH` | `data/ouchi.sqlite` |
-
-初回起動時は `contract-v1/schema.sql` と `contract-v1/seed.sql` から
-16デバイス・17インターフェース・9サービスの実ラボ台帳を作成します。既存 DB がある場合は
-シードを上書きしません。デバイス petname 追加前の DB は起動時に
-`contract-v1/migrations/001_add_device_petname.sql` の
-`ALTER TABLE devices ADD COLUMN petname TEXT` を一度だけ適用します。
-`properties` 追加前の DB には、デバイス用とサービス用の `ALTER TABLE` を
-それぞれ起動時に一度だけ適用し、既存行は空マップ `{}` で移行します。
-ADDENDUM-24 より前のタグ付き関係は移行004で `relation_names` と
-（関係名、始点、終点）の関係表へ変換します。補足1より前の関係表には
-移行005を適用し、始点／終点プレースホルダーを空文字で追加して
-5列の完全一致一意キーへ再構成します。移行006は関係名のラベル
-テンプレートを各関係の値で展開し、ラベルを関係側の自由文へ移します
-（関係名は名前と色だけのカテゴリーになります）。移行007は所属
-（device_networks）をインターフェースへ吸収します。各所属は eth0,
-eth1, … と名付けたインターフェースになり、所属のなかったデバイスには
-素の eth0 ができます。関係の端点は、両端が共有するネットワークの
-インターフェースへ付け替えます（定まらない場合は先頭のインターフェース）。
-インターフェースは名前を持ち、ネットワークは最大1つ、IP は最大1つ
-（スイッチのポートなど IP のないものは NULL）です。関係はデバイスでは
-なくインターフェース同士を結び、サービスはインターフェースにぶら下がります。
-移行008はインターフェースに MAC アドレス（任意、NULL可）を追加します。
-移行009はインターフェースの表示ラベルを削除します（表示箇所がなく、
-端点のメモは関係のラベルが担います）。
-移行010はネットワークのアクセント色を自由色に変え、移行011は
-デバイスの VM フラグを廃止します（カテゴリーで判別）。
-移行012は関係名に線の端点形状を追加します。始点・終点ごとに
-なし／矢印／●／■／◆ から選べます（既定は ●）。
-YAML 形式は `ouchi-ledger/9` で、旧形式からは1段ずつの変換で取り込みます。
 
 バックアップは稼働中に `sqlite3 .backup` を使ってください。
 
@@ -88,332 +80,239 @@ docker compose up -d
 
 ポータルは `http://<ホスト>:3000`、MCP は別サービスとして
 `http://<ホスト>:3333/mcp` を公開します。台帳は `ouchi-data` ボリューム
-（`/app/data`）に保存されます。API とビルド済み SPA は同一コンテナで
-動作し、プロセスは `node` ユーザーで実行されます。
+（`/app/data`）に保存されます。監視プログラム pochi は profile 付きの
+任意サービスです（`docker compose --profile pochi up -d`）。
 
-ソースからビルドする場合は `docker build -t ouchi-local-portal .` を使い、
-`compose.yaml` の `image:` を `build: .` に置き換えてください。
+## 画面とビュー
+
+ポータルはハッシュ URL で画面を切り替えます（`?project=` でプロジェクト指定）。
+
+- **地図**（ポータル）: ネットワークごとにカードとタイルが並び、関係が線で
+  描かれます。カードやタイルを選ぶと関係先だけが浮かび上がります
+- **ランチャー**: サービスへのリンク集
+- **メモ**: 全エンティティのメモをツリー表示・検索・編集
+- **ステータス**: 監視報告のカード一覧と詳細ポップアップ（後述）
+- **IPアドレス管理**: ネットワークごとのアドレス使用状況を階層マップで表示。
+  DHCP 範囲はネットワークの属性として持ち、空き計算から除きます
+- **管理**: ネットワーク／デバイス／サービス／関係の CRUD と、タブ式の
+  設定ダイアログ（共通設定／監視／ユーティリティ／プラグイン）
+
+サービスのリンク種類は なし／Web／SSH／RDP です。スキームが「なし」の
+サービスはタイル表示だけで、クリックしても遷移しません。
+
+### アイコン
+
+サービスやデバイスのアイコンは Iconify の参照（`iconify:<prefix>:<name>`）で
+持ちます。SVG 本体は同梱せず、ポータルが同梱のセルフホスト Iconify API
+（`iconify/api`）を `/iconify/*` で中継して読みます（Pages デモだけ公開 API
+を使います）。サイト全体の favicon はメインアイコンです。
+出典とライセンスは [ICON_LICENSES](../ICON_LICENSES.md) を参照してください。
+
+## 稼働ステータス（監視）
+
+ouchi 本体は「チェックする側」ではなく、外部ツールからの報告の受け口です。
+
+- 報告はメモリ内だけに保持し、DB には保存しません
+- 報告が一定時間途絶えた報告対象は「タイムアウト」として扱います
+  （既定 300 秒、管理画面の監視タブで変更可）
+- 「監視する」かどうかはインターフェースとサービスごとに選べます
+  （初期状態はオフ＝オプトイン）。オフの対象は判定から除外されます
+- ポータルのカードには最も重い状態が吹き出しで出ます
+  （異常＝赤、タイムアウト＝紫の「ステータス不明」、警告＝黄）
+- ステータスビューの詳細ポップアップは節ごとに分かれ、各節は対応する
+  報告だけを表示します（ヘルスチェック／リソース／ファイル／スペック）
+
+### 報告 API
+
+デバイスに紐づく定期監視の情報は3資源です（active／status／spec）。
+ファイルは独立資源を持たず、status の file 値が参照だけを持ち、
+内容は表示時に報告プラグインから取得します（下記）。
+
+| メソッド・パス | 役割 |
+| --- | --- |
+| `PUT /api/devices/:id/status` | デバイスの稼働系（CPU・メモリ・ディスク・温度・ファン等）を報告 |
+| `PUT /api/devices/:id/active` | デバイスの到達確認を報告（到達できたかの真偽値 `active` と任意の `message` のみ。ステータスとは別口） |
+| `PUT /api/devices/:id/spec` | デバイスの属性（構成・識別情報。Machine/Hostname もここ）を報告 |
+| `PUT /api/services/:id/status` | サービスの状態を報告 |
+| `GET /api/status` | 全対象の最新報告と集約状態 |
+| `GET /api/monitoring/targets` | 監視対象の一覧（報告先テンプレート付き、version 4） |
+
+status の本体は事実のみ（`description` と `properties`）で、レベルも
+吹き出し文も持ちません。深刻度は各プロパティに付ける `alarm`
+（`level` は warning 以上、`message` は100文字以内）で宣言します。
+`alarm` はトップレベルのキーにだけ付けられ、map 型でも要素ごとでは
+なくキー全体に付けます。読み出し時のレベルはアラーム群の最悪値から
+導出されます（アラームが無ければ healthy）。
+
+デバイスの集約レベルは status と active の実効レベルの最悪値です。
+吹き出しの優先順位は別に決まっていて、①タイムアウト（紫・固定表示、
+アラーム循環は止まる）→ ②到達不可（active）→ ③ステータスアラームの
+循環表示（3秒周期、色は最悪レベル）の順です。詳細ポップアップでは
+循環させず、全アラームを警報帯に列挙します。
+
+監視と情報取得は分離されています。到達性はデバイス単位で扱い
+（インターフェースごとの死活監視はサポートしません）、
+機器の情報は「管理インターフェース」（デバイスに1つ）経由で扱います。
+
+### 構造化プロパティ
+
+status／spec の `properties` は型明示の構造化値です。
+
+| 型 | 意味 |
+| --- | --- |
+| `string` / `long-string` | 文字列（long-string は表示時に最大2行まで折り返し）。`icon` 属性でアイコンを付けられます |
+| `int` / `double` | 数値 |
+| `range-int` / `range-double` | 上限付きの値（使用率などのゲージ表示） |
+| `timestamp` | ISO 文字列の時刻 |
+| `duration` | 秒数の期間 |
+| `file` | 報告されたファイルへの参照（`name`／`path` の複合種別で、スカラーではありません）。置けるのはトップレベルと `array` の要素だけで、`map` の値には置けません。`path` はコールバックパス（`/file/<デバイスID>/<実パス>`）で、デバイスIDは報告先と一致しなければなりません。本文は報告に乗りません。報告プラグインが status 本体の `pluginId` で名乗り、ouchi は報告ごとに報告プラグインを記録します。ポータルはビューアを開くときに、そのプラグインが join で発表したポートへ現在のホスト名で接続し、`path` の内容（text/plain、消滅時は 404）を取得します。プラグインは自分が申告したパスにだけ応答します（許可リスト方式） |
+| `logfile` | 報告されたログファイルへの参照。形は `file` と同じですが、報告側がログ特化の扱い（末尾だけを返す等）をするものを型で伝えます。`path` は `/log/<デバイスID>/<実パス>` で、型と接頭辞が食い違う宣言は 400 です。ポータルのビューアは `logfile` をテーリング表示します（開いた直後から末尾へ追従し、3秒ごとに取り直す。上スクロールかトグルで停止） |
+| `map` | ラベル付きのスカラーの集合（最大16件） |
+| `array` | ラベルなしの値の並び（最大16件） |
+
+旧来の単なる文字列値は受け付けません（HTTP 400）。
+各プロパティは任意フィールド `important`（boolean、既定 false）を
+持てます。ステータスビューでどのキーをデバイスのカードに出すかは、
+報告側が `important` を立てたキーで決まります（報告順に表示）。
+詳細ポップアップはフラグと無関係に全キーを表示します。
+
+## プラグイン基盤（メールスロット）
+
+ouchi は、同じホストに同居するプラグインとイベントで連携できます。
+ブローカーは置かず、各プラグインが持つ受け口（メールスロット）へ
+ouchi が HTTP POST でイベントを投函する方式です。
+
+- ouchi 内部のイベント API（`server/eventApi.ts`）が正で、発行と購読は
+  その口を通します。タイミング源は ouchi 内部に固定し、メールスロットへの
+  輸送（`server/plugins.ts`）と、受けたイベントへの反応は API の裏側に分離します
+- **登録は GUI の儀式**です。管理画面の「プラグイン」タブでプラグインの
+  ベース URL（スキーム＋ホスト＋ポートまででよい）を
+  登録／解除します（登録は DB に残ります、移行 033）。ouchi は登録された
+  プラグインだけを知ります。プラグインは ouchi と同じホストに同居する
+  ものだけが対象で、リモートプラグインは扱いません
+- **接続イベント**は登録時と手動送信のときだけ投函します（起動時には
+  送りません）。API ベース URL を含みます
+- **tick** は5秒ごとに投函します。ouchi の起動 ID と連番を含み、
+  プラグインは起動 ID の変化で ouchi の再起動（再接続）を判定し、
+  連番の欠けでイベントの欠落を検知できます。イベントの欠落は許容し、
+  再送や到達保証はしません
+- **プラグイン → ouchi** は非対称です。ouchi にメールスロットは設けず、
+  プラグインは今ある API（status／active／spec／targets 等）を使います。
+  プラグイン発のイベント（参入など）は、tick への HTTP 応答ボディに
+  相乗りして届きます。投函への応答で情報を返すのは、この相乗りだけです
+- **参入イベント**でプラグインが名前・説明・設定画面のポート＋パスを
+  知らせると、管理画面のカードが埋まります。設定画面へのボタンは、
+  発表されたポート＋パスから、ポータルが現在のホスト名で URL を組み立てます
+- **お知らせ（notify）**: プラグインが tick 応答に `notify` イベント
+  （kind／requestId／message）を相乗りさせると、message を含むものは
+  お知らせとしてメモリ内に貯まり（直近50件）、ポータルがスナックバーで
+  表示します
+- **アクション**: プラグインは参入イベントで、自分が提供するアクション
+  （ボタン／メニュー、パラメータ宣言つき）を宣言できます（移行 034、
+  プラグイン情報と一緒に全量置き換え）。ポータルがプラグインカードに
+  描画し、押されるとアクションイベントがそのプラグインだけへ投函
+  されます。文脈としてアクティブプロジェクトの ID が常に付き、
+  パラメータは宣言に照らして検証されます。結果は notify で戻ります。
+  コミットのような操作は、この仕組みで各プラグインが用意します
+
+管理 API:
+
+| メソッド・パス | 役割 |
+| --- | --- |
+| `GET /api/plugins` | 登録済みプラグインの一覧 |
+| `POST /api/plugins` | ベース URL を登録（重複は 409、不正な URL は 400） |
+| `DELETE /api/plugins/:id` | 登録を解除 |
+| `POST /api/plugins/:id/connect` | 接続イベントを手動で投函 |
+| `POST /api/plugins/:id/actions/:actionId` | 宣言済みアクションを発火（結果はお知らせで戻る） |
+| `GET /api/notices` | プラグインのお知らせ（`?since=<id>` で未読分のみ） |
+
+同梱の pochi がこの基盤の最初のプラグインです。
 
 ## MCP サーバー
 
-AI エージェント（Claude など）をこの MCP サーバーに接続すると、台帳の
-ネットワーク構成を「地図」として AI に渡せます。デバイスの保守時に構成を
-踏まえて手伝わせたり、自然言語でデバイスやサービスの登録・変更を任せたり
-できます。
-
-MCP は公式 `@modelcontextprotocol/sdk` 1.32.2 のサーバー／
-Streamable HTTPトランスポートを使い、既存 REST API の薄いクライアントとして
-動作します。ネットワーク／デバイス／サービス／関係のドメイン検証は
-REST 側だけにあります。MCP には認証を
+AI エージェント（Claude など）を接続すると、台帳の構成を「地図」として
+AI に渡せます。MCP は公式 `@modelcontextprotocol/sdk` のサーバー／
+Streamable HTTP トランスポートを使い、REST API の薄いクライアントとして
+動作します。ドメイン検証は REST 側だけにあります。MCP には認証を
 設けていません。**LAN 内利用だけを前提とし、ポート `3333` を WAN や
-インターネットへ公開しないでください。** ルーターのポート開放、WAN 向け
-リバースプロキシ、公開クラウドへのデプロイは禁止です。
-
-開発時は REST API を起動したまま、MCP を別プロセスで起動します。
-
-```bash
-npm run dev:api
-npm run dev:mcp
-```
-
-本番相当では次のいずれかを使います。
-
-```bash
-npm run build
-npm start
-# 別ターミナル
-npm run start:mcp
-```
-
-```bash
-docker compose up --build -d
-```
+インターネットへ公開しないでください。**
 
 | 変数 | 既定値 | 用途 |
 | --- | --- | --- |
-| `MCP_HOST` | `0.0.0.0` | LAN へ待ち受けるホスト |
+| `MCP_HOST` | `0.0.0.0` | 待ち受けるホスト |
 | `MCP_PORT` | `3333` | MCP の待受ポート |
 | `OUCHI_REST_URL` | `http://127.0.0.1:3000` | REST API のベース URL |
 
-接続先は Streamable HTTP の `http://<LAN IP>:3333/mcp` です。ステートレスな
-JSON-RPC サーバーなので、セッション ID は返しません。MCP クライアントの
-リモート MCP 設定でこの URL を指定してください。認証ヘッダーはありません。
-
-初期化の最小 HTTP リクエストは次のとおりです。
-
-```bash
-curl -sS http://192.168.0.32:3333/mcp \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  -d '{
-    "jsonrpc": "2.0",
-    "id": 1,
-    "method": "initialize",
-    "params": {
-      "protocolVersion": "2025-06-18",
-      "capabilities": {},
-      "clientInfo": {"name": "curl", "version": "1.0.0"}
-    }
-  }'
-```
-
-利用できるツールは次の系統です。
+接続先は `http://<LAN IP>:3333/mcp` です。利用できるツールは次の系統です。
 
 - 読み取り: `get_network_map`、`get_device_neighborhood`、
   `search_devices`、`search_services`、`resolve_service_url`
+  （読み取り系は任意の `projectId` フィルタを受け付けます）
 - 台帳 CRUD: `list/get/create/update/delete` の
   `network`、`device`、`interface`、`service`、`relation_name`、`relation`
 - 関係: `get_device_relations`、`create_relation`、`update_relation`、
   `delete_relation`
 - 一括転送: `export_ledger_yaml`、`import_ledger_yaml`
 
-地図テキストはネットワーク→デバイス→サービスの階層を含み、関係ごとの
-`fromLabel` / `toLabel`（空なら関係名で代替した方向ラベル）、
-関係名、色、方向を表示します。
-デバイスとサービスの `properties` も地図テキストへ全件表示します。
-`get_network_map` に `deviceId` と `depth` を渡すと、関係を双方向に
-たどった近傍ビューも同じ結果へ含めます。検索は名前、ホスト名、
-ペットネーム、IP、インターフェース、説明、URL、関係名を対象にします。
-さらにプロパティのキーと値を検索対象に含めます。
-
-書き込みツールは REST の POST/PUT/DELETE をそのまま呼びます。REST が
-HTTP 400 の `issues` を返した場合は MCP の `isError: true` と
-`structuredContent.error.body.issues` に同じ内容を返します。削除時の
-HTTP 409 も同様です。（関係名、始点、終点、始点ラベル、
-終点ラベル、ポート）の完全一致重複禁止、使用中の関係名の削除禁止、
-カテゴリ `service` の疑似デバイスが IP を持たず VM／メーターを無効にする、
-という規則も REST 側で判定されます。関係の重複判定は
-（関係名、始点インターフェース、終点インターフェース、始点ラベル、
-終点ラベル、ポート、プロトコル）の完全一致です。
-関係は宛先ポートとプロトコル（tcp／udp）を構造化フィールドで
-持てます（移行018、両方セットか両方未指定。L3 特化のため ICMP は
-対象外）。ポート違いは別関係として登録できます。
-デバイス／サービスの作成・更新ツールは `properties` を受け取ります。
+書き込みツールは REST の POST/PUT/DELETE をそのまま呼び、REST の検証エラー
+（HTTP 400 の `{error, issues}`、削除時の 409）は MCP のエラーとして同じ内容を返します。
+`export_ledger_yaml` は `project_id` が必須です。
 
 ## REST API
 
-ベースパスは `/api` です。ID は SQLite の整数 ID をそのまま返します。
-入力検証に失敗した場合は HTTP 400 と
-`{ "issues": [{ "path": "...", "message": "..." }] }` を返します。
+ベースパスは `/api` です。API の正となる定義は OpenAPI の二冊
+（[openapi.yaml](openapi.yaml) が本体 API、
+[openapi-plugin.yaml](openapi-plugin.yaml) がプラグイン向け API）で、
+この節は概要です。
+
+### API 規約（2026-12-08 是正で統一）
+
+- **エラー応答は全て `{ "error": "要約文", "issues"?: [{ "path": "...", "message": "..." }] }`** です。検証エラーは要約文＋ `issues` を返します。
+- ステータスコード: 作成・更新・削除の成功は 200（201 は使いません）。入力不正と不正な ID は 400、存在しないリソースは 404、一意性や使用中などの競合は 409。
+- **検証は二系統**です。報告系（`PUT /api/devices/:id/status`、`PUT /api/devices/:id/active`、`PUT /api/devices/:id/spec`、`PUT /api/services/:id/status`）は厳格で、定義外のトップレベルフィールドが混入すると 400 です（報告の取り違えを防ぐため）。台帳 CRUD 系は `issues` 検証で、未知フィールドは無視します。
+- `GET /api/monitoring/targets` の `report` テンプレート文字列（`"PUT /api/devices/{id}/status"` 等）は**契約として固定**です。利用者（pochi）が文字列のまま宛先解決に使うため、エンドポイントの改名は互換破壊として扱い、固定テストで守ります。
+- `GET /api/export` は `?project=<id>` が必須です（省略時の暗黙デフォルトはありません）。
+
+台帳 CRUD の中心は次のとおりです（監視系は前節）。
 
 | メソッド・パス | 役割 |
 | --- | --- |
 | `GET /api/portal` | SPA 初期表示用スナップショット |
-| `GET /api/networks` | ネットワーク一覧 |
-| `POST /api/networks` | ネットワーク作成 |
-| `PUT /api/networks/:id` | ネットワーク更新 |
-| `DELETE /api/networks/:id` | ネットワーク削除（インターフェースが残る場合は409） |
-| `GET /api/devices` | デバイス一覧（インターフェースを内包） |
-| `GET /api/devices/:id` | デバイス単体（プロパティを内包） |
-| `POST /api/devices` | デバイス作成 |
-| `PUT /api/devices/:id` | デバイス更新 |
-| `DELETE /api/devices/:id` | デバイス削除（配下のインターフェース・サービス・関係も一括削除） |
-| `GET /api/interfaces` | インターフェース一覧 |
-| `POST /api/interfaces` | インターフェース作成（名前必須、ネットワーク・IPはNULL可） |
-| `PUT /api/interfaces/:id` | インターフェース更新 |
-| `DELETE /api/interfaces/:id` | インターフェース削除（サービス・関係が残る場合は409） |
-| `GET /api/services` | サービス一覧 |
-| `GET /api/services/:id` | サービス単体（プロパティを内包） |
-| `POST /api/services` | サービス作成 |
-| `PUT /api/services/:id` | サービス更新 |
-| `DELETE /api/services/:id` | サービス削除 |
-| `GET /api/relation-names` | 関係名一覧（各要素に使用件数 `relationCount`） |
-| `GET /api/relation-names/:id` | 関係名単体 |
-| `POST /api/relation-names` | 関係名作成 |
-| `PUT /api/relation-names/:id` | 関係名更新（名前・色） |
-| `DELETE /api/relation-names/:id` | 関係名削除（使用中は409） |
-| `GET /api/relations` | 関係一覧（色つき、ラベルは関係自身の値） |
-| `GET /api/relations/:id` | 関係単体（色つき、ラベルは関係自身の値） |
-| `POST /api/relations` | 関係作成（関係名、始点I/F、終点I/F、任意の両端ラベル） |
-| `PUT /api/relations/:id` | 関係更新（5列の完全一致重複は400） |
-| `DELETE /api/relations/:id` | 関係削除 |
+| `GET/POST /api/networks`、`GET/PUT/DELETE /api/networks/:id` | ネットワーク CRUD |
+| `GET/POST /api/devices`、`GET/PUT/DELETE /api/devices/:id` | デバイス CRUD（削除は配下も一括） |
+| `GET/POST /api/interfaces`、`GET/PUT/DELETE /api/interfaces/:id` | インターフェース CRUD |
+| `GET/POST /api/services`、`GET/PUT/DELETE /api/services/:id` | サービス CRUD |
+| `GET/POST /api/relation-names`、`GET/PUT/DELETE /api/relation-names/:id` | 関係名 CRUD（使用中は削除 409） |
+| `GET/POST /api/relations`、`GET/PUT/DELETE /api/relations/:id` | 関係 CRUD |
 | `GET /api/devices/:id/relations?depth=1` | 双方向の関係トラバース |
-| `GET /api/settings` | 全体設定 |
-| `PUT /api/settings` | ポータルタイトルを保存 |
-| `GET /api/export` | 台帳一式をYAMLでダウンロード |
-| `POST /api/import` | YAMLを全件検証し、トランザクションで全置き換え |
+| `GET/PUT /api/settings` | 全体設定（タイトル、監視タイムアウト等） |
+| `GET /api/export?project=<id>` | 台帳一式を YAML でダウンロード（project 必須） |
+| `POST /api/import` | YAML を全件検証し、トランザクションで全置き換え |
 | `GET /api/health` | ヘルスチェック |
 
-`GET /api/portal` は次の表示用データを返します。
+デバイスとサービスのメモ（`properties`）はキー文字列→値文字列のマップで、
+作成・更新で指定すると全量置換、省略すると既存値を保持します。
 
-- ネットワーク: `id, name, cidr, accent, note`
-- デバイス: `id, hostname, petname, properties, category, sshUser,
-  sshPort, meterEnabled, interfaces`
-- インターフェース: `id, deviceId, name, networkId, ip, label`
-- サービス: DB列と `properties` に組み立て済みの `url` / `monitorUrl` を追加
-- 関係名: `id, name, color, relationCount`
-- 関係: `id, relationNameId, relationName, fromDeviceId, toDeviceId,
-  fromInterfaceId, toInterfaceId, fromInterfaceName, toInterfaceName,
-  fromLabel, toLabel, color`。
-  `fromLabel` / `toLabel` は関係自身が持つ自由文ラベル（空文字あり）
-- 設定: `domain, title`
+**平文の秘密情報は入力しないこと。** 値は SQLite に平文で保存され、
+ouchi は暗号化も復号も行いません。
 
-`title` はポータル左上に表示する名称です。空文字・改行・100文字超は
-HTTP 400 で拒否し、DB を変更しません。
+## YAML エクスポート／インポート
 
-### 関係ラベル
+形式は `ouchi-ledger/21` です。参照は主キー ID で持ち、インポート時に
+新しい ID へ再マッピングします（プロジェクトだけはヘッダーの名前で
+識別します）。旧形式は段階変換で取り込めます。
 
-始点／終点ラベルは関係ごとに持つ自由文です。関係名は名前と色だけの
-カテゴリーで、ラベルの定義は持ちません。
+`POST /api/import` は YAML 全体の形式、入力検証、自然キーの一意性、
+参照、CIDR 内の IP を先に検証し、1件でも不正なら HTTP 400 と
+`{error, issues}` を返して DB を変更しません。検証後はトランザクションで
+台帳を全置き換えします。
 
-- ラベルはそのまま表示される（例：始点ラベル `ポート8` → `ポート8`）
-- ラベルが空なら、ポータルと管理画面では表示しない
-  （MCP の地図／近傍テキストでのみ関係名で代替する）
-- 同じインターフェースペア・同じ関係名でも、両端ラベルが異なれば共存できる
+## GitHub Pages 向け YAML デモ
 
-関係編集ダイアログは始点／終点ラベルの入力欄を常時表示します。
-REST の入力では両フィールドを省略でき、
-省略時は空文字です。
-
-旧形式（関係名が `{}` テンプレートを持ち、関係がプレースホルダー値を
-持つ形）は、DB 起動時移行006と YAML の /2→/3 変換で、テンプレートを
-各関係の値で展開して自由文ラベルへ移します。
-
-デバイス `petname` は任意の愛称です。ポータルでは petname が主表示になり、
-未設定時は hostname を表示します。
-
-### デバイス／サービスのプロパティ
-
-デバイスとサービスは本体属性として
-`properties`（キー文字列→値文字列のマップ）を持ちます。独立した属性
-リソースやキー単位の REST エンドポイントはありません。未設定時も API は
-`{}` を返します。
-
-- キーは前後空白を除去し、空文字不可、最大128文字です。
-- 値は文字列で、最大64KiBです。
-- 作成・更新で `properties` を指定すると全量置換します。
-- 更新ペイロードで `properties` を省略すると既存値を保持します。
-- 管理画面は全プロパティを行編集し、保存時にマップ全体を一括送信します。
-
-**平文の秘密情報は入力しないこと。必要な場合は SOPS などで暗号化した文字列を入れること。**
-値は SQLite に平文で保存され、ouchi は暗号化も復号も行いません。
-
-### 管理画面
-
-ポータル右上の「管理」は、ページを再読み込みせずに全画面の管理ビューへ
-切り替えます。「ポータルに戻る」で元のポータルへ戻り、選択中のデバイスと
-アイコン／リスト表示の状態は保持されます。管理ビューは画面幅いっぱいを使い、
-次の5タブで構成します。
-
-- ネットワーク: 件数付きのテーブル一覧と CRUD
-- デバイス: 件数付きのテーブル一覧と CRUD。編集ダイアログでインターフェース（名前・ネットワーク・IP・ラベル）を編集する
-- サービス: 件数付きのテーブル一覧と CRUD
-- 関係: 関係名一覧（名前、色、使用件数）と CRUD。
-  関係一覧は関係名／始点／始点ラベル／終点／終点ラベルの列で表示する
-  （始点・終点はデバイス名／インターフェース名、ラベルが空なら「-」）。
-  関係編集は関係名選択＋始点／終点インターフェース選択＋両端ラベルの自由入力
-- 共通設定: ポータルタイトルの保存、YAML エクスポート／インポート、全置換の注意書き
-
-管理画面の一覧は共通テーブル部品で表示し、追加・編集は標準の `<dialog>` を
-使います。関係名もインライン編集せず、編集ボタンから共通ダイアログを開きます。
-既定タブはネットワークです。使用中の関係名は使用数と無効化された削除ボタンで
-判別でき、先に使用中の関係を削除する必要があります。
-静的な YAML データソースを使うデモでも管理 UI は開けますが、保存操作は無効になります。
-
-### YAML エクスポート／インポート
-
-`GET /api/export` は `format: ouchi-ledger/4` と `exportedAt` を持つ YAML を
-返します。DB の内部 ID は含めず、インターフェースはデバイスのホスト名と
-インターフェース名とネットワーク名、サービスはデバイス名と
-インターフェース名、関係は `relationNames[]` の名前と from/to の
-（ホスト名、インターフェース名）で参照します。SSH 鍵は
-`sshKeys` と `deviceKeys` に分け、公開鍵だけを出力します。
-
-`POST /api/import` は YAML 全体の形式、既存の入力検証、自然キーの一意性、
-参照、CIDR 内の IP を先に検証します。1件でも不正なら HTTP 400 と
-`issues` を返し、DB を変更しません。検証後は `BEGIN IMMEDIATE` で台帳を
-全置き換えし、途中で失敗した場合はロールバックします。管理画面では
-エクスポートのダウンロードと、ファイル内容を確認してから実行するインポートを
-提供します。YAML の `settings` には `domain` と `title` を含め、往復後も
-同じ値を復元します。`devices[].petname` も出力・入力し、空値は未設定として
-往復します。
-`relations[]` は任意の `fromLabel` / `toLabel`（関係自身の自由文ラベル）を
-持ち、空値はエクスポートで省略できます。フィールドのない旧 YAML は両方とも
-未入力（空文字）として取り込みます。
-`devices[].properties` と `services[].properties` も全件を出力・入力し、
-往復で保持します。`properties` を持たない旧 YAML は空マップとして
-インポートできます。同一エンティティ内で同じキーが重複した YAML は
-HTTP 400 で拒否します。
-旧 `ouchi-ledger/1` の `relations[].tag / color / fromLabel / toLabel` は、
-タグでグルーピングして関係名を生成する1段変換を経て取り込みます。色と
-方向ラベルは同じタグの最初の関係から採用し、DB移行004と同じ規則です。
-旧 `ouchi-ledger/2` はさらにもう1段の変換で取り込みます。関係名の
-`{}` テンプレートを各関係のプレースホルダー値で展開し（空値なら `-`、
-テンプレートが空なら空ラベル）、関係自身のラベルにします。
-旧 `ouchi-ledger/3` はさらにもう1段の変換で取り込みます。各デバイスの
-所属を eth0, eth1, … と名付けたインターフェースにし、サービスは
-（デバイス、ネットワーク）からそのインターフェースへ、関係の端点は
-両端が共有するネットワークのインターフェースへ付け替えます
-（DB移行007と同じ規則）。
-
-### サービスアイコン
-
-アイコンは次の3つの選択肢だけです。ビルトインのアイコンカタログは
-持ちません。
-
-- 未設定（`null`）: アプリが抱える専用アイコン（1つだけ）を表示します。
-- `favicon`: サービス URL の origin にある `/favicon.ico` を使います。
-- `url:<http(s)-image-url>`: 明示した画像 URL を使います。
-
-管理画面のアイコンピッカーもこの3択で、URL は直接入力します。
-`favicon` または `url:` の画像読み込みに失敗した場合も、未設定と同じ
-専用アイコンを代替表示します。
-
-旧形式の参照は読み込み／インポート時に正規化します。`dashboard:plex` は
-`url:https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/plex.svg`
-へ、廃止した同梱汎用アイコン（`generic:<key>`、`preset:<key>`、旧キーの
-ベア名）は未設定（`null`）へ変換します。エクスポートでは3つの選択肢だけを
-出力します。DB は移行013で保存済みの旧参照を同じ規則で変換します。
-
-### URL 組み立て
-
-`service_url` がある場合はリダイレクト先と監視URLの両方で優先します。
-それ以外はインターフェース IP とポートから組み立て、80/443 でもポートを省略しません。
-
-- `url`: `{scheme}://{ip}:{port}{top_path}`。パス空は `/`
-- `monitorUrl`: 監視パス、空ならトップパス、両方空なら `/`
-- インターフェース IP が NULL で `service_url` も空なら、どちらも `null`
-- スキームが「リンクなし（`none`）」なら、どちらも常に `null`。
-  PostgreSQL のような HTTP 管理画面のないサービス用で、ポータルの
-  タイルは表示だけになり、アイコンを押しても遷移しません
-
-### GitHub Pages 向け YAML デモ
-
-`npm run build:pages` は `--mode pages` で SPA をビルドし、静的ファイル一式を
-`pages-dist/` へ出力します。このビルドは API ではなく、同梱の
-`ouchi-ledger.sample.yaml` を相対 URL で読み込みます。`index.html`、JavaScript、
-CSS、YAML はすべて相対参照なので、GitHub Pages の `/<リポジトリ名>/` 配下へ
-`pages-dist/` の中身をそのまま配置できます。
-
-`main` ブランチへのpush時は `.github/workflows/pages.yml` が
-`npm run build:pages` を実行し、`pages-dist/` をGitHub Pagesへ
-自動配備します。公開URLは
-`https://moguno.github.io/ouchi/` です。
-
-デモのデータは `format: ouchi-ledger/4` の架空サンプルです。インターネット、
-家族用LAN、ホームラボ、個人ネットワークの4ネットワークへ TEST-NET-1／2／3
-（`192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24`）と
-RFC 2544 ベンチマーク用（`198.18.0.0/24`）を割り当てます。
-`l3-switch` は3つのインターフェースで家族用LAN、ホームラボ、個人ネットワークへ接続します。
-物理ホストとVMの関係は `relationNames` と `relations` で表し、インターネット
-上にはデモ自身を指すサービスを登録しています。
-Pages デモでも管理画面を開けます。入力やダイアログ操作は試せますが、
-追加・編集の保存、削除、YAML インポート、タイトル保存は無効になります。
-YAML エクスポートは利用できます。
-
-## 埋め込み利用
-
-`data` を渡すと、そのスナップショットを読み取り専用の初期データとして表示
-できます。API 駆動の通常デモでは `data` を省略してください。
-
-```tsx
-import { OuchiPortal, type PortalDataV2 } from "ouchi-local-portal";
-import "ouchi-local-portal/styles.css";
-
-export function Dashboard({ data }: { data: PortalDataV2 }) {
-  return <OuchiPortal data={data} />;
-}
-```
+`npm run build:pages` は静的なデモを `pages-dist/` へ出力します。
+`main` への push 時は `.github/workflows/pages.yml` が自動配備します。
+公開 URL は https://moguno.github.io/ouchi/ です。
+デモは架空のサンプル台帳で動き、管理画面は開けますが保存はできません。
 
 ## テストとビルド
 
@@ -421,22 +320,8 @@ export function Dashboard({ data }: { data: PortalDataV2 }) {
 npm run typecheck
 npm test
 npm run build
-python3 contract-v1/verify.py
-npm run screenshots
 ```
-
-Vitest は共有検証、SPA の API 読み込み／全画面管理 UI と5タブ切り替え／
-共通テーブルとネイティブダイアログ／関係名・関係 CRUD・使用件数、Hono API の in-process CRUD、
-関係トラバース、URL 組み立て、YAML のラウンドトリップと不正時の DB 無変更を
-検証します。旧スキーマDBの004移行、旧YAMLの1段変換、使用中関係名の409、
-移行005、テンプレート置換、`-` 表示、5列の完全一致重複拒否、移行007のインターフェース化も検証します。
-MCP は初期化、ツール一覧、置換済み地図トラバース、URL 解決、
-CRUD 往復、REST と同一の検証エラー、関係名／方向ラベル／疑似デバイス規則、
-YAML 往復を検証します。実 HTTP メッセージと公式SDKクライアントを使う
-MCP相互運用テストも含みます。
-Playwright はビルド済み SPA と Hono サーバーを起動して表示・GUI編集・
-API永続化を確認します。
 
 ## ライセンス
 
-本プロジェクトは [Apache License 2.0](LICENSE) の下で提供されます。
+本プロジェクトは [Apache License 2.0](../LICENSE) の下で提供されます。

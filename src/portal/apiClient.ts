@@ -103,6 +103,8 @@ function interfacesFrom(
       mac: iface.mac ?? undefined,
       monitorEnabled: iface.monitorEnabled ?? false,
       properties: iface.properties ?? {},
+      pluginProperties: iface.pluginProperties ?? {},
+      instructionProperties: iface.instructionProperties ?? {},
     })),
   );
 }
@@ -115,6 +117,8 @@ function serviceFrom(service: PortalApiService) {
     petname: service.petname,
     description: service.description ?? undefined,
     properties: service.properties ?? {},
+    pluginProperties: service.pluginProperties ?? {},
+    instructionProperties: service.instructionProperties ?? {},
     scheme: service.scheme,
     port: service.port,
     protocol: service.protocol,
@@ -142,6 +146,8 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       accent: normalizeAccent(network.accent),
       note: network.note ?? undefined,
       properties: network.properties ?? {},
+      pluginProperties: network.pluginProperties ?? {},
+      instructionProperties: network.instructionProperties ?? {},
       dhcpRanges: network.dhcpRanges ?? [],
       sortOrder: network.sortOrder,
     }))),
@@ -151,6 +157,8 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       name: device.hostname,
       petname: device.petname ?? undefined,
       properties: device.properties ?? {},
+      pluginProperties: device.pluginProperties ?? {},
+      instructionProperties: device.instructionProperties ?? {},
       category: device.category,
       meterEnabled: device.meterEnabled,
       sortOrder: device.sortOrder,
@@ -162,10 +170,16 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
               port: device.sshPort ?? 22,
             }
           : undefined,
-      infoInterfaceId:
-        device.infoInterfaceId !== null &&
-        device.infoInterfaceId !== undefined
-          ? String(device.infoInterfaceId)
+      sshEnabled: device.sshEnabled ?? true,
+      sftpEnabled: device.sftpEnabled ?? true,
+      monitorEnabled: device.monitorEnabled ?? true,
+      adminWebEnabled: device.adminWebEnabled ?? false,
+      adminWebScheme: device.adminWebScheme ?? null,
+      adminWebPort: device.adminWebPort ?? null,
+      managementInterfaceId:
+        device.managementInterfaceId !== null &&
+        device.managementInterfaceId !== undefined
+          ? String(device.managementInterfaceId)
           : null,
     }))),
     interfaces: interfacesFrom(data.devices),
@@ -205,6 +219,8 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       port: relation.port,
       protocol: relation.protocol,
       properties: relation.properties,
+      pluginProperties: relation.pluginProperties ?? {},
+      instructionProperties: relation.instructionProperties ?? {},
       color: relation.color,
       lineStart: relation.lineStart,
       lineEnd: relation.lineEnd,
@@ -214,11 +230,12 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       domain: data.settings.domain,
       title: data.settings.title,
       properties: data.settings.properties ?? {},
+      pluginProperties: data.settings.pluginProperties ?? {},
+      instructionProperties: data.settings.instructionProperties ?? {},
       // Deployment-wide status settings ride through the converter;
       // dropping them here made the common settings tab fall back
-      // to defaults (300 seconds / no card keys).
+      // to defaults (300 seconds).
       statusTimeoutSeconds: data.settings.statusTimeoutSeconds,
-      statusCardKeys: data.settings.statusCardKeys,
     },
     projects: (data.projects ?? []).map((project) => ({
       id: String(project.id),
@@ -226,6 +243,8 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       title: project.title,
       color: project.color || projectColorFromName(project.name),
       properties: project.properties ?? {},
+      pluginProperties: project.pluginProperties ?? {},
+      instructionProperties: project.instructionProperties ?? {},
     })),
   };
 }
@@ -244,6 +263,151 @@ export async function fetchStatus(
   apiBaseUrl = "",
 ): Promise<StatusResponseView> {
   return request<StatusResponseView>(apiBaseUrl, "/api/status");
+}
+
+export interface PluginActionParamView {
+  name: string;
+  label: string;
+  type: "string" | "number" | "boolean" | "select";
+  default?: string | number | boolean;
+  options?: string[];
+}
+
+export type PluginActionTargetView =
+  | "project"
+  | "device"
+  | "device-management-interface"
+  | "interface"
+  | "service";
+
+/** The invocation target the portal sends beside params: the
+ * surface the action was picked on. Ids the kind does not use
+ * are omitted; the server validates and normalizes. */
+export interface PluginActionTargetInput {
+  type: PluginActionTargetView;
+  deviceId?: number;
+  interfaceId?: number;
+  serviceId?: number;
+}
+
+export interface PluginActionView {
+  id: string;
+  label: string;
+  icon?: string;
+  presentation: "button" | "menu";
+  params?: PluginActionParamView[];
+  targets?: PluginActionTargetView[];
+}
+
+export interface PluginViewData {
+  id: number;
+  slotUrl: string;
+  name: string | null;
+  description: string | null;
+  icon: string | null;
+  settingsPort: number | null;
+  settingsPath: string | null;
+  actions: PluginActionView[];
+  createdAt: number;
+  lastOkAt: number | null;
+  lastAttemptAt: number | null;
+}
+
+export async function fetchPlugins(
+  apiBaseUrl = "",
+): Promise<PluginViewData[]> {
+  const data = await request<{ plugins: PluginViewData[] }>(
+    apiBaseUrl,
+    "/api/plugins",
+  );
+  return data.plugins;
+}
+
+export async function registerPlugin(
+  slotUrl: string,
+  apiBaseUrl = "",
+): Promise<PluginViewData> {
+  const data = await request<{ plugin: PluginViewData }>(
+    apiBaseUrl,
+    "/api/plugins",
+    { method: "POST", body: JSON.stringify({ slotUrl }) },
+  );
+  return data.plugin;
+}
+
+export async function unregisterPlugin(
+  id: number,
+  apiBaseUrl = "",
+): Promise<void> {
+  await request(apiBaseUrl, `/api/plugins/${id}`, { method: "DELETE" });
+}
+
+export async function connectPlugin(
+  id: number,
+  apiBaseUrl = "",
+): Promise<void> {
+  await request(apiBaseUrl, `/api/plugins/${id}/connect`, {
+    method: "POST",
+  });
+}
+
+/** Fire one of the plugin's declared actions. projectId is the
+ * portal's active project (context, not a parameter); target is
+ * the surface context for actions that declare target kinds.
+ * The outcome arrives as a notice; returns the request id. */
+export async function firePluginAction(
+  id: number,
+  actionId: string,
+  input: {
+    projectId: number | null;
+    params: Record<string, unknown>;
+    target?: PluginActionTargetInput;
+  },
+  apiBaseUrl = "",
+): Promise<string> {
+  const data = await request<{ requestId: string }>(
+    apiBaseUrl,
+    `/api/plugins/${id}/actions/${encodeURIComponent(actionId)}`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+  return data.requestId;
+}
+
+/** Reset one plugin's registry keys on one entity (both
+ * registry layers). Returns how many distinct keys were deleted;
+ * an unregistered plugin or zero keys is a successful no-op. */
+export async function resetPluginProperties(
+  entityType: string,
+  entityId: number,
+  plugin: string,
+  apiBaseUrl = "",
+): Promise<{ deleted: number }> {
+  return request<{ deleted: number }>(
+    apiBaseUrl,
+    `/api/plugin-properties/${encodeURIComponent(entityType)}/${entityId}/reset`,
+    { method: "POST", body: JSON.stringify({ plugin }) },
+  );
+}
+
+export interface NoticeViewData {
+  id: number;
+  pluginId: number;
+  pluginName: string | null;
+  kind: string | null;
+  requestId: string | null;
+  message: string;
+  receivedAt: string;
+}
+
+export async function fetchNotices(
+  since: number,
+  apiBaseUrl = "",
+): Promise<NoticeViewData[]> {
+  const data = await request<{ notices: NoticeViewData[] }>(
+    apiBaseUrl,
+    `/api/notices?since=${since}`,
+  );
+  return data.notices;
 }
 
 export interface LedgerDownload {

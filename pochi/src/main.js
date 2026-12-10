@@ -1,39 +1,70 @@
 // pochi.local — ouchi.local 同梱の簡易監視プログラム。
 //
-// 監視はデバイスごとに上から順番に試す統一フロー（2026-12-06 決定）:
-// 1. Prometheus Node Exporter（:9100/metrics、pochi 側の知識）
-// 2. SSH（ouchi ユーザー＋pochi の公開鍵で /proc と df を読む）
-// 3. ping（死活のみ。ping は最低のフォールバック）
-// 情報が入手できた時点で打ち切る。Exporter / SSH でアクセスできた
-// デバイスは生きているものとして扱い、そのインターフェースの到達性
-// 報告は ping なしで healthy にする。
-// 報告先: デバイスの稼働系（CPU・Memory・Disks）は
-// PUT /api/devices/:id/status、静的情報（OS・型番等）は
-// PUT /api/devices/:id/spec、インターフェースの到達性は
-// PUT /api/interfaces/:id/monitoring。spec も status と同じ周期で
-// 毎回送る（ouchi 側の spec はメモリ内保持で再起動すると消えるため、
-// 送り忘れの心配がないよう単純に毎周期送る方式にした）。
+// 監視はデバイスごとに上から順番に試す統一フロー:
+// 1. SSH（設定のユーザー＋pochi の公開鍵で /proc と df を読む。
+//    ユーザー名は設定タブで変更でき、既定は ouchi）
+// 2. ping（死活のみ。ping は最低のフォールバック）
+// 情報が入手できた時点で打ち切る。SSH でアクセスできた
+// デバイスは生きているものとして扱い、到達確認は ping なしで
+// active: true にする。
+// 報告先は資源ごとに分かれる（2026-12-10 の API 分割）:
+// 到達確認はデバイス単位で PUT /api/devices/:id/active、稼働系
+// （CPU・Memory・Disks）は PUT /api/devices/:id/status、属性
+// （spec = OS・型番等の構成＋機種名・ホスト名の識別情報）は
+// PUT /api/devices/:id/spec。レジストリ指定ファイルの宣言は
+// status の properties に同梱する。情報取得が全滅したデバイス
+// の死活は active 側の ping が担い、status は送らない。
+// 属性も status と同じ周期で毎回送る（ouchi 側の属性はメモリ内保持で
+// 再起動すると消えるため、送り忘れの心配がないよう単純に毎周期送る
+// 方式にした）。
+//
+// プラグイン基盤（メールスロット）にも対応する: スロット POST /events
+// で connect / tick を受け、tick 駆動で周期を作る（src/slot.js）。
+// 純粋な tick 駆動で、tick が届くまでは収集サイクルを回さない。
+//
+// レジストリの指示キー（pochi.file.files / pochi.log.files）で指定
+// されたファイルは、コールバックパス方式で扱う: status 報告の
+// properties に中身を載せず、Files = 全文 / Logs = 末尾300行の
+// 宣言（{type:"file", name, path}、path は
+// /file/<デバイスID><元のパス> 形式のコールバックパス）だけを
+// 同梱する。ポータルが報告プラグインのポート + path へ取りに来
+// たら、その時点で対象デバイスへ SSH して中身を返す。応答する
+// のは直近の報告で申告したパスだけ（許可リスト方式、
+// src/files.js）。レジストリは毎周期、デバイスのエンティティ
+// 取得 API で読み直す。
 //
 // 対象は毎周期 ouchi から取得し直すので、台帳の変更に自動で追随する。
-// pochi は何も管理しない: 永続化するのは SSH 鍵ペアと、ユーザーが編集
-// できる OS→アイコン対応表（os-icons.yaml）だけで、成功した方式や
-// CPU カウンタの前回値はメモリにしか持たない。
+// pochi は対象を管理しない: 永続化するのは SSH 鍵ペアと、ユーザーが
+// 編集できる OS→アイコン対応表（os-icons.yaml）、案内ページの設定
+// タブで編集する送信項目の設定（settings.yaml）だけ。
 
 import {
-  parseMetrics,
-  cpuSnapshot,
-  cpuUsagePercent,
-  buildDeviceReport,
   splitProperties,
-  levelForPercents,
+  alarmsForItems,
+  applyAlarms,
   describeReport,
 } from "./metrics.js";
-import { runPing, levelForPingLoss } from "./ping.js";
-import { collectViaSsh } from "./ssh.js";
+import { runPing } from "./ping.js";
+import { collectViaSsh, collectFilesViaSsh } from "./ssh.js";
+import {
+  buildFileDeclarations,
+  FileCallbackRegistry,
+  truncateUtf8,
+  FILE_MAX_BYTES,
+} from "./files.js";
 import { ensureKeypair } from "./keys.js";
 import { ensureOsIconsFile, loadOsIcons } from "./os-icons.js";
+import {
+  SETTING_ITEMS,
+  defaultSettings,
+  enabledItemNames,
+  loadSettings,
+  saveSettings,
+  validateSettingsInput,
+} from "./settings.js";
 import { createWebServer } from "./web.js";
 import { OuchiClient } from "./ouchi.js";
+import { MailSlot, TICK_SECONDS } from "./slot.js";
 import path from "node:path";
 
 function readConfig(env) {
@@ -44,13 +75,14 @@ function readConfig(env) {
   return {
     ouchiUrl: env.OUCHI_URL ?? "http://ouchi-portal:3000",
     intervalSeconds: number("POCHI_INTERVAL_SECONDS", 60),
-    exporterPort: number("POCHI_EXPORTER_PORT", 9100),
-    exporterPath: env.POCHI_EXPORTER_PATH ?? "/metrics",
-    exporterTimeoutMs: number("POCHI_EXPORTER_TIMEOUT_MS", 5000),
     pingCount: number("POCHI_PING_COUNT", 3),
     thresholds: {
       warn: number("POCHI_WARN_PERCENT", 85),
       err: number("POCHI_ERR_PERCENT", 95),
+    },
+    tempThresholds: {
+      warn: number("POCHI_WARN_TEMP_C", 85),
+      err: number("POCHI_ERR_TEMP_C", 95),
     },
     concurrency: number("POCHI_CONCURRENCY", 5),
     dataDir: env.POCHI_DATA_DIR ?? "data",
@@ -58,6 +90,9 @@ function readConfig(env) {
     sshTimeoutMs: number("POCHI_SSH_TIMEOUT_MS", 15000),
     // "0" を明示したら静的ページを出さない。
     webPort: env.POCHI_WEB_PORT === "0" ? 0 : number("POCHI_WEB_PORT", 8080),
+    // 参入（join）で名乗る設定画面のホスト側ポート。ポータルが
+    // ブラウザのホスト名と組み合わせて URL を作る。
+    slotSettingsPort: number("POCHI_SETTINGS_PORT", 8091),
   };
 }
 
@@ -79,39 +114,122 @@ async function runPool(items, size, worker) {
 export function createPochi(config, deps = {}) {
   const client = deps.client ?? new OuchiClient(config.ouchiUrl);
   const ping = deps.ping ?? runPing;
-  const fetchImpl = deps.fetchImpl ?? fetch;
   const keypair = deps.keypair ?? null; // {keyPath, publicKey, fingerprint} | null
   const sshCollect =
     deps.sshCollect ??
     (keypair
-      ? (ip, osIcons) =>
+      ? (ip, osIcons, enabled, sshPort, sshUser) =>
           collectViaSsh(ip, {
             keyPath: keypair.keyPath,
             knownHostsPath: path.join(config.dataDir, "known_hosts"),
-            user: config.sshUser,
+            // 接続ユーザーは毎周期読み直した設定の値を使う
+            // （collectInfo が settings.sshUser を渡す）。鍵ペアは
+            // ユーザー名が変わっても pochi のものをそのまま使う。
+            user: sshUser ?? config.sshUser,
+            port: sshPort,
             timeoutMs: config.sshTimeoutMs,
             osIcons,
+            enabled,
+          })
+      : null);
+  // レジストリ指定ファイル（pochi.file.files / pochi.log.files）の
+  // 取得。報告時には行わず、コールバック（GET /file/... ・
+  // /log/...）が来た時点で、情報収集とは別の SSH 接続で行う。
+  const sshFilesCollect =
+    deps.sshFilesCollect ??
+    (keypair
+      ? (ip, requests, sshPort, sshUser) =>
+          collectFilesViaSsh(ip, requests, {
+            keyPath: keypair.keyPath,
+            knownHostsPath: path.join(config.dataDir, "known_hosts"),
+            user: sshUser ?? config.sshUser,
+            port: sshPort,
+            timeoutMs: config.sshTimeoutMs,
           })
       : null);
   const loadIcons = deps.loadOsIcons ?? (() => loadOsIcons(config.dataDir));
-  const previousCpu = new Map(); // deviceId -> cpuSnapshot
-  const lastMethod = new Map(); // deviceId -> "exporter" | "ssh"（メモリ内だけ）
-  // 今周期、情報取得に成功した deviceId|ip -> 方式名。到達性報告で使う。
+  // 送信項目の設定。既定値のしきい値と SSH ユーザー名は環境変数
+  // 由来（readConfig で config.thresholds / config.tempThresholds /
+  // config.sshUser に入っている）。
+  const settingsDefaults = defaultSettings({
+    percent: config.thresholds,
+    temp: config.tempThresholds,
+    sshUser: config.sshUser,
+  });
+  const loadSettingsDep =
+    deps.loadSettings ?? (() => loadSettings(config.dataDir, settingsDefaults));
+  const saveSettingsDep =
+    deps.saveSettings ?? ((settings) => saveSettings(config.dataDir, settings));
+  let currentSettings = settingsDefaults;
+  let settingsBroken = false;
+  let lastCycleAt = null; // 最後に収集サイクルが回った時刻（ms）
+  let lastTargetCount = null; // 直近の targets の情報取得件数
+
+  /**
+   * 設定を読み直して現在値にする（起動時と毎周期）。パース失敗時は
+   * 既定値に倒れ、警告は状態が変わったときだけ出す（os-icons と同じ）。
+   */
+  async function refreshSettings() {
+    const { settings, error } = await loadSettingsDep();
+    currentSettings = settings;
+    if (error && !settingsBroken) {
+      settingsBroken = true;
+      logError(`settings.yaml を解釈できません。既定の設定で動作します: ${error.message}`);
+    } else if (!error) {
+      settingsBroken = false;
+    }
+    return currentSettings;
+  }
+  // メールスロット（プラグイン基盤の受け口）。connect で apiBaseUrl を
+  // 受けたら、以後の API 呼び出しはそちらを使う（OUCHI_URL より優先）。
+  const slot =
+    deps.slot ??
+    new MailSlot({
+      ticksPerCycle: Math.max(1, Math.round(config.intervalSeconds / TICK_SECONDS)),
+      settingsPort: config.slotSettingsPort ?? 8091,
+      onConnect: (apiBaseUrl) => {
+        if (typeof client.setBaseUrl === "function") {
+          client.setBaseUrl(apiBaseUrl);
+          log(`ouchi の接続先を connect の apiBaseUrl に切り替えました: ${apiBaseUrl}`);
+        }
+      },
+      onPluginId: (pluginId) => {
+        if (typeof client.setPluginId === "function") {
+          client.setPluginId(pluginId);
+        }
+      },
+      log,
+      logError,
+    });
+  // コールバックの許可リスト（直近の file 報告で申告したパスと、
+  // 取得に必要な接続情報）。報告のたびにデバイス単位で入れ替える。
+  const fileCallbacks = deps.fileCallbacks ?? new FileCallbackRegistry();
+  // 直近に成功したレジストリ読み取りによるファイル宣言（deviceId
+  // -> properties）。レジストリ取得に失敗した周期は、status 報告
+  // に前回の宣言を維持するために使う。
+  const lastFileDeclarations = new Map();
+  // 今周期、情報取得に成功した deviceId -> 方式名。到達確認で使う。
   let aliveByInfo = new Map();
   let pingUnavailableWarned = false;
+  let attributeSkipWarned = false;
   let osIconsBroken = false;
 
-  async function checkReachability(target) {
-    const aliveMethod = aliveByInfo.get(`${target.deviceId}|${target.ip}`);
+  /**
+   * デバイス単位の到達確認（PUT /api/devices/:id/active）。
+   * ボディは {active: boolean, message?} だけ（2026-12-10 の契約
+   * 簡素化）。今周期に情報取得（SSH）が成功したデバイス
+   * は ping なしで active: true。そうでなければデバイスの IP へ
+   * ping する: 全成功・部分ロスは到達しているので active: true
+   * （部分ロスは message で知らせる）、全ロスは active: false。
+   * ping が実行できない環境では送らない（ouchi 側のタイムアウト
+   * 判定に委ねる）。
+   */
+  async function checkActive(target) {
+    const aliveMethod = aliveByInfo.get(target.deviceId);
     if (aliveMethod) {
-      const response = await client.reportInterfaceMonitoring(target, {
-        level: "healthy",
-        description: `${aliveMethod} で到達確認`,
-      });
+      const response = await client.reportDeviceActive(target, { active: true });
       if (!response.ok && response.status !== 404) {
-        logError(
-          `監視報告に失敗しました (${target.deviceName}/${target.interfaceName}): HTTP ${response.status}`,
-        );
+        logError(`到達確認の報告に失敗しました (${target.deviceName}): HTTP ${response.status}`);
       }
       return;
     }
@@ -119,35 +237,23 @@ export function createPochi(config, deps = {}) {
     if (result.kind === "unavailable") {
       if (!pingUnavailableWarned) {
         pingUnavailableWarned = true;
-        logError(`到達性チェックをスキップします: ${result.reason}`);
+        logError(`到達確認をスキップします: ${result.reason}`);
       }
       return;
     }
     pingUnavailableWarned = false;
-    const level = levelForPingLoss(result.lossPercent);
-    const report = { level, description: `ping loss ${result.lossPercent}%` };
-    if (level !== "healthy") {
-      report.message = `ping ロス ${result.lossPercent}%`;
+    let report;
+    if (result.lossPercent >= 100) {
+      report = { active: false, message: "ping 応答なし" };
+    } else if (result.lossPercent > 0) {
+      report = { active: true, message: `ping ロス ${result.lossPercent}%` };
+    } else {
+      report = { active: true };
     }
-    const response = await client.reportInterfaceMonitoring(target, report);
+    const response = await client.reportDeviceActive(target, report);
     if (!response.ok && response.status !== 404) {
-      logError(
-        `監視報告に失敗しました (${target.deviceName}/${target.interfaceName}): HTTP ${response.status}`,
-      );
+      logError(`到達確認の報告に失敗しました (${target.deviceName}): HTTP ${response.status}`);
     }
-  }
-
-  async function tryExporter(target, osIcons) {
-    const url = `http://${target.ip}:${config.exporterPort}${config.exporterPath}`;
-    const response = await fetchImpl(url, {
-      signal: AbortSignal.timeout(config.exporterTimeoutMs),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const byName = parseMetrics(await response.text());
-    const snapshot = cpuSnapshot(byName);
-    const usage = cpuUsagePercent(previousCpu.get(target.deviceId), snapshot);
-    if (snapshot) previousCpu.set(target.deviceId, snapshot);
-    return buildDeviceReport(byName, usage, osIcons);
   }
 
   async function reportDevice(target, report) {
@@ -158,16 +264,28 @@ export function createPochi(config, deps = {}) {
   }
 
   /**
-   * spec（静的情報）を status と同じ周期で毎回送る。ouchi 側の spec は
-   * メモリ内保持で再起動すると消えるので、送信タイミングの管理は持たず
-   * 情報取得に成功した周期では必ず送る。取れたキーが0件なら送らない。
+   * spec を status と同じ周期で毎回送る。ouchi 側の属性はメモリ内
+   * 保持で再起動すると消えるので、送信タイミングの管理は持たず、
+   * 情報取得に成功した周期では必ず送る。取れたキーが0件なら送ら
+   * ない。宛先テンプレートが無い（旧 ouchi）場合はスキップして
+   * ログに残す（警告は状態が変わるまで1回だけ）。
    * 失敗（404・400・通信エラー）はログに残すだけで、ステータス報告・
-   * 到達性報告に影響させない（例外は外へ出さない）。
+   * 到達確認に影響させない（例外は外へ出さない）。
    */
-  async function reportSpec(target, specProperties) {
-    if (Object.keys(specProperties).length === 0) return;
+  async function reportSpec(target, properties) {
+    if (Object.keys(properties).length === 0) return;
     try {
-      const response = await client.reportDeviceSpec(target, specProperties);
+      const response = await client.reportDeviceSpec(target, properties);
+      if (response === null) {
+        if (!attributeSkipWarned) {
+          attributeSkipWarned = true;
+          logError(
+            "spec 報告をスキップします: targets に deviceSpec テンプレートがありません（ouchi が旧バージョンの可能性があります）",
+          );
+        }
+        return;
+      }
+      attributeSkipWarned = false;
       if (!response.ok) {
         logError(`spec 報告に失敗しました (${target.deviceName}): HTTP ${response.status}`);
       }
@@ -178,59 +296,172 @@ export function createPochi(config, deps = {}) {
     }
   }
 
-  async function collectInfo(target, osIcons) {
-    // 前回成功した方式を先に試す（メモリ内だけの記憶）。
-    const methods = [
-      { name: "exporter", label: "Prometheus Node Exporter", run: () => tryExporter(target, osIcons) },
-      ...(sshCollect ? [{ name: "ssh", label: "SSH", run: () => sshCollect(target.ip, osIcons) }] : []),
-    ];
-    const preferred = lastMethod.get(target.deviceId);
-    if (preferred) methods.sort((a, b) => (a.name === preferred ? -1 : b.name === preferred ? 1 : 0));
+  /**
+   * デバイスのレジストリからファイル系の指示（pochi.file.files /
+   * pochi.log.files）を毎周期読み直す。戻り値は成功時に
+   * {filePaths, logPaths}、取得に失敗した周期は null（呼び出し側は
+   * その周期、前回成功時の宣言を維持する）。取得の失敗で収集全体
+   * は落とさない。クライアントがレジストリ取得を持たない場合
+   * （テスト用の差し替え等）は指定なし（成功・空）として扱う。
+   */
+  async function fetchRegistryFiles(target) {
+    try {
+      if (typeof client.fetchDeviceRegistryFiles === "function") {
+        const result = await client.fetchDeviceRegistryFiles(target.deviceId);
+        return {
+          filePaths: Array.isArray(result?.filePaths) ? result.filePaths : [],
+          logPaths: Array.isArray(result?.logPaths) ? result.logPaths : [],
+        };
+      }
+      if (typeof client.fetchDeviceFilePaths === "function") {
+        const filePaths = await client.fetchDeviceFilePaths(target.deviceId);
+        return { filePaths: Array.isArray(filePaths) ? filePaths : [], logPaths: [] };
+      }
+      return { filePaths: [], logPaths: [] };
+    } catch (error) {
+      logError(
+        `レジストリの取得に失敗しました (${target.deviceName}): ${error instanceof Error ? error.message : error}`,
+      );
+      return null;
+    }
+  }
 
-    let lastError = null;
-    for (const method of methods) {
+  /**
+   * レジストリ指定のファイルから、status 報告へ同梱する宣言
+   * （Files / Logs の properties）を組み立て、コールバックの
+   * 許可リストを申告内容へ合わせて更新する。報告に中身は載せ
+   * ないので、この時点では SSH 取得はしない。パスが1つも設定
+   * されていなければ空の properties になり、status の全量置き
+   * 換えで前回までのファイル表示が消える（許可リストのその
+   * デバイス分も空になる）。
+   */
+  function prepareFileDeclarations(target, settings, registryFiles) {
+    const { properties, entries } = buildFileDeclarations(
+      registryFiles,
+      target.deviceId,
+    );
+    fileCallbacks.replaceForDevice(
+      target.deviceId,
+      entries.map((entry) => ({
+        ...entry,
+        ip: target.ip,
+        sshPort: target.sshPort ?? null,
+        sshUser: settings.sshUser,
+      })),
+    );
+    return properties;
+  }
+
+  /**
+   * コールバック（GET /file/... ・ /log/...）への応答。許可リスト
+   * に完全一致するパスだけに応答し、そのエントリの情報（デバイ
+   * ス・元のパス・種別）で対象デバイスへ SSH して中身を取る
+   * （リクエストされたパス文字列をそのまま読み取りには使わな
+   * い）。通常ファイルは全文、ログは末尾300行。応答は text/plain
+   * 前提の文字列で、上限は従来どおり1ファイル 1MB（UTF-8 安全に
+   * 切り詰め）。ステータスの判断:
+   * - 申告外のパス: 404
+   * - 対象ファイルが無い・読めない（SSH は通ったが中身が取れな
+   *   い）: 404（消滅扱い）
+   * - デバイス到達不可・SSH 自体の失敗: 502
+   * この関数自体は例外を外へ出さない。
+   */
+  async function serveFileCallback(requestPath) {
+    const rawPath = String(requestPath ?? "").split(/[?#]/)[0];
+    let entry = fileCallbacks.lookup(rawPath);
+    if (!entry) {
       try {
-        const { properties, percents } = await method.run();
-        lastMethod.set(target.deviceId, method.name);
-        aliveByInfo.set(`${target.deviceId}|${target.ip}`, method.label);
-        // properties は稼働系（status）と静的情報（spec）に送り分ける。
-        // 到達性の healthy 判定は従来どおり情報取得と status 報告の
-        // 成否に紐づけ、spec の成否は影響させない。
-        const { statusProperties, specProperties } = splitProperties(properties);
-        const levelInfo = levelForPercents(percents, config.thresholds);
-        const { description, message } = describeReport(percents, levelInfo);
-        const report = { level: levelInfo.level, description, properties: statusProperties };
-        if (message) report.message = message;
+        entry = fileCallbacks.lookup(decodeURIComponent(rawPath));
+      } catch {
+        entry = null;
+      }
+    }
+    if (!entry) return { status: 404 };
+    if (!sshFilesCollect) {
+      logError(`ファイルを取得できません (${entry.originalPath}): SSH が使えません`);
+      return { status: 502 };
+    }
+    let fetched;
+    try {
+      fetched = await sshFilesCollect(
+        entry.ip,
+        [{ path: entry.originalPath, mode: entry.kind === "logs" ? "tail" : "full" }],
+        entry.sshPort,
+        entry.sshUser,
+      );
+    } catch (error) {
+      logError(
+        `ファイル取得に失敗しました (${entry.originalPath}): ${error instanceof Error ? error.message : error}`,
+      );
+      return { status: 502 };
+    }
+    const found = (fetched ?? []).find((item) => item?.path === entry.originalPath) ?? fetched?.[0];
+    if (!found) return { status: 404 };
+    return { status: 200, content: truncateUtf8(found.content ?? "", FILE_MAX_BYTES) };
+  }
+
+  async function collectInfo(target, osIcons, settings) {
+    // 設定で無効な項目は取得自体を省く（SSH はセクション単位で
+    // 組み立てる）。
+    const enabled = enabledItemNames(settings);
+    // レジストリのファイル指定は毎周期読み直す（変更・リセットは
+    // 次の周期から自然に効く）。取得に失敗した周期は null になり、
+    // その周期は file 報告を送らない。
+    const registryFiles = await fetchRegistryFiles(target);
+    if (sshCollect) {
+      try {
+        const { properties, percents } = await sshCollect(
+          target.ip,
+          osIcons,
+          enabled,
+          target.sshPort,
+          settings.sshUser,
+        );
+        aliveByInfo.set(target.deviceId, "SSH");
+        // properties の送り先はキーで固定（稼働系は status、
+        // 素性は spec）。到達確認の active 判定は情報取得の成否に
+        // 紐づけ、属性の成否は影響させない。
+        const { statusProperties, specProperties } = splitProperties(properties, settings);
+        // 警報計算は項目が有効かどうかだけで決まる（ユーザー決定）。
+        // percents には有効な項目の値だけが入っている。深刻度は
+        // status 本体ではなく、該当キーの property に付けた
+        // alarm {level, message} が担う（ouchi 側の再設計）。
+        const alarms = alarmsForItems(percents, {
+          cpu: settings.thresholds.CPU,
+          memory: settings.thresholds.Memory,
+          disk: settings.thresholds.Disks,
+          temp: settings.thresholds.Temp,
+        });
+        // description は取れた項目だけで組み立てる（本体に必須）。
+        const description = describeReport(percents);
+        const report = {
+          description,
+          properties: applyAlarms(statusProperties, alarms),
+        };
+        // レジストリ指定ファイルの宣言は status の properties に
+        // 同梱する（警報計算には参加させない）。レジストリ取得に
+        // 失敗した周期（registryFiles が null）は前回成功時の
+        // 宣言を維持し、許可リストも前回のままにしておく。
+        if (registryFiles !== null) {
+          const fileProperties = prepareFileDeclarations(
+            target,
+            settings,
+            registryFiles,
+          );
+          lastFileDeclarations.set(target.deviceId, fileProperties);
+          Object.assign(report.properties, fileProperties);
+        } else {
+          const previous = lastFileDeclarations.get(target.deviceId);
+          if (previous) Object.assign(report.properties, previous);
+        }
         await reportDevice(target, report);
         await reportSpec(target, specProperties);
         return;
-      } catch (error) {
-        lastError = error;
+      } catch {
+        // SSH で情報を入手できない: status は送らない。死活確認は
+        // 到達確認（checkActive）が ping で行う。
       }
     }
-
-    // どちらの方法でも情報を入手できない: 最後の手段として ping で
-    // 死活だけを確認する（ping は最低のフォールバック）。
-    previousCpu.delete(target.deviceId);
-    lastMethod.delete(target.deviceId);
-    const result = await ping(target.ip, { count: config.pingCount }).catch(() => ({
-      kind: "unavailable",
-      reason: "ping 実行に失敗しました",
-    }));
-    if (result.kind === "result" && result.lossPercent < 100) {
-      await reportDevice(target, {
-        level: "warning",
-        description: "情報取得不可（ping 応答あり）",
-        message: "情報を取得できません",
-      });
-      return;
-    }
-    const reason = lastError instanceof Error ? lastError.message : String(lastError ?? "不明");
-    await reportDevice(target, {
-      level: "err",
-      description: `到達不能: ${reason}`.slice(0, 200),
-      message: "通信不能",
-    });
   }
 
   async function runCycle() {
@@ -241,9 +472,32 @@ export function createPochi(config, deps = {}) {
       logError(`ouchi に接続できません: ${error instanceof Error ? error.message : error}`);
       return;
     }
+    // 到達確認の対象はデバイス単位: reachability と情報取得の対象を
+    // デバイスで union する（IP は reachability 側を優先する）。
+    const activeByDevice = new Map();
+    for (const target of targets.info) {
+      activeByDevice.set(target.deviceId, {
+        deviceId: target.deviceId,
+        deviceName: target.deviceName,
+        ip: target.ip,
+      });
+    }
+    for (const target of targets.reachability) {
+      activeByDevice.set(target.deviceId, {
+        deviceId: target.deviceId,
+        deviceName: target.deviceName,
+        ip: target.ip,
+      });
+    }
+    const activeTargets = [...activeByDevice.values()];
     log(
-      `対象: 到達性 ${targets.reachability.length} 件 / 情報取得 ${targets.info.length} 件`,
+      `対象: 到達確認 ${activeTargets.length} 件 / 情報取得 ${targets.info.length} 件`,
     );
+    lastCycleAt = Date.now();
+    lastTargetCount = targets.info.length;
+    // 送信項目の設定も毎周期読み直す（設定画面での保存が次周期から
+    // 反映される）。解釈できないときは既定の設定で動く。
+    const settings = await refreshSettings();
     // OS→アイコン対応表は毎周期読み直す（編集が再起動なしで反映される）。
     // 解釈できないときは既定表で動き、警告は状態が変わったときだけ出す。
     const { table: osIcons, error: osIconsError } = await loadIcons();
@@ -255,17 +509,52 @@ export function createPochi(config, deps = {}) {
     } else if (!osIconsError) {
       osIconsBroken = false;
     }
-    // 情報取得を先に行い、成功したデバイスは到達性で ping を省く。
+    // 情報取得を先に行い、成功したデバイスは到達確認で ping を省く。
     aliveByInfo = new Map();
     await runPool(targets.info, config.concurrency, (target) =>
-      collectInfo(target, osIcons).catch((error) => logError(`情報取得で例外: ${error}`)),
+      collectInfo(target, osIcons, settings).catch((error) => logError(`情報取得で例外: ${error}`)),
     );
-    await runPool(targets.reachability, config.concurrency, (target) =>
-      checkReachability(target).catch((error) => logError(`到達性チェックで例外: ${error}`)),
+    await runPool(activeTargets, config.concurrency, (target) =>
+      checkActive(target).catch((error) => logError(`到達確認で例外: ${error}`)),
     );
   }
 
-  return { runCycle };
+  return {
+    runCycle,
+    /** スロットのイベント処理（web.js の POST /events から呼ばれる）。 */
+    handleSlotEvent: (event) => slot.handleEvent(event),
+    /** コールバック（GET /file/... ・ /log/...）への応答（web.js から呼ばれる）。{status, content?} を返す。 */
+    serveFileCallback,
+    /** 設定を読み直して現在値にする（起動時に案内ページの初期値へ反映するため）。 */
+    refreshSettings,
+    /** 現在有効な設定（設定タブの初期値用）。 */
+    getSettings: () => currentSettings,
+    /** 既定の設定（設定タブの「デフォルトに戻す」用）。 */
+    getDefaultSettings: () => settingsDefaults,
+    /** 設定タブの項目定義（表示順・グループ・しきい値の種類・重要フラグの既定値）。 */
+    getSettingItems: () => SETTING_ITEMS,
+    /**
+     * 設定の保存（web.js の POST /settings から呼ばれる）。
+     * 検証して不正なら例外（400 で返る）、正しければファイルへ
+     * 書き出して現在値にする。反映は次の収集サイクルから。
+     */
+    saveSettings: async (input) => {
+      const normalized = validateSettingsInput(input, settingsDefaults);
+      await saveSettingsDep(normalized);
+      currentSettings = normalized;
+      log("設定を保存しました（次の収集サイクルから反映されます）");
+      return normalized;
+    },
+    /** 案内ページ「いまの状態」用の現在値。 */
+    getState: () => ({
+      tickReceivedAt: slot.lastTickAt ?? null,
+      intervalSeconds: config.intervalSeconds,
+      ticksPerCycle:
+        slot.ticksPerCycle ?? Math.max(1, Math.round(config.intervalSeconds / TICK_SECONDS)),
+      targetCount: lastTargetCount,
+      lastCycleAt,
+    }),
+  };
 }
 
 async function main() {
@@ -279,33 +568,54 @@ async function main() {
   const osIconsPath = await ensureOsIconsFile(config.dataDir);
   log(`OS→アイコン対応表: ${osIconsPath}（無ければ既定表で生成、編集可）`);
   const pochi = createPochi(config, { keypair });
-  if (config.webPort > 0) {
-    const server = createWebServer({
-      publicKey: keypair?.publicKey ?? "",
-      fingerprint: keypair?.fingerprint ?? "",
-    });
-    server.listen(config.webPort, () => log(`静的ページを :${config.webPort} で公開しました`));
-    server.on("error", (error) => logError(`静的ページの公開に失敗しました: ${error.message}`));
-  }
   log(
-    `起動しました (ouchi=${config.ouchiUrl}, 周期=${config.intervalSeconds}秒, exporter=:${config.exporterPort}${config.exporterPath})`,
+    `起動しました (ouchi=${config.ouchiUrl}, 周期=${config.intervalSeconds}秒)`,
   );
+  // 駆動方式: 純粋な tick 駆動。収集サイクルはスロットの tick が
+  // 起点になるときだけ回る。tick が届くまでは（未登録の間は）収集
+  // しない。Web サーバーは起動直後から動かし、connect / tick を
+  // 受けられるようにしておく。
   let running = false;
-  const tick = async () => {
-    if (running) return;
+  let rerunRequested = false;
+  const runGuarded = async () => {
+    if (running) {
+      rerunRequested = true;
+      return;
+    }
     running = true;
     try {
       await pochi.runCycle();
     } finally {
       running = false;
+      if (rerunRequested) {
+        rerunRequested = false;
+        void runGuarded();
+      }
     }
   };
-  await tick();
-  const timer = setInterval(tick, config.intervalSeconds * 1000);
-  const stop = () => {
-    clearInterval(timer);
-    process.exit(0);
-  };
+  const onCycleDue = () => void runGuarded();
+  // 案内ページの設定タブの初期値に、保存済みの設定を反映する。
+  await pochi.refreshSettings();
+  if (config.webPort > 0) {
+    const server = createWebServer({
+      publicKey: keypair?.publicKey ?? "",
+      fingerprint: keypair?.fingerprint ?? "",
+      slotHandler: (body) => pochi.handleSlotEvent(body),
+      fileCallbackHandler: (requestPath) => pochi.serveFileCallback(requestPath),
+      onCycleDue,
+      stateProvider: () => pochi.getState(),
+      settingsProvider: () => ({
+        items: pochi.getSettingItems(),
+        current: pochi.getSettings(),
+        defaults: pochi.getDefaultSettings(),
+      }),
+      saveSettingsHandler: (body) => pochi.saveSettings(body),
+    });
+    server.listen(config.webPort, () => log(`静的ページを :${config.webPort} で公開しました`));
+    server.on("error", (error) => logError(`静的ページの公開に失敗しました: ${error.message}`));
+  }
+  log("tick の到着を待っています（tick が届くまで収集は始まりません）");
+  const stop = () => process.exit(0);
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
 }

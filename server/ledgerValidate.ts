@@ -50,6 +50,8 @@ import {
   nullableText,
   textValue,
   uniqueMap,
+  pluginPropertiesField,
+  instructionPropertiesField,
 } from "./ledgerValues";
 
 /** A document id: a positive integer, or 0 when absent/invalid. */
@@ -216,6 +218,8 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       accent: textValue(item.accent),
       note: nullableText(item.note),
       properties: normalizeProperties(item.properties),
+      ...pluginPropertiesField(item.pluginProperties),
+      ...instructionPropertiesField(item.instructionProperties),
       dhcpRanges: normalizeDhcpRanges(item.dhcpRanges),
     });
   });
@@ -305,6 +309,8 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         mac: nullableText(iface.mac),
         monitorEnabled: iface.monitorEnabled === true,
         properties: normalizeProperties(iface.properties),
+        ...pluginPropertiesField(iface.pluginProperties),
+        ...instructionPropertiesField(iface.instructionProperties),
       });
     });
     devices.push({
@@ -315,14 +321,28 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       sshUser: nullableText(item.sshUser),
       sshPort:
         typeof item.sshPort === "number" ? item.sshPort : null,
+      // Connect-menu switches (ledger/19): absent keys sit at the
+      // defaults, so pre-/19 documents parse unchanged in effect.
+      sshEnabled: item.sshEnabled !== false,
+      sftpEnabled: item.sftpEnabled !== false,
+      monitorEnabled: item.monitorEnabled !== false,
+      adminWebEnabled: item.adminWebEnabled === true,
+      adminWebScheme:
+        item.adminWebScheme === "http" || item.adminWebScheme === "https"
+          ? item.adminWebScheme
+          : null,
+      adminWebPort:
+        typeof item.adminWebPort === "number" ? item.adminWebPort : null,
       meterEnabled: item.meterEnabled as boolean,
       note: nullableText(item.note),
       properties: normalizeProperties(item.properties),
+      ...pluginPropertiesField(item.pluginProperties),
+      ...instructionPropertiesField(item.instructionProperties),
       // Information-retrieval interface: kept only when it points
       // at one of this device's own interfaces in the document.
-      ...(typeof item.infoInterface === "number" &&
-      interfaces.some((iface) => iface.id === item.infoInterface)
-        ? { infoInterface: item.infoInterface }
+      ...(typeof item.managementInterface === "number" &&
+      interfaces.some((iface) => iface.id === item.managementInterface)
+        ? { managementInterface: item.managementInterface }
         : {}),
       interfaces,
     });
@@ -431,6 +451,8 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         ? { protocol: item.protocol }
         : {}),
       properties: normalizeProperties(item.properties),
+      ...pluginPropertiesField(item.pluginProperties),
+      ...instructionPropertiesField(item.instructionProperties),
     });
   });
 
@@ -515,6 +537,8 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       iconKey,
       monitorEnabled: item.monitorEnabled === true,
       properties: normalizeProperties(item.properties),
+      ...pluginPropertiesField(item.pluginProperties),
+      ...instructionPropertiesField(item.instructionProperties),
     });
   });
 
@@ -849,6 +873,11 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     deviceKeyPairs.add(pair);
   });
 
+  // The user-memo map and the registry are independent namespaces:
+  // the same key may appear in both, so import performs no
+  // cross-map key check (the exclusivity rule was dropped when the
+  // registry gained its user-written instruction layer).
+
   if (issues.length > 0) {
     throw new LedgerValidationError(issues);
   }
@@ -867,6 +896,12 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         projectColorFromName(projectName),
       properties: normalizeProperties(
         (root.settings as RecordValue).properties,
+      ),
+      ...pluginPropertiesField(
+        (root.settings as RecordValue).pluginProperties,
+      ),
+      ...instructionPropertiesField(
+        (root.settings as RecordValue).instructionProperties,
       ),
     },
     networks,

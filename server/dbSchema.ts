@@ -37,6 +37,14 @@ export type DbOptions = {
   statusCardKeysMigrationPath?: string;
   deviceInfoInterfaceMigrationPath?: string;
   deviceInfoIpOnlyMigrationPath?: string;
+  deviceConnectMenuMigrationPath?: string;
+  pluginPropertiesMigrationPath?: string;
+  deviceManagementInterfaceMigrationPath?: string;
+  instructionPropertiesMigrationPath?: string;
+  deviceMenuSplitMigrationPath?: string;
+  pluginsMigrationPath?: string;
+  pluginActionsMigrationPath?: string;
+  dropStatusCardKeysMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -580,6 +588,9 @@ export function applySchemaAndMigrations(
       if (
         !deviceColumnsForInfo.some(
           (column) => column.name === "info_interface_id",
+        ) &&
+        !deviceColumnsForInfo.some(
+          (column) => column.name === "management_interface_id",
         )
       ) {
         const deviceInfoInterfaceMigrationPath =
@@ -609,6 +620,147 @@ export function applySchemaAndMigrations(
             "032_device_info_ip_only.sql",
           );
         database.exec(readFileSync(deviceInfoIpOnlyMigrationPath, "utf8"));
+      }
+      if (
+        !deviceColumnsForInfo.some(
+          (column) => column.name === "ssh_enabled",
+        )
+      ) {
+        const deviceConnectMenuMigrationPath =
+          options.deviceConnectMenuMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "035_device_connect_menu.sql",
+          );
+        database.exec(
+          readFileSync(deviceConnectMenuMigrationPath, "utf8"),
+        );
+      }
+      if (
+        !deviceColumnsForInfo.some(
+          (column) => column.name === "plugin_properties",
+        )
+      ) {
+        const pluginPropertiesMigrationPath =
+          options.pluginPropertiesMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "036_plugin_properties.sql",
+          );
+        database.exec(readFileSync(pluginPropertiesMigrationPath, "utf8"));
+      }
+      if (
+        deviceColumnsForInfo.some(
+          (column) => column.name === "info_interface_id",
+        ) &&
+        !deviceColumnsForInfo.some(
+          (column) => column.name === "management_interface_id",
+        )
+      ) {
+        const deviceManagementInterfaceMigrationPath =
+          options.deviceManagementInterfaceMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "037_device_management_interface.sql",
+          );
+        database.exec(
+          readFileSync(deviceManagementInterfaceMigrationPath, "utf8"),
+        );
+        deviceColumnsForInfo = database
+          .prepare("PRAGMA table_info(devices)")
+          .all() as Array<{ name: string }>;
+      }
+      if (
+        !deviceColumnsForInfo.some(
+          (column) => column.name === "instruction_properties",
+        )
+      ) {
+        const instructionPropertiesMigrationPath =
+          options.instructionPropertiesMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "038_instruction_properties.sql",
+          );
+        database.exec(
+          readFileSync(instructionPropertiesMigrationPath, "utf8"),
+        );
+      }
+
+      if (
+        !deviceColumnsForInfo.some(
+          (column) => column.name === "sftp_enabled",
+        )
+      ) {
+        const deviceMenuSplitMigrationPath =
+          options.deviceMenuSplitMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "039_device_menu_split.sql",
+          );
+        database.exec(readFileSync(deviceMenuSplitMigrationPath, "utf8"));
+      }
+
+      const pluginTable = database
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'plugins'",
+        )
+        .get() as { name: string } | undefined;
+      if (!pluginTable) {
+        const pluginsMigrationPath =
+          options.pluginsMigrationPath ??
+          resolve(root, "contract-v1", "migrations", "033_plugins.sql");
+        database.exec(readFileSync(pluginsMigrationPath, "utf8"));
+      }
+
+      const pluginColumns = database
+        .prepare("PRAGMA table_info(plugins)")
+        .all() as Array<{ name: string }>;
+      if (
+        pluginColumns.length > 0 &&
+        !pluginColumns.some((column) => column.name === "actions")
+      ) {
+        const pluginActionsMigrationPath =
+          options.pluginActionsMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "034_plugin_actions.sql",
+          );
+        database.exec(readFileSync(pluginActionsMigrationPath, "utf8"));
+      }
+
+      // The display profile's column (030) is dropped again by
+      // 040: the profile was abolished in favour of the reported
+      // `important` flag (2026-12-10). Runs after 030 above, so a
+      // database of any age converges to no column.
+      const settingsColumnsAfter = database
+        .prepare("PRAGMA table_info(settings)")
+        .all() as Array<{ name: string }>;
+      if (
+        settingsColumnsAfter.some(
+          (column) => column.name === "status_card_keys",
+        )
+      ) {
+        const dropStatusCardKeysMigrationPath =
+          options.dropStatusCardKeysMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "040_drop_status_card_keys.sql",
+          );
+        database.exec(readFileSync(dropStatusCardKeysMigrationPath, "utf8"));
       }
 
       // The seed is a first-run convenience only. Once a ledger has

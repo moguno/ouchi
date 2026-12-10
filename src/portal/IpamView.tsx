@@ -14,6 +14,7 @@ import {
 } from "./ipam";
 import { sortNetworksForDisplay } from "./networkOrder";
 import { EntityDialog } from "./EntityDialog";
+import { PluginActionMenuButton } from "./PluginActionMenu";
 import type { EntitySaveHandler } from "./entityDialogTypes";
 import {
   IpamRegisterDialog,
@@ -445,6 +446,14 @@ export function IpamView({
                             <span>
                               {entry.deviceName}（{entry.interfaceName}）
                             </span>
+                            <PluginActionMenuButton
+                              label={`${entry.interfaceName}へのプラグインアクション`}
+                              target={{
+                                type: "interface",
+                                interfaceId: Number(entry.interfaceId),
+                                deviceId: Number(entry.deviceId),
+                              }}
+                            />
                           </li>
                         ))}
                       </ul>

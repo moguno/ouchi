@@ -8,7 +8,11 @@ import {
 } from "./colorValue";
 import { isLineEndpointShape } from "./validation";
 
-export const LEDGER_FORMAT = "ouchi-ledger/18";
+export const LEDGER_FORMAT = "ouchi-ledger/21";
+export const V21_LEDGER_FORMAT = "ouchi-ledger/21";
+export const V20_LEDGER_FORMAT = "ouchi-ledger/20";
+export const V19_LEDGER_FORMAT = "ouchi-ledger/19";
+export const V18_LEDGER_FORMAT = "ouchi-ledger/18";
 export const V17_LEDGER_FORMAT = "ouchi-ledger/17";
 export const V16_LEDGER_FORMAT = "ouchi-ledger/16";
 export const V15_LEDGER_FORMAT = "ouchi-ledger/15";
@@ -743,5 +747,102 @@ export function upgradeV7Document(
     ...root,
     format: V8_LEDGER_FORMAT,
     devices,
+  };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/18: devices gain the
+ * connect-menu switches (sshEnabled, adminWeb*) as optional
+ * keys; nothing structural changes, so this only re-stamps.
+ * The format still advances so a pre-/19 reader cannot
+ * silently drop the new keys on a round trip (API governance
+ * review, 2026-12-09).
+ */
+export function upgradeV18Document(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V18_LEDGER_FORMAT) {
+    return root;
+  }
+  return { ...root, format: V19_LEDGER_FORMAT };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/19: entities gain the
+ * registry maps (pluginProperties and instructionProperties),
+ * and the device key infoInterface is renamed to
+ * managementInterface in the same step. The format still
+ * advances so a pre-/20 reader cannot silently drop
+ * pluginProperties on a round trip and lose the registry
+ * (API governance review, 2026-12-09).
+ */
+/**
+ * Renames the device key for the designated management interface —
+ * infoInterface becomes managementInterface — as the concept itself
+ * is renamed from 情報取得I/F to 管理I/F. Devices without the old
+ * key pass through untouched.
+ */
+function renameInfoInterfaceKey(root: RecordValue): RecordValue {
+  if (!Array.isArray(root.devices)) {
+    return root;
+  }
+  const devices = root.devices.map((device) => {
+    if (
+      typeof device !== "object" ||
+      device === null ||
+      Array.isArray(device)
+    ) {
+      return device;
+    }
+    const record = device as RecordValue;
+    if (!Object.hasOwn(record, "infoInterface")) {
+      return device;
+    }
+    const next: RecordValue = {
+      ...record,
+      managementInterface: record.infoInterface,
+    };
+    delete next.infoInterface;
+    return next;
+  });
+  return { ...root, devices };
+}
+
+export function upgradeV19Document(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V19_LEDGER_FORMAT) {
+    return root;
+  }
+  // The /20 step carries both changes of this cycle in one step:
+  // entities gain the registry maps (pluginProperties /
+  // instructionProperties; nothing to rewrite for them), and the
+  // device key infoInterface is renamed to managementInterface in
+  // the same step. The next step then finalizes the cycle as
+  // /21, the released marker (user decision, 2026-12-10).
+  return {
+    ...renameInfoInterfaceKey(root),
+    format: V20_LEDGER_FORMAT,
+  };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/20: the format is
+ * finalized as /21 with the content the /20 cycle settled (the
+ * registry maps and the managementInterface rename). Interim
+ * /20 documents written before the rename was folded in may
+ * still carry the old infoInterface device key; rename it on
+ * the way through. /20 was never a released format, but its
+ * documents stay importable (user decision, 2026-12-10).
+ */
+export function upgradeV20Document(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V20_LEDGER_FORMAT) {
+    return root;
+  }
+  return {
+    ...renameInfoInterfaceKey(root),
+    format: V21_LEDGER_FORMAT,
   };
 }

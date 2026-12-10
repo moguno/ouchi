@@ -443,6 +443,8 @@ describe("REST API v1", () => {
       "port",
       "protocol",
       "project_id",
+      "plugin_properties",
+      "instruction_properties",
     ]);
   });
 
@@ -658,7 +660,7 @@ describe("REST API v1", () => {
       expect.objectContaining({ lineStart: "square", lineEnd: "arrow" }),
     );
 
-    const exported = await app.request("/api/export");
+    const exported = await app.request("/api/export?project=1");
     const document = parseYaml(await exported.text()) as {
       relationNames: Array<Record<string, unknown>>;
     };
@@ -960,14 +962,14 @@ describe("REST API v1", () => {
       }),
     });
 
-    const exported = await app.request("/api/export");
+    const exported = await app.request("/api/export?project=1");
     expect(exported.status).toBe(200);
     const yaml = await exported.text();
     const document = parseYaml(yaml) as {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/18");
+    expect(document.format).toBe("ouchi-ledger/21");
     expect(document.relations).toContainEqual(
       expect.objectContaining({
         relationName: expect.any(Number),
@@ -1052,12 +1054,12 @@ describe("REST API v1", () => {
     // Out-of-range ports are rejected.
     expect((await create({ port: 70000, protocol: "tcp" })).status).toBe(400);
 
-    const exported = await app.request("/api/export");
+    const exported = await app.request("/api/export?project=1");
     const document = parseYaml(await exported.text()) as {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/18");
+    expect(document.format).toBe("ouchi-ledger/21");
     expect(document.relations).toContainEqual(
       expect.objectContaining({
         relationName: expect.any(Number),
@@ -1135,7 +1137,7 @@ describe("REST API v1", () => {
       note: "差し替え",
     });
 
-    const exported = await app.request("/api/export");
+    const exported = await app.request("/api/export?project=1");
     const yaml = await exported.text();
     const document = parseYaml(yaml) as {
       relations: Array<Record<string, unknown>>;
@@ -1272,14 +1274,14 @@ describe("REST API v1", () => {
     });
     expect(incomplete.status).toBe(400);
 
-    const exported = await app.request("/api/export");
+    const exported = await app.request("/api/export?project=1");
     const yaml = await exported.text();
     const document = parseYaml(yaml) as {
       format: string;
       settings: { properties: Record<string, string> };
       networks: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/18");
+    expect(document.format).toBe("ouchi-ledger/21");
     expect(document.settings.properties).toEqual({ 運用: "メモ" });
     expect(document.networks[0]).toEqual(
       expect.objectContaining({
@@ -1434,8 +1436,8 @@ describe("REST API v1", () => {
       domain: "ouchi.local",
       title: "あなたのホームラボ",
       properties: {},
+      pluginProperties: {}, instructionProperties: {},
       statusTimeoutSeconds: 300,
-      statusCardKeys: [],
     });
 
     const update = await app.request("/api/settings", {
@@ -1448,8 +1450,8 @@ describe("REST API v1", () => {
       domain: "ouchi.local",
       title: "我が家のポータル",
       properties: {},
+      pluginProperties: {}, instructionProperties: {},
       statusTimeoutSeconds: 300,
-      statusCardKeys: [],
     });
 
     const portal = await json<PortalApiData>(
@@ -1466,8 +1468,8 @@ describe("REST API v1", () => {
       domain: "ouchi.local",
       title: "我が家のポータル",
       properties: {},
+      pluginProperties: {}, instructionProperties: {},
       statusTimeoutSeconds: 300,
-      statusCardKeys: [],
     });
   });
 
@@ -1498,12 +1500,12 @@ describe("REST API v1", () => {
       await app.request("/api/projects"),
     );
     expect(projects).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {} },
+      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
     ]);
 
     const data = await json<PortalApiData>(await app.request("/api/portal"));
     expect(data.projects).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {} },
+      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
     ]);
     for (const entity of [
       ...data.networks,
@@ -1535,6 +1537,7 @@ describe("REST API v1", () => {
       title: "あなたのホームラボ",
       color: "#59c0b4",
       properties: {},
+      pluginProperties: {}, instructionProperties: {},
     });
 
     const duplicate = await app.request("/api/projects", {
@@ -1907,17 +1910,24 @@ describe("REST API v1", () => {
       }),
     });
 
-    // Exports are per project: the default export is the first
-    // project's document and never mentions the other project.
+    // Exports are per project and the project is required
+    // (2026-12-08: no silent default project).
+    expect((await app.request("/api/export")).status).toBe(400);
+    const projects = await json<Array<{ id: number; name: string }>>(
+      await app.request("/api/projects"),
+    );
+    const defaultProjectId = projects.find(
+      (item) => item.name === "デフォルト",
+    )!.id;
     const exportedDefault = await (
-      await app.request("/api/export")
+      await app.request(`/api/export?project=${defaultProjectId}`)
     ).text();
     const defaultDocument = parseYaml(exportedDefault) as {
       format: string;
       project: string;
       devices: Array<{ hostname: string; project?: string }>;
     };
-    expect(defaultDocument.format).toBe("ouchi-ledger/18");
+    expect(defaultDocument.format).toBe("ouchi-ledger/21");
     expect(defaultDocument.project).toBe("デフォルト");
     expect(
       defaultDocument.devices.some((item) => item.hostname === "ups-1"),
@@ -1970,7 +1980,7 @@ describe("REST API v1", () => {
       await app.request("/api/portal"),
     );
     expect(legacyData.projects).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {} },
+      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
       expect.objectContaining({ name: "電源系統" }),
     ]);
     expect(
@@ -2071,7 +2081,7 @@ describe("REST API v1", () => {
 
     // The YAML export carries the memo on the interface entry, and an
     // import restores it.
-    const exported = await (await app.request("/api/export")).text();
+    const exported = await (await app.request("/api/export?project=1")).text();
     expect(exported).toContain("差し替え");
     const fresh = createApp(
       new PortalDatabase({ seedPath: fixtureSeedPath, filename: ":memory:" }),
@@ -2747,7 +2757,7 @@ describe("REST API v1", () => {
   });
 
   it("exports the complete ledger as YAML with id references", async () => {
-    const response = await app.request("/api/export");
+    const response = await app.request("/api/export?project=1");
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain(
       "application/yaml",
@@ -2774,7 +2784,7 @@ describe("REST API v1", () => {
       deviceKeys: unknown[];
     };
 
-    expect(document.format).toBe("ouchi-ledger/18");
+    expect(document.format).toBe("ouchi-ledger/21");
     expect(document.relationNames).toHaveLength(2);
     expect(document.relationNames[0]).toEqual(
       expect.objectContaining({
@@ -2880,7 +2890,7 @@ describe("REST API v1", () => {
         "おうちGit",
       );
 
-    const firstExport = await app.request("/api/export");
+    const firstExport = await app.request("/api/export?project=1");
     const firstYaml = await firstExport.text();
 
     const roundTripDatabase = new PortalDatabase({ seedPath: fixtureSeedPath,
@@ -2909,7 +2919,7 @@ describe("REST API v1", () => {
       });
 
       const secondYaml = await (
-        await roundTripApp.request("/api/export")
+        await roundTripApp.request("/api/export?project=1")
       ).text();
       const first = parseYaml(firstYaml) as Record<string, unknown>;
       const second = parseYaml(secondYaml) as Record<string, unknown>;
@@ -2967,7 +2977,7 @@ describe("REST API v1", () => {
       await app.request("/api/portal"),
     );
     const exported = parseYaml(
-      await (await app.request("/api/export")).text(),
+      await (await app.request("/api/export?project=1")).text(),
     ) as {
       relationNames: Array<Record<string, unknown>>;
       relations: Array<{
@@ -3001,7 +3011,7 @@ describe("REST API v1", () => {
 
   it("upgrades legacy relation YAML before import", async () => {
     const exported = parseYaml(
-      await (await app.request("/api/export")).text(),
+      await (await app.request("/api/export?project=1")).text(),
     ) as {
       format: string;
       relationNames?: unknown;
@@ -3194,7 +3204,7 @@ describe("REST API v1", () => {
     ).toBe(400);
 
     // YAML export writes service endpoints by service id.
-    const exported = await app.request("/api/export");
+    const exported = await app.request("/api/export?project=1");
     const document = parseYaml(await exported.text()) as {
       relations: Array<Record<string, unknown>>;
     };
@@ -3270,7 +3280,7 @@ describe("REST API v1", () => {
   });
 
   it("accepts legacy YAML without properties and rejects duplicate property keys", async () => {
-    const exportedYaml = await (await app.request("/api/export")).text();
+    const exportedYaml = await (await app.request("/api/export?project=1")).text();
     const legacyDocument = parseYaml(exportedYaml) as {
       devices: Array<Record<string, unknown>>;
       services: Array<Record<string, unknown>>;
@@ -3348,7 +3358,7 @@ describe("REST API v1", () => {
     ).toEqual(before);
 
     const exported = parseYaml(
-      await (await app.request("/api/export")).text(),
+      await (await app.request("/api/export?project=1")).text(),
     ) as {
       services: Array<{ device: string }>;
     };
@@ -3483,7 +3493,7 @@ describe("REST API v1", () => {
       .run("url:https://icons.example/custom.svg", services[4].id);
 
     const exported = parseYaml(
-      await (await app.request("/api/export")).text(),
+      await (await app.request("/api/export?project=1")).text(),
     ) as {
       services: Array<{ iconKey: string | null }>;
     };
@@ -3530,7 +3540,7 @@ describe("REST API v1", () => {
       expect(imported.status).toBe(200);
 
       const reExported = parseYaml(
-        await (await targetApp.request("/api/export")).text(),
+        await (await targetApp.request("/api/export?project=1")).text(),
       ) as {
         exportedAt?: string;
         services: Array<{ iconKey: string | null }>;
@@ -3649,7 +3659,7 @@ describe("REST API v1", () => {
     });
     expect(badUsername.status).toBe(400);
 
-    const exported = await (await app.request("/api/export")).text();
+    const exported = await (await app.request("/api/export?project=1")).text();
     expect(exported).toContain('username: "root"');
     expect(exported).toContain('username: "moguno"');
   });
@@ -3799,7 +3809,7 @@ describe("REST API v1", () => {
 
     // The display order survives a YAML round trip (the document
     // sequence carries it; import reassigns 10, 20, 30, ...).
-    const exported = await (await app.request("/api/export")).text();
+    const exported = await (await app.request("/api/export?project=1")).text();
     const importedDatabase = new PortalDatabase({
       seedPath: fixtureSeedPath,
       filename: ":memory:",

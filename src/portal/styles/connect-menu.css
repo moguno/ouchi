@@ -1,9 +1,12 @@
 /* The SSH/SFTP chooser menu. Rendered in a portal with fixed
    positioning (device cards clip overflow), so it carries its own
-   placement-independent styling here. One item per line, names only. */
+   placement-independent styling here. One item per line, names only.
+   The z-index must clear the modal backdrops (1100/1200): the
+   menu is also opened from inside the status detail popup, and at
+   200 it rendered hidden under that backdrop (found 2026-12-09). */
 .ouchi-connect-menu {
   position: fixed;
-  z-index: 200;
+  z-index: 1300;
   min-width: 128px;
   background: #fff;
   border: 1px solid #e2e7ec;
@@ -27,5 +30,26 @@
 }
 
 .ouchi-connect-menu a:hover {
+  background: #eef4fb;
+}
+
+/* The compact trigger for the device-level connect button
+   (status cards, detail popup, map cards). */
+.ouchi-connect-trigger {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  border: 1px solid #d5dce3;
+  border-radius: 7px;
+  color: #55606a;
+  cursor: pointer;
+}
+
+.ouchi-connect-trigger:hover {
   background: #eef4fb;
 }

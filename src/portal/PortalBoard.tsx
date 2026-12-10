@@ -212,7 +212,9 @@ function NetworkCard({
                           selectedServiceId={selectedServiceId}
                           serviceStatusInfo={serviceStatusInfo}
                           services={services}
-                          statusInfo={deviceStatusInfo?.get(device.id)}
+                          statusInfo={deviceStatusInfo?.get(
+                            `${device.id}:${network.id}`,
+                          )}
                           visual={deviceVisual(
                             device.id,
                             selectedDeviceId,
@@ -492,7 +494,9 @@ export function ListBoard({
                                 }
                               >
                                 <StatusBubble
-                                  info={deviceStatusInfo?.get(device.id)}
+                                  info={deviceStatusInfo?.get(
+                                    `${device.id}:${network.id}`,
+                                  )}
                                 />
                                 <div className="ouchi-list-node-summary">
                                   <div className="ouchi-list-node-meta">

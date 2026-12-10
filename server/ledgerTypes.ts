@@ -7,7 +7,11 @@ import type {
   ValidationIssue,
 } from "../src/portal/types";
 
-export const LEDGER_FORMAT = "ouchi-ledger/18";
+export const LEDGER_FORMAT = "ouchi-ledger/21";
+export const V21_LEDGER_FORMAT = "ouchi-ledger/21";
+export const V20_LEDGER_FORMAT = "ouchi-ledger/20";
+export const V19_LEDGER_FORMAT = "ouchi-ledger/19";
+export const V18_LEDGER_FORMAT = "ouchi-ledger/18";
 export const V17_LEDGER_FORMAT = "ouchi-ledger/17";
 export const V16_LEDGER_FORMAT = "ouchi-ledger/16";
 export const V15_LEDGER_FORMAT = "ouchi-ledger/15";
@@ -37,6 +41,10 @@ export interface LedgerInterface {
   mac: string | null;
   monitorEnabled: boolean;
   properties: PortalProperties;
+  /** Plugin properties (ledger/20): a second memo map beside
+   * properties. Emitted only when non-empty. */
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
 }
 
 export interface LedgerDevice {
@@ -46,12 +54,31 @@ export interface LedgerDevice {
   category: PortalDeviceInput["category"];
   sshUser: string | null;
   sshPort: number | null;
+  /** Connect-menu switches (ledger/19), present only when they
+   * differ from the defaults (SSH offered, no admin web UI) —
+   * the same emission style as managementInterface below. Absent
+   * sshEnabled means true; the admin web fields describe the
+   * device's admin UI next to SSH/SFTP. */
+  sshEnabled?: boolean;
+  /** SFTP's own connect-menu switch (split out of sshEnabled in
+   * ledger/20). Absent means true, like sshEnabled. */
+  sftpEnabled?: boolean;
+  /** Device-level monitoring switch. Absent means true; emitted
+   * only when false, like the connect-menu switches. */
+  monitorEnabled?: boolean;
+  adminWebEnabled?: boolean;
+  adminWebScheme?: "http" | "https" | null;
+  adminWebPort?: number | null;
   meterEnabled: boolean;
   note: string | null;
   properties: PortalProperties;
-  /** Information-retrieval interface: the ledger id of one of this
-   * device's interfaces. Present only when configured. */
-  infoInterface?: number;
+  /** Plugin properties (ledger/20): a second memo map beside
+   * properties. Emitted only when non-empty. */
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
+  /** Management interface: the ledger id of one of this device's
+   * interfaces. Present only when configured. */
+  managementInterface?: number;
   interfaces: LedgerInterface[];
 }
 
@@ -62,6 +89,10 @@ export interface LedgerNetwork {
   accent: string;
   note: string | null;
   properties: PortalProperties;
+  /** Plugin properties (ledger/20): a second memo map beside
+   * properties. Emitted only when non-empty. */
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
   dhcpRanges: PortalDhcpRange[];
 }
 
@@ -78,6 +109,10 @@ export interface LedgerRelation {
   port?: number;
   protocol?: PortalServiceInput["protocol"];
   properties: PortalProperties;
+  /** Plugin properties (ledger/20): a second memo map beside
+   * properties. Emitted only when non-empty. */
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
 }
 
 export interface LedgerRelationName {
@@ -104,6 +139,10 @@ export interface LedgerService {
   iconKey: string | null;
   monitorEnabled: boolean;
   properties: PortalProperties;
+  /** Plugin properties (ledger/20): a second memo map beside
+   * properties. Emitted only when non-empty. */
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
 }
 
 export interface LedgerSshKey {
@@ -133,6 +172,10 @@ export interface LedgerDocument {
     title: string;
     color: string;
     properties: PortalProperties;
+    /** Plugin properties (ledger/20): emitted only when non-empty. */
+    pluginProperties?: PortalProperties;
+    /** Instruction properties (ledger/20): emitted only when non-empty. */
+    instructionProperties?: PortalProperties;
   };
   networks: LedgerNetwork[];
   devices: LedgerDevice[];

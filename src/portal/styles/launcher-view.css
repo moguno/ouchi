@@ -77,6 +77,22 @@
   gap: 14px;
 }
 
+/* The tile plus its corner plugin-action trigger. */
+.ouchi-launcher-tile-wrap {
+  position: relative;
+  display: flex;
+}
+
+.ouchi-launcher-tile-wrap > .ouchi-launcher-tile {
+  flex: 1;
+}
+
+.ouchi-launcher-tile-wrap .ouchi-plugin-action-trigger {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
 .ouchi-launcher-tile {
   display: flex;
   flex-direction: column;

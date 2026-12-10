@@ -6,6 +6,7 @@ import {
   type PortalInterface,
   type PortalLineEndpointShape,
   type PortalNetwork,
+  type PortalProperties,
   type PortalRelation,
   type PortalRelationName,
   type PortalService,
@@ -43,6 +44,9 @@ import {
   upgradeV15Document,
   upgradeV16Document,
   upgradeV17Document,
+  upgradeV18Document,
+  upgradeV19Document,
+  upgradeV20Document,
   upgradeV2Document,
   upgradeV3Document,
   upgradeV4Document,
@@ -55,6 +59,12 @@ import {
 } from "./yamlUpgrade";
 
 export { YAMLDataSourceError } from "./yamlUpgrade";
+
+/** The pluginProperties of one YAML entity (ledger/20): its
+ * plugin-property map, normalized like any memo map. */
+function pluginPropertiesOf(value: unknown): PortalProperties {
+  return normalizeProperties(value);
+}
 
 export function ledgerYamlToPortalData(input: string): PortalDataV2 {
   if (!input.trim()) {
@@ -79,7 +89,10 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     );
   }
 
-  const root = upgradeV17Document(
+  const root = upgradeV20Document(
+    upgradeV19Document(
+    upgradeV18Document(
+    upgradeV17Document(
     upgradeV16Document(
     upgradeV15Document(
     upgradeV14Document(
@@ -101,6 +114,9 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
           ),
         ),
       ),
+    ),
+    ),
+    ),
     ),
     ),
     ),
@@ -144,6 +160,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       accent: normalizeAccent(network.accent),
       note: nullableText(network.note),
       properties: normalizeProperties(network.properties),
+      pluginProperties: pluginPropertiesOf(network.pluginProperties),
+      instructionProperties: pluginPropertiesOf(network.instructionProperties),
       dhcpRanges: normalizeDhcpRanges(network.dhcpRanges),
       sortOrder: (index + 1) * 10,
     };
@@ -202,6 +220,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       name: hostname,
       petname: nullableText(device.petname),
       properties: normalizeProperties(device.properties),
+      pluginProperties: pluginPropertiesOf(device.pluginProperties),
+      instructionProperties: pluginPropertiesOf(device.instructionProperties),
       category: text(device.category) as PortalDeviceCategory,
       meterEnabled: device.meterEnabled === true,
       note: nullableText(device.note),
@@ -214,6 +234,15 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
         port: sshPort ?? 22,
       };
     }
+    portalDevice.sshEnabled = device.sshEnabled !== false;
+    portalDevice.sftpEnabled = device.sftpEnabled !== false;
+    portalDevice.monitorEnabled = device.monitorEnabled !== false;
+    portalDevice.adminWebEnabled = device.adminWebEnabled === true;
+    portalDevice.adminWebScheme =
+      device.adminWebScheme === "http" || device.adminWebScheme === "https"
+        ? device.adminWebScheme
+        : null;
+    portalDevice.adminWebPort = nullableNumber(device.adminWebPort);
     devices.push(portalDevice);
 
     if (hostname) {
@@ -276,6 +305,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
         mac: nullableText(iface.mac),
         monitorEnabled: iface.monitorEnabled === true,
         properties: normalizeProperties(iface.properties),
+        pluginProperties: pluginPropertiesOf(iface.pluginProperties),
+      instructionProperties: pluginPropertiesOf(iface.instructionProperties),
       };
       interfaces.push(portalInterface);
       const interfaceDocId = nullableNumber(iface.id);
@@ -469,6 +500,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
           ? relation.protocol
           : null,
       properties: normalizeProperties(relation.properties),
+      pluginProperties: pluginPropertiesOf(relation.pluginProperties),
+      instructionProperties: pluginPropertiesOf(relation.instructionProperties),
       color: relationName?.color ?? "",
       lineStart: relationName?.lineStart ?? "circle",
       lineEnd: relationName?.lineEnd ?? "circle",
@@ -514,6 +547,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       petname: text(service.petname),
       description: nullableText(service.description),
       properties: normalizeProperties(service.properties),
+      pluginProperties: pluginPropertiesOf(service.pluginProperties),
+      instructionProperties: pluginPropertiesOf(service.instructionProperties),
       scheme: text(service.scheme) as PortalServiceScheme,
       port: nullableNumber(service.port) ?? 0,
       protocol: text(service.protocol) as PortalServiceProtocol,
@@ -551,6 +586,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       domain: text(settings.domain),
       title: text(settings.title) || "あなたのホームラボ",
       properties: normalizeProperties(settings.properties),
+      pluginProperties: pluginPropertiesOf(settings.pluginProperties),
+      instructionProperties: pluginPropertiesOf(settings.instructionProperties),
     },
     projects: [
       {
@@ -559,6 +596,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
         title: text(settings.title) || "あなたのホームラボ",
         color: text(settings.color) || projectColorFromName(projectName),
         properties: normalizeProperties(settings.properties),
+        pluginProperties: pluginPropertiesOf(settings.pluginProperties),
+      instructionProperties: pluginPropertiesOf(settings.instructionProperties),
       },
     ],
   };

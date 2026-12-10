@@ -1,45 +1,112 @@
-// SSH 方式の情報取得。exporter が使えない場合のフォールバック
-// （2026-12-06 決定）。接続ユーザーは ouchi 固定（デバイスごとの設定は
-// 持たない）。システムの ssh クライアントを子プロセスで使うことで
+// SSH 方式の情報取得。接続ユーザーは pochi 全体の設定で決まる
+// （既定 ouchi、設定タブで変更可。デバイスごとの設定は持たない）。
+// システムの ssh クライアントを子プロセスで使うことで
 // npm 依存ゼロを保つ。
 import { execFile } from "node:child_process";
-import { cpuUsagePercent, buildReportFromValues } from "./metrics.js";
+import { cpuUsagePercent, cpuIowaitPercent, buildReportFromValues } from "./metrics.js";
 import { iconForOs } from "./os-icons.js";
+import { parseSshPort } from "./ouchi.js";
+import { FILE_MAX_BYTES, LOG_TAIL_LINES } from "./files.js";
 
 // 1回の SSH セッションで CPU を2回読む（差分で使用率を出す）。
+// IOWait（iowait 率）もこの全体行の内訳から同じ差分で出す。
 // df は -T（fstype 付き）-P（POSIX形式）-B1（バイト単位）。
 // 静的情報として /etc/os-release、uname -r、/proc/cpuinfo、nproc も読む。
+// ホスト名は hostname -f の FQDN をそのまま使い、取れなければ
+// /proc/sys/kernel/hostname の短い名前に倒す。
 // /proc/device-tree/model（ボード名）も読むが、CPU model とは別キー
 // （Board）として報告する。SSH 経路は x86 でも使う汎用経路なので、
 // ボード名を CPU model と読み替えるような解釈は混ぜない。末尾の NUL を
 // 除き、次のマーカーと行が繋がらないよう echo で改行を足す。
 // USB は /sys/bus/usb/devices/ の sysfs を直接読む（lsusb は usbutils
-// 依存なので使わない）。1デバイス1行で product|manufacturer|idVendor。
+// 依存なので使わない）。デバイスは1デバイス1行で
+// product|manufacturer|idVendor|デバイス名|speed。speed（交渉済みの
+// 実速度 Mbps）を USB バージョンに読み替えて角括弧で名前の前に
+// 付ける。クラスはデバイス全体の bDeviceClass ではなく、各
+// インターフェースの bInterfaceClass を別セクションで読み
+// （1インターフェース1行で デバイス名|bInterfaceClass|
+// bInterfaceProtocol）、文字列ではなくアイコンで表す。複合デバイスは
+// クラスごとに項目を分ける（値の文字列は同じで、アイコンだけが違う
+// 項目が並ぶ）。
 // ストレージの型番は /sys/block/<dev>/device/model（SATA・NVMe 共通）
-// を読み、無い場合（MMC/SD）は device/name に倒す。loop・ram は対象外。
-// 1デバイス1行で デバイス名|型番。
-export const REMOTE_COMMAND = [
-  "echo __STAT1__; grep '^cpu ' /proc/stat; sleep 1",
-  "echo __STAT2__; grep '^cpu ' /proc/stat",
-  "echo __MEM__; cat /proc/meminfo",
-  "echo __OS__; cat /etc/os-release 2>/dev/null; echo __UNAME__; uname -r",
-  "echo __CPUINFO__; cat /proc/cpuinfo; echo __NPROC__; nproc",
-  "echo __DTMODEL__; cat /proc/device-tree/model 2>/dev/null | tr -d '\\000'; echo",
-  "echo __USB__; for d in /sys/bus/usb/devices/*/; do printf '%s|%s|%s\\n' \"$(cat \"$d/product\" 2>/dev/null)\" \"$(cat \"$d/manufacturer\" 2>/dev/null)\" \"$(cat \"$d/idVendor\" 2>/dev/null)\"; done",
-  "echo __STORAGE__; for d in /sys/block/*/; do dev=${d%/}; dev=${dev##*/}; case \"$dev\" in loop*|ram*) continue;; esac; m=$(cat \"$d/device/model\" 2>/dev/null); [ -z \"$m\" ] && m=$(cat \"$d/device/name\" 2>/dev/null); printf '%s|%s\\n' \"$dev\" \"$m\"; done",
-  "echo __DF__; df -PT -B1",
-].join("; ");
+// を読み、無い場合（MMC/SD）は device/name に倒す。容量は
+// /sys/block/<dev>/size（512バイトセクタ数）から換算して型番の後ろに
+// 併記する。種類アイコンを決めるため device/type（SCSI デバイス種別）と
+// queue/rotational（回転体かどうか）も読む。loop・ram は対象外。
+// 1デバイス1行で デバイス名|型番|セクタ数|デバイス種別|rotational。
+// 機種名は DMI の /sys/class/dmi/id/product_name をそのまま読む
+// （メーカー名の前置などの整形はしない）。
+// 温度とファンは /sys/class/hwmon/hwmon*/ の temp*_input（ミリ℃）と
+// fan*_input（RPM）を読む。1センサー1行で
+// 種別|チップ名|番号|ラベル|値。hwmon が無い・読めない環境では
+// 行が出ないだけで、センサーなしとして扱う。
+// プロセス Top3 は /proc/<pid>/stat を1秒空けて2回読み、jiffies の
+// 差分で CPU を、2回目の読み取り時点の /proc/<pid>/status の VmRSS
+// でメモリを出す。stat は1プロセス1行でそのまま運び、
+// comm の切り出しや名前での合算は Node 側で行う。RSS は
+// 1プロセス1行で pid|kB。カーネルスレッド（cmdline が空 = stat の
+// flags に PF_KTHREAD が立つもの）は Node 側で除外する。
+// リモートコマンドはセクション（マーカー単位）の部品で持ち、
+// 設定で有効な項目に対応する部品だけを組み立てる（無効な項目は
+// 取得自体を省く）。全項目有効なら従来どおりの全面コマンドになる。
+// /proc/stat の全体行は CPU 本体だけでなく Top CPU の正規化
+// （全体 jiffies 差分）と IOWait の内訳（iowait フィールド）にも
+// 要るので、3項目を担当にする。IOWait は全体行の内訳利用だけ
+// なので、専用の読み取りは増やさない。
+const PROCESS_STAT_LOOP =
+  "for d in /proc/[0-9]*; do s=$(cat \"$d/stat\" 2>/dev/null); [ -n \"$s\" ] && printf 'S|%s\\n' \"$s\"; done";
+const REMOTE_SEGMENTS = [
+  { items: ["CPU", "Top CPU", "IOWait"], command: "echo __STAT1__; grep '^cpu ' /proc/stat; sleep 1" },
+  { items: ["CPU", "Top CPU", "IOWait"], command: "echo __STAT2__; grep '^cpu ' /proc/stat" },
+  { items: ["Top CPU"], command: `echo __PROC1__; ${PROCESS_STAT_LOOP}; sleep 1` },
+  { items: ["Top CPU", "Top Memory"], command: `echo __PROC2__; ${PROCESS_STAT_LOOP}` },
+  { items: ["Top Memory"], command: "for d in /proc/[0-9]*; do pid=${d#/proc/}; r=$(awk '/^VmRSS:/{print $2}' \"$d/status\" 2>/dev/null); [ -n \"$r\" ] && printf 'R|%s|%s\\n' \"$pid\" \"$r\"; done" },
+  { items: ["Memory"], command: "echo __MEM__; cat /proc/meminfo" },
+  { items: ["OS"], command: "echo __OS__; cat /etc/os-release 2>/dev/null" },
+  { items: ["Kernel"], command: "echo __UNAME__; uname -r" },
+  { items: ["Machine"], command: "echo __MACHINE__; cat /sys/class/dmi/id/product_name 2>/dev/null" },
+  { items: ["Hostname"], command: "echo __HOSTNAME__; cat /proc/sys/kernel/hostname 2>/dev/null; echo __FQDN__; hostname -f 2>/dev/null" },
+  { items: ["CPU model", "Cores"], command: "echo __CPUINFO__; cat /proc/cpuinfo" },
+  { items: ["Threads"], command: "echo __NPROC__; nproc" },
+  { items: ["Board"], command: "echo __DTMODEL__; cat /proc/device-tree/model 2>/dev/null | tr -d '\\000'; echo" },
+  { items: ["USB"], command: "echo __USB__; for d in /sys/bus/usb/devices/*/; do dev=${d%/}; dev=${dev##*/}; printf '%s|%s|%s|%s|%s\\n' \"$(cat \"$d/product\" 2>/dev/null)\" \"$(cat \"$d/manufacturer\" 2>/dev/null)\" \"$(cat \"$d/idVendor\" 2>/dev/null)\" \"$dev\" \"$(cat \"$d/speed\" 2>/dev/null)\"; done" },
+  { items: ["USB"], command: "echo __USBIF__; for i in /sys/bus/usb/devices/*:*/; do dev=${i%/}; dev=${dev##*/}; dev=${dev%%:*}; printf '%s|%s|%s\\n' \"$dev\" \"$(cat \"$i/bInterfaceClass\" 2>/dev/null)\" \"$(cat \"$i/bInterfaceProtocol\" 2>/dev/null)\"; done" },
+  { items: ["Storage"], command: "echo __STORAGE__; for d in /sys/block/*/; do dev=${d%/}; dev=${dev##*/}; case \"$dev\" in loop*|ram*) continue;; esac; m=$(cat \"$d/device/model\" 2>/dev/null); [ -z \"$m\" ] && m=$(cat \"$d/device/name\" 2>/dev/null); s=$(cat \"$d/size\" 2>/dev/null); t=$(cat \"$d/device/type\" 2>/dev/null); r=$(cat \"$d/queue/rotational\" 2>/dev/null); printf '%s|%s|%s|%s|%s\\n' \"$dev\" \"$m\" \"$s\" \"$t\" \"$r\"; done" },
+  { items: ["Temp", "Fans"], command: "echo __HWMON__; for h in /sys/class/hwmon/hwmon*/; do name=$(cat \"$h/name\" 2>/dev/null); for f in \"$h\"temp*_input; do [ -e \"$f\" ] || continue; b=${f%_input}; printf 'temp|%s|%s|%s|%s\\n' \"$name\" \"${b##*temp}\" \"$(cat \"${b}_label\" 2>/dev/null)\" \"$(cat \"$f\" 2>/dev/null)\"; done; for f in \"$h\"fan*_input; do [ -e \"$f\" ] || continue; b=${f%_input}; printf 'fan|%s|%s|%s|%s\\n' \"$name\" \"${b##*fan}\" \"$(cat \"${b}_label\" 2>/dev/null)\" \"$(cat \"$f\" 2>/dev/null)\"; done; done" },
+  { items: ["Disks"], command: "echo __DF__; df -PT -B1" },
+];
 
-// ディスクとして扱わない疑似ファイルシステム（metrics.js と同じ基準）。
+/** 全項目有効な場合のリモートコマンド（従来の全面取得）。 */
+export const REMOTE_COMMAND = REMOTE_SEGMENTS.map((segment) => segment.command).join("; ");
+
+/**
+ * 有効な項目（項目名の Set）に対応するセクションだけを組み立てた
+ * リモートコマンドを返す。enabled 省略時は全面コマンド。
+ */
+export function buildRemoteCommand(enabled = null) {
+  if (!enabled) return REMOTE_COMMAND;
+  return REMOTE_SEGMENTS.filter((segment) =>
+    segment.items.some((name) => enabled.has(name)),
+  )
+    .map((segment) => segment.command)
+    .join("; ");
+}
+
+// ディスクとして扱わない疑似ファイルシステム。
 const EXCLUDED_FSTYPES = new Set(["tmpfs", "devtmpfs", "ramfs", "squashfs", "autofs", "fuse.gvfsd-fuse"]);
 
-/** /proc/stat の "cpu" 行から {total, idle} スナップショットを作る。 */
+/**
+ * /proc/stat の "cpu" 行から {total, idle, iowait} スナップショットを
+ * 作る。値の並びは user, nice, system, idle, iowait, irq, softirq,
+ * steal, ... で、iowait は5番目（values[4]）。この形が metrics.js
+ * の差分計算（cpuUsagePercent / cpuIowaitPercent）の入力になる。
+ */
 export function parseCpuLine(line) {
   const parts = (line ?? "").trim().split(/\s+/);
   if (parts[0] !== "cpu") return null;
   const values = parts.slice(1).map(Number);
   if (values.length < 5 || values.some((v) => !Number.isFinite(v))) return null;
-  return { total: values.reduce((a, b) => a + b, 0), idle: values[3] };
+  return { total: values.reduce((a, b) => a + b, 0), idle: values[3], iowait: values[4] };
 }
 
 /** /proc/meminfo から MemTotal / MemAvailable（バイト）を取る。 */
@@ -49,6 +116,118 @@ export function parseMeminfo(text) {
     return match ? Number(match[1]) * 1024 : undefined;
   };
   return { memTotalBytes: read("MemTotal"), memAvailableBytes: read("MemAvailable") };
+}
+
+// カーネルスレッドを示す stat の flags ビット（PF_KTHREAD）。
+// カーネルスレッドは cmdline が空で、ユーザープロセスとは別物なので
+// Top3 から除外する。/proc/<pid>/cmdline は proc ファイルの性質上
+// サイズが常に 0 と報告されるため、空かどうかはフラグで判定する
+// （空になるのはこのフラグを持つスレッドだけなので対象は一致する）。
+const PF_KTHREAD = 0x200000;
+
+/**
+ * /proc/<pid>/stat の1行を {pid, comm, ticks, kernel} に分解する。
+ * comm は括弧内に空白や ")" を含みうるので、最初の "(" と最後の
+ * ")" で切り出す。ticks は utime（14番）＋ stime（15番）。
+ * 解釈できない行は null。
+ */
+export function parseProcessStatLine(line) {
+  const text = (line ?? "").trim();
+  const open = text.indexOf("(");
+  const close = text.lastIndexOf(")");
+  if (open < 0 || close <= open) return null;
+  const pid = Number(text.slice(0, open).trim());
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const comm = text.slice(open + 1, close);
+  if (!comm) return null;
+  const rest = text.slice(close + 1).trim().split(/\s+/);
+  // rest はフィールド3（state）始まり: [6] = flags（9番）、
+  // [11] = utime（14番）、[12] = stime（15番）。
+  if (rest.length < 13) return null;
+  const flags = Number(rest[6]);
+  const utime = Number(rest[11]);
+  const stime = Number(rest[12]);
+  if (!Number.isFinite(flags) || !Number.isFinite(utime) || !Number.isFinite(stime)) {
+    return null;
+  }
+  return { pid, comm, ticks: utime + stime, kernel: (flags & PF_KTHREAD) !== 0 };
+}
+
+/**
+ * プロセスセクション（__PROC1__ / __PROC2__）のテキストを
+ * pid → {comm, ticks, kernel, rssBytes?} の Map にする。
+ * 行の形式は "S|<stat の行そのまま>" と "R|<pid>|<VmRSS kB>"。
+ * stat の行は comm に "|" を含みうるので、区切りは先頭の "S|" だけ
+ * を見て残りを丸ごと stat として解釈する。解釈できない行と、
+ * 読めなかったプロセス（行自体が無い）は黙って対象外にする。
+ */
+export function parseProcessSection(text) {
+  const byPid = new Map();
+  for (const line of (text ?? "").split("\n")) {
+    if (line.startsWith("S|")) {
+      const parsed = parseProcessStatLine(line.slice(2));
+      if (parsed) byPid.set(parsed.pid, { ...parsed });
+    } else if (line.startsWith("R|")) {
+      const [, pidText, kbText] = line.split("|");
+      const pid = Number(pidText);
+      const kb = Number(kbText);
+      const entry = Number.isInteger(pid) ? byPid.get(pid) : undefined;
+      if (entry && Number.isFinite(kb) && kb >= 0) entry.rssBytes = kb * 1024;
+    }
+  }
+  return byPid;
+}
+
+/**
+ * 2回のプロセス読み取りから Top CPU / Top Memory を作る。
+ * どちらも名前（comm）で合算し、値の降順に最大3件を
+ * [{name, percent}] で返す（同値なら名前順で安定させる）。
+ * - Top CPU: プロセスの jiffies 差分 ÷ 全体 jiffies 差分 × 100
+ *   （CPU プロパティと同じ正規化）。1回目に居ないプロセスは
+ *   基準が無いので対象外、消えたプロセスも対象外。差分が
+ *   0 以下のプロセスは載せない。
+ * - Top Memory: 2回目時点の RSS 合計 ÷ MemTotal × 100。
+ *   RSS が無い・0 のプロセスは載せない。
+ * カーネルスレッドは両方から除外する。材料が欠けている場合
+ * （全体差分が取れない等）はその側を空配列にする。
+ */
+export function topProcesses(first, second, { totalDelta, memTotalBytes } = {}) {
+  const rank = (totals) =>
+    [...totals.entries()]
+      .map(([name, percent]) => ({ name, percent }))
+      .filter((entry) => entry.percent > 0)
+      .sort((a, b) => b.percent - a.percent || (a.name < b.name ? -1 : 1))
+      .slice(0, 3);
+
+  let topCpu = [];
+  if (first && second && Number.isFinite(totalDelta) && totalDelta > 0) {
+    const totals = new Map();
+    for (const [pid, current] of second) {
+      if (current.kernel) continue;
+      const previous = first.get(pid);
+      if (!previous) continue;
+      const delta = current.ticks - previous.ticks;
+      if (delta <= 0) continue;
+      totals.set(current.comm, (totals.get(current.comm) ?? 0) + (delta / totalDelta) * 100);
+    }
+    topCpu = rank(totals);
+  }
+
+  let topMemory = [];
+  if (second && Number.isFinite(memTotalBytes) && memTotalBytes > 0) {
+    const totals = new Map();
+    for (const current of second.values()) {
+      if (current.kernel) continue;
+      if (!Number.isFinite(current.rssBytes) || current.rssBytes <= 0) continue;
+      totals.set(
+        current.comm,
+        (totals.get(current.comm) ?? 0) + (current.rssBytes / memTotalBytes) * 100,
+      );
+    }
+    topMemory = rank(totals);
+  }
+
+  return { topCpu, topMemory };
 }
 
 /** df -PT -B1 の出力からディスク配列を作る。 */
@@ -133,43 +312,361 @@ export function parseCpuinfo(text) {
   };
 }
 
-/**
- * __USB__ セクション（1行 = product|manufacturer|idVendor）から
- * USB デバイス名の配列を作る。各要素は「メーカー名 製品名」の連結
- * （メーカー名が取れなければ製品名のみ）。product が空のものと、
- * ルートハブ（idVendor 1d6b = Linux Foundation）は除く。同じ製品が
- * 複数あればそのまま複数回並べる（array は重複可の列挙）。
- */
-export function parseUsbDevices(text) {
-  const names = [];
-  for (const line of (text ?? "").split("\n")) {
-    const [product, manufacturer, idVendor] = line.split("|").map((part) => (part ?? "").trim());
-    if (!product) continue;
-    if (idVendor.toLowerCase() === "1d6b") continue;
-    names.push(manufacturer ? `${manufacturer} ${product}` : product);
+// USB インターフェースクラス（bInterfaceClass、16進2桁）の表示名。
+// 対応表に無いコードは表示しない（名前のみになる）。デバイス全体の
+// bDeviceClass は複合デバイスで 00（インターフェース定義）になる
+// ことが多いため使わず、インターフェース側のクラスだけを見る。
+const USB_INTERFACE_CLASS_NAMES = {
+  "01": "Audio",
+  "02": "CDC Control",
+  "03": "HID",
+  "05": "Physical",
+  "06": "Image",
+  "07": "Printer",
+  "08": "Mass Storage",
+  "09": "Hub",
+  "0a": "CDC Data",
+  "0b": "Smart Card",
+  "0d": "Content Security",
+  "0e": "Video",
+  "0f": "Personal Healthcare",
+  "10": "Audio/Video",
+  "dc": "Diagnostic",
+  "e0": "Wireless",
+  "ef": "Miscellaneous",
+  "fe": "Application Specific",
+  "ff": "Vendor Specific",
+};
+
+// HID（03）は bInterfaceProtocol で細分する（01 = キーボード、
+// 02 = マウス）。それ以外のプロトコルは HID のみの表示にする。
+const USB_HID_PROTOCOL_NAMES = { "01": "Keyboard", "02": "Mouse" };
+
+/** クラスコードとプロトコル（どちらも16進文字列）から表示ラベルを作る。対応表に無いクラスでは undefined。 */
+function usbInterfaceLabel(classHex, protocolHex) {
+  const name = USB_INTERFACE_CLASS_NAMES[classHex];
+  if (!name) return undefined;
+  if (classHex === "03") {
+    const sub = USB_HID_PROTOCOL_NAMES[protocolHex];
+    if (sub) return `HID / ${sub}`;
   }
-  return names;
+  return name;
 }
 
 /**
- * __STORAGE__ セクション（1行 = デバイス名|型番）からストレージの
- * 型番リスト [{device, model}] を作る。型番は空白を丸めて正規化する。
- * 型番が空のもの、16進IDや数値だけの「名前でない」値（virtio の
- * vendor 数値など）、loop・ram のような疑似デバイスは除く。
- * （device/name へのフォールバックはリモート側で済ませてある。）
+ * __USBIF__ セクション（1行 = デバイス名|bInterfaceClass|
+ * bInterfaceProtocol）から、デバイス名 → クラスラベルの配列の
+ * Map を作る。ラベルは重複を除き、出現順を保つ。対応表に無い
+ * クラスコードの行は読み捨てる。
+ */
+export function parseUsbInterfaces(text) {
+  const byDevice = new Map();
+  for (const line of (text ?? "").split("\n")) {
+    const [device, classHex, protocolHex] = line
+      .split("|")
+      .map((part) => (part ?? "").trim().toLowerCase());
+    if (!device) continue;
+    const label = usbInterfaceLabel(classHex, protocolHex);
+    if (!label) continue;
+    const labels = byDevice.get(device) ?? [];
+    if (!labels.includes(label)) labels.push(label);
+    byDevice.set(device, labels);
+  }
+  return byDevice;
+}
+
+// USB の接続速度（sysfs の speed、Mbps の数値文字列）から表示用の
+// バージョン文字列への対応。speed は交渉済みの実速度なので、
+// デバイスの対応上限ではなく実際のリンクの世代を表す。対応表に
+// 無い値・数値でない値では undefined（併記しない）。
+const USB_SPEED_VERSIONS = {
+  "1.5": "1.0",
+  "12": "1.1",
+  "480": "2.0",
+  "5000": "3.0",
+  "10000": "3.1",
+  "20000": "3.2",
+  "40000": "4.0",
+};
+
+/** speed の値（Mbps）から表示用バージョンを返す。対応表に無ければ undefined。 */
+export function usbVersionForSpeed(speedText) {
+  const speed = Number((speedText ?? "").trim());
+  if (!Number.isFinite(speed)) return undefined;
+  return USB_SPEED_VERSIONS[String(speed)];
+}
+
+// USB クラスラベル → アイコン（ouchi の契約に合わせた完全形
+// "iconify:<prefix>:<name>" で持つ。素の "mdi:..." は検証で 400 に
+// なる）。クラスは文字列ではなくこのアイコンで表す。HID は
+// プロトコル細分（Keyboard / Mouse）ごとに分け、細分なしの HID は
+// ゲームパッドに倒す。CDC は Control / Data ともシリアルポート。
+// 専用アイコンの無いクラス（Physical / Miscellaneous /
+// Application Specific / Vendor Specific）は汎用に倒す。
+const USB_CLASS_ICONS = {
+  "Mass Storage": "iconify:mdi:harddisk",
+  "HID / Keyboard": "iconify:mdi:keyboard",
+  "HID / Mouse": "iconify:mdi:mouse",
+  HID: "iconify:mdi:gamepad",
+  Audio: "iconify:mdi:headphones",
+  Video: "iconify:mdi:webcam",
+  Hub: "iconify:mdi:hub",
+  "CDC Control": "iconify:mdi:serial-port",
+  "CDC Data": "iconify:mdi:serial-port",
+  Printer: "iconify:mdi:printer",
+  Image: "iconify:mdi:scanner",
+  "Smart Card": "iconify:mdi:smart-card",
+  Wireless: "iconify:mdi:bluetooth",
+  "Content Security": "iconify:mdi:shield",
+  "Personal Healthcare": "iconify:mdi:stethoscope",
+  "Audio/Video": "iconify:mdi:monitor",
+  Diagnostic: "iconify:mdi:wrench",
+  Physical: "iconify:mdi:vibrate",
+  Miscellaneous: "iconify:mdi:chip",
+  "Application Specific": "iconify:mdi:chip",
+  "Vendor Specific": "iconify:mdi:chip",
+};
+
+/**
+ * __USB__ セクション（1行 = product|manufacturer|idVendor|デバイス名|
+ * speed）から USB の項目配列 [{value, icon?}] を作る。value は
+ * 「メーカー名 製品名」の連結（メーカー名が取れなければ製品名のみ）
+ * で、接続バージョンが読めたデバイスは名前の前に角括弧で付ける
+ * （バージョン括弧と名前の間はスペース1つ。例: "[3.0] RTL9210
+ * NVME"）。product が空のものと、ルートハブ（idVendor 1d6b =
+ * Linux Foundation）は除く。同じ製品が複数あればそのまま複数回
+ * 並べる（array は重複可の列挙）。
+ * クラスは文字列に混ぜず、interfaces（parseUsbInterfaces の結果）の
+ * ラベルごとに項目を分け、各項目の icon にそのクラスのアイコンを
+ * 入れる（複合デバイスは値が同じでアイコンだけ違う項目が並ぶ）。
+ * 行の順序はラベルの出現順を保つ。クラスが無いデバイスは
+ * icon なしの1項目だけになる。speed フィールドの無い旧形式
+ * （4フィールドまで）の行も従来どおり処理する。
+ */
+export function parseUsbDevices(text, interfaces = new Map()) {
+  const items = [];
+  for (const line of (text ?? "").split("\n")) {
+    const [product, manufacturer, idVendor, device, speed] = line
+      .split("|")
+      .map((part) => (part ?? "").trim());
+    if (!product) continue;
+    if (idVendor.toLowerCase() === "1d6b") continue;
+    const version = usbVersionForSpeed(speed);
+    let value = version ? `[${version}] ` : "";
+    value += manufacturer ? `${manufacturer} ${product}` : product;
+    const labels = device ? interfaces.get(device) : undefined;
+    if (labels?.length) {
+      for (const label of labels) {
+        const item = { value };
+        const icon = USB_CLASS_ICONS[label];
+        if (icon) item.icon = icon;
+        items.push(item);
+      }
+    } else {
+      items.push({ value });
+    }
+  }
+  return items;
+}
+
+/**
+ * 容量（バイト）を併記用の文字列にする。1000 GB 未満は GB（10^9 換算、
+ * 整数に丸める）、1000 GB 以上は TB（10^12 換算、小数第2位までで
+ * 末尾のゼロは落とす）。容量として意味を持たない値（0以下・非数・
+ * GB に丸めて 0 になる極小サイズ）では undefined を返し、併記しない。
+ */
+export function formatStorageCapacity(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return undefined;
+  const gb = Math.round(bytes / 1e9);
+  if (gb < 1) return undefined;
+  if (gb < 1000) return `${gb}GB`;
+  const tb = Math.round((bytes / 1e12) * 100) / 100;
+  return `${tb}TB`;
+}
+
+/**
+ * ストレージの種類アイコンを決める（ouchi の契約に合わせた完全形
+ * "iconify:<prefix>:<name>"）。判定の優先順は:
+ * 1. 光学ドライブ（デバイス名が sr*、または device/type が 5 =
+ *    SCSI の CD/DVD）→ mdi:disc
+ * 2. NVMe（デバイス名が nvme*）→ bi:nvme-fill
+ * 3. SD / MMC（デバイス名が mmcblk*）→ mdi:sd-card
+ * 4. HDD（queue/rotational が 1 = 回転体）→ mdi:harddisk
+ * 5. SSD（rotational が 0）→ clarity:ssd-solid
+ * 6. どれでもなければ汎用 → mdi:database
+ * 名前ベースの判定を rotational より先に置くのは、SD カード等が
+ * rotational = 0 を返しても SSD と誤判定しないため。光学は
+ * rotational の値にかかわらず最優先。
+ */
+export function storageIconFor(device, deviceType, rotational) {
+  if (device.startsWith("sr") || (deviceType ?? "").trim() === "5") {
+    return "iconify:mdi:disc";
+  }
+  if (device.startsWith("nvme")) return "iconify:bi:nvme-fill";
+  if (device.startsWith("mmcblk")) return "iconify:mdi:sd-card";
+  const rot = (rotational ?? "").trim();
+  if (rot === "1") return "iconify:mdi:harddisk";
+  if (rot === "0") return "iconify:clarity:ssd-solid";
+  return "iconify:mdi:database";
+}
+
+/**
+ * __STORAGE__ セクション（1行 = デバイス名|型番|セクタ数|
+ * デバイス種別|rotational）からストレージのリスト
+ * [{device, model, icon}] を作る。型番は空白を丸めて正規化し、
+ * セクタ数が読めたデバイスは型番の後ろに容量（セクタ数 × 512
+ * バイトを換算）をスペース区切りで併記する。icon は種類アイコン
+ * （storageIconFor）。型番が空のもの、16進IDや数値だけの
+ * 「名前でない」値（virtio の vendor 数値など）、loop・ram の
+ * ような疑似デバイスは除く。（device/name へのフォールバックは
+ * リモート側で済ませてある。セクタ数が無い・数値でない行は
+ * 容量なしとして型番のみにする。デバイス種別・rotational の
+ * フィールドが無い旧形式の行も、名前で判定できる範囲で処理する。）
  */
 export function parseStorageDevices(text) {
   const devices = [];
   for (const line of (text ?? "").split("\n")) {
-    const [device, ...rest] = line.split("|");
-    const name = (device ?? "").trim();
-    const model = rest.join("|").replace(/\s+/g, " ").trim();
+    const parts = line.split("|");
+    const name = (parts[0] ?? "").trim();
     if (!name || name.startsWith("loop") || name.startsWith("ram")) continue;
+    // 新形式は末尾3つが セクタ数|デバイス種別|rotational。型番に
+    // "|" を含む行でも末尾から取ることで崩れないようにする。
+    const extended = parts.length >= 5;
+    const modelParts = extended
+      ? parts.slice(1, -3)
+      : parts.length >= 3
+        ? parts.slice(1, -1)
+        : parts.slice(1);
+    const model = modelParts.join("|").replace(/\s+/g, " ").trim();
     if (!model) continue;
     if (/^0x[0-9a-f]+$/i.test(model) || /^\d+$/.test(model)) continue;
-    devices.push({ device: name, model });
+    const sectorsText = extended
+      ? parts[parts.length - 3]
+      : parts.length >= 3
+        ? parts[parts.length - 1]
+        : undefined;
+    const sectors = sectorsText !== undefined ? Number(sectorsText.trim()) : NaN;
+    const capacity = Number.isInteger(sectors) && sectors > 0
+      ? formatStorageCapacity(sectors * 512)
+      : undefined;
+    const icon = storageIconFor(
+      name,
+      extended ? parts[parts.length - 2] : undefined,
+      extended ? parts[parts.length - 1] : undefined,
+    );
+    devices.push({ device: name, model: capacity ? `${model} ${capacity}` : model, icon });
   }
   return devices;
+}
+
+/**
+ * hwmon のセンサーラベルを決める。ラベル（temp*_label / fan*_label）
+ * がある場合はそのまま使う。空ならチップ名と種別・番号から作る
+ * （例: "k10temp temp1"、"nct6775 fan1"）。同一ラベルが重なったら
+ * チップ名を前置して区別し（例: "coretemp Core 0"）、それでも重なる
+ * 場合は番号や連番を付ける。used は種別ごとの Set で、決めたラベルを
+ * 登録しながら使う。
+ */
+function hwmonSensorLabel(kind, chip, index, label, used) {
+  const base = label || (chip ? `${chip} ${kind}${index}` : `${kind}${index}`);
+  let candidate = base;
+  if (used.has(candidate)) {
+    candidate =
+      chip && !base.startsWith(`${chip} `) ? `${chip} ${base}` : `${base} ${index}`;
+  }
+  let suffix = 2;
+  while (used.has(candidate)) {
+    candidate = `${base} (${suffix})`;
+    suffix += 1;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+/**
+ * __HWMON__ セクション（1行 = 種別|チップ名|番号|ラベル|値）から
+ * 温度 [{label, celsius}] とファン [{label, rpm}] を作る。温度の値は
+ * ミリ℃なので℃へ換算して整数に丸める。ファンは RPM そのまま
+ * （0 = 停止中も有効な値として含める）。数値として読めない行は
+ * 読み捨てる。map の上限に合わせて種別ごとに先着16件まで。
+ */
+export function parseHwmon(text) {
+  const temps = [];
+  const fans = [];
+  const usedTempLabels = new Set();
+  const usedFanLabels = new Set();
+  for (const line of (text ?? "").split("\n")) {
+    const parts = line.split("|").map((part) => (part ?? "").trim());
+    if (parts.length < 5) continue;
+    const kind = parts[0];
+    if (kind !== "temp" && kind !== "fan") continue;
+    const chip = parts[1];
+    const index = parts[2];
+    // ラベルに "|" を含む行でも崩れないよう、値は末尾から取る。
+    // 空文字列は Number("") が 0 になってしまうので、先に弾く。
+    const valueText = parts[parts.length - 1];
+    if (valueText === "") continue;
+    const value = Number(valueText);
+    if (!Number.isFinite(value)) continue;
+    const label = parts.slice(3, -1).join("|").trim();
+    if (kind === "temp") {
+      if (temps.length >= 16) continue;
+      temps.push({
+        label: hwmonSensorLabel(kind, chip, index, label, usedTempLabels),
+        celsius: Math.round(value / 1000),
+      });
+    } else {
+      if (fans.length >= 16) continue;
+      fans.push({
+        label: hwmonSensorLabel(kind, chip, index, label, usedFanLabels),
+        rpm: value,
+      });
+    }
+  }
+  return { temps, fans };
+}
+
+// DMI の product_name にベンダが残すプレースホルダ定型値。これらは
+// 機種名ではないので報告しない。判定は値全体との完全一致（大小文字は
+// 不問）のみで、部分一致で実名を落とすことはしない。
+const DMI_PRODUCT_PLACEHOLDERS = new Set([
+  "to be filled by o.e.m.",
+  "to be determined by o.e.m.",
+  "none",
+  "not specified",
+  "not applicable",
+  "n/a",
+  "default string",
+  "system product name",
+  "o.e.m.",
+  "oem",
+  "unknown",
+]);
+
+/**
+ * DMI の product_name（機種名）を読む。前後の空白を除いた最初の
+ * 非空行を返し、プレースホルダ定型値なら名前でないものとして
+ * undefined を返す。ファイルが無い環境（ARM 等）では undefined。
+ */
+export function parseDmiProductName(text) {
+  for (const line of (text ?? "").split("\n")) {
+    const value = line.trim();
+    if (!value) continue;
+    if (DMI_PRODUCT_PLACEHOLDERS.has(value.toLowerCase())) return undefined;
+    return value;
+  }
+  return undefined;
+}
+
+/**
+ * 報告する Hostname を決める。値は接続した1つの名前で、分離はしない。
+ * FQDN（hostname -f の結果）が取れればそれをそのまま使い、取れなければ
+ * 短いホスト名（/proc/sys/kernel/hostname）に倒す。どちらも無ければ
+ * undefined。
+ */
+export function parseHostname(fqdnText, hostnameText) {
+  const firstLine = (text) => (text ?? "").split("\n")[0]?.trim() || undefined;
+  return firstLine(fqdnText) ?? firstLine(hostnameText);
 }
 
 /** nproc の出力からスレッド数を取る。 */
@@ -182,23 +679,34 @@ export function parseNproc(text) {
 const SECTION_MARKERS = {
   __STAT1__: "stat1",
   __STAT2__: "stat2",
+  __PROC1__: "proc1",
+  __PROC2__: "proc2",
   __MEM__: "mem",
   __OS__: "os",
   __UNAME__: "uname",
+  __MACHINE__: "machine",
+  __HOSTNAME__: "hostname",
+  __FQDN__: "fqdn",
   __CPUINFO__: "cpuinfo",
   __NPROC__: "nproc",
   __DTMODEL__: "dtmodel",
   __USB__: "usb",
+  __USBIF__: "usbif",
   __STORAGE__: "storage",
+  __HWMON__: "hwmon",
   __DF__: "df",
 };
 
 /**
  * SSH 実行結果のテキスト全体を {properties, percents} へ変換する。
  * osIcons は OS の ID → アイコン識別子の対応表（無くても動く）。
+ * enabled（項目名の Set）が与えられた場合、無効な項目は結果に
+ * 含めない。解釈不能の判定は「どのセクションにも中身が無い」
+ * こととする（項目を無効化するとセクション自体を要求しないため、
+ * 個別の指標の有無では判定できない）。
  */
-export function buildSshReport(text, osIcons) {
-  const sections = { stat1: "", stat2: "", mem: "", os: "", uname: "", cpuinfo: "", nproc: "", dtmodel: "", usb: "", storage: "", df: "" };
+export function buildSshReport(text, osIcons, enabled = null) {
+  const sections = { stat1: "", stat2: "", proc1: "", proc2: "", mem: "", os: "", uname: "", machine: "", hostname: "", fqdn: "", cpuinfo: "", nproc: "", dtmodel: "", usb: "", usbif: "", storage: "", hwmon: "", df: "" };
   let current = null;
   for (const line of (text ?? "").split("\n")) {
     if (Object.hasOwn(SECTION_MARKERS, line)) current = SECTION_MARKERS[line];
@@ -207,42 +715,62 @@ export function buildSshReport(text, osIcons) {
   const snap1 = parseCpuLine(sections.stat1.split("\n")[0]);
   const snap2 = parseCpuLine(sections.stat2.split("\n")[0]);
   const cpuUsage = cpuUsagePercent(snap1, snap2);
+  // IOWait は CPU と同じ2回読みの差分・同じ区間から出す。
+  const iowait = cpuIowaitPercent(snap1, snap2);
   const { memTotalBytes, memAvailableBytes } = parseMeminfo(sections.mem);
   const disks = parseDf(sections.df);
-  if (memTotalBytes === undefined && disks.length === 0 && cpuUsage === null) {
+  if (!Object.values(sections).some((section) => section.trim())) {
     throw new Error("SSH の出力を解釈できませんでした");
   }
   const { prettyName, id } = parseOsRelease(sections.os);
   const kernel = sections.uname.trim().split("\n")[0]?.trim() || undefined;
+  const machine = parseDmiProductName(sections.machine);
+  const hostname = parseHostname(sections.fqdn, sections.hostname);
   const { cpuModel, cores } = parseCpuinfo(sections.cpuinfo);
   // CPU 名は cpuinfo の model name → Model → Hardware（parseCpuinfo 内）
   // のみ。device-tree のボード名は CPU model へ読み替えず、別キー
   // Board としてそのまま渡す（device-tree が無い環境では省かれる）。
   const board = parseDeviceTreeModel(sections.dtmodel);
   const threads = parseNproc(sections.nproc);
-  const usb = parseUsbDevices(sections.usb);
+  const usb = parseUsbDevices(sections.usb, parseUsbInterfaces(sections.usbif));
   const storage = parseStorageDevices(sections.storage);
-  return buildReportFromValues({
-    cpuUsage,
-    memTotalBytes,
-    memAvailableBytes,
-    disks,
-    os: prettyName ? { name: prettyName, icon: iconForOs(osIcons, id) } : undefined,
-    kernel,
-    cpuModel,
-    cores,
-    threads,
-    board,
-    usb,
-    storage,
-  });
+  const { temps, fans } = parseHwmon(sections.hwmon);
+  // プロセス Top3 は SSH 経路のみ。全体 jiffies の差分は /proc/stat
+  // の2回読み（CPU 本体と共用）から取る。
+  const totalDelta = snap1 && snap2 ? snap2.total - snap1.total : null;
+  const { topCpu, topMemory } = topProcesses(
+    parseProcessSection(sections.proc1),
+    parseProcessSection(sections.proc2),
+    { totalDelta, memTotalBytes },
+  );
+  return buildReportFromValues(
+    {
+      cpuUsage,
+      iowait,
+      memTotalBytes,
+      memAvailableBytes,
+      disks,
+      temps,
+      fans,
+      topCpu,
+      topMemory,
+      os: prettyName ? { name: prettyName, icon: iconForOs(osIcons, id) } : undefined,
+      kernel,
+      machine,
+      hostname,
+      cpuModel,
+      cores,
+      threads,
+      board,
+      usb,
+      storage,
+    },
+    enabled,
+  );
 }
 
-/**
- * ssh で対象に接続して情報を取る。失敗時は例外。
- * 戻り値は buildSshReport と同じ {properties, percents}。
- */
-export function collectViaSsh(ip, { keyPath, knownHostsPath, user = "ouchi", timeoutMs = 15000, exec = execFile, osIcons } = {}) {
+/** ssh の共通引数（鍵・接続先・ポート）を組み立てる。command は呼び出し側が末尾へ足す。 */
+function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, timeoutMs = 15000 }) {
   const args = [
     "-i", keyPath,
     "-o", "BatchMode=yes",
@@ -250,7 +778,23 @@ export function collectViaSsh(ip, { keyPath, knownHostsPath, user = "ouchi", tim
     "-o", `ConnectTimeout=${Math.max(1, Math.ceil(timeoutMs / 1000))}`,
   ];
   if (knownHostsPath) args.push("-o", `UserKnownHostsFile=${knownHostsPath}`);
-  args.push(`${user}@${ip}`, REMOTE_COMMAND);
+  const sshPort = parseSshPort(port);
+  if (sshPort !== null) args.push("-p", String(sshPort));
+  args.push(`${user}@${ip}`);
+  return args;
+}
+
+/**
+ * ssh で対象に接続して情報を取る。失敗時は例外。
+ * 戻り値は buildSshReport と同じ {properties, percents}。
+ * enabled（項目名の Set）を与えると、対応するセクションだけを
+ * 要求する（無効な項目は取得自体を省く）。
+ * port（targets の info.sshPort 由来）を与えると -p で接続する。
+ * 未指定・不正値なら -p を付けず、ssh の既定（22）に任せる。
+ */
+export function collectViaSsh(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, timeoutMs = 15000, exec = execFile, osIcons, enabled = null } = {}) {
+  const args = buildSshArgs(ip, { keyPath, knownHostsPath, user, port, timeoutMs });
+  args.push(buildRemoteCommand(enabled));
   return new Promise((resolve, reject) => {
     exec("ssh", args, { timeout: timeoutMs + 5000 }, (error, stdout, stderr) => {
       if (error) {
@@ -259,10 +803,130 @@ export function collectViaSsh(ip, { keyPath, knownHostsPath, user = "ouchi", tim
         return;
       }
       try {
-        resolve(buildSshReport(stdout ?? "", osIcons));
+        resolve(buildSshReport(stdout ?? "", osIcons, enabled));
       } catch (parseError) {
         reject(parseError);
       }
+    });
+  });
+}
+
+// ---- レジストリ指定ファイルの取得（pochi.file.files / pochi.log.files） ----
+//
+// コールバック（GET /file/... ・ /log/...）が来た時点で使う取得。
+// ファイルの中身は任意のテキスト（改行・マーカー似の行を含みうる）
+// なので、生のままでは区切れない。リモートで base64 化し、通し番号の
+// マーカー行で挟んで運ぶ。読めないファイル（存在しない・通常ファイル
+// でない・読み取り権限なし・base64 が無い）には OK マーカーを出さず、
+// そのファイルだけを飛ばす。パスはレジストリ由来の文字列なので、
+// リモートコマンドへ埋め込むときは必ずシェルの単一引用符で安全に
+// クォートし、読み取りはリダイレクト（< "$p"）で行ってパスが
+// オプションとして解釈される余地も消す。
+// - mode "full": 先頭から最大 1MB（head -c）
+// - mode "tail": 末尾300行（tail -n 300）を最大 1MB
+// 内容の切り詰め（UTF-8 境界）と合計上限は Node 側（files.js）でも
+// 改めて適用する。
+
+/** シェルの単一引用符で値を安全にクォートする。 */
+export function shellQuote(value) {
+  return `'${String(value).replaceAll("'", "'\\''")}'`;
+}
+
+/** ファイル取得リクエスト [{path, mode}] を正規化する（文字列は全文取得として扱う）。 */
+function normalizeFileRequests(requests) {
+  return (requests ?? [])
+    .map((request) =>
+      typeof request === "string"
+        ? { path: request, mode: "full" }
+        : {
+            path: request?.path,
+            mode: request?.mode === "tail" ? "tail" : "full",
+          },
+    )
+    .filter((request) => typeof request.path === "string" && request.path);
+}
+
+/** ファイル取得用のリモートコマンドを組み立てる。 */
+export function buildFileCommand(requests) {
+  const normalized = normalizeFileRequests(requests);
+  const parts = [];
+  normalized.forEach((request, index) => {
+    const read =
+      request.mode === "tail"
+        ? `tail -n ${LOG_TAIL_LINES} < "$p" | head -c ${FILE_MAX_BYTES} | base64`
+        : `head -c ${FILE_MAX_BYTES} < "$p" | base64`;
+    parts.push(
+      `p=${shellQuote(request.path)}`,
+      `printf '%s\\n' '__POCHI_FILE_BEGIN_${index}__'`,
+      `if [ -f "$p" ] && [ -r "$p" ] && command -v base64 >/dev/null 2>&1; then printf '%s\\n' '__POCHI_FILE_OK_${index}__'; ${read}; printf '\\n'; fi`,
+      `printf '%s\\n' '__POCHI_FILE_END_${index}__'`,
+    );
+  });
+  return parts.join("; ");
+}
+
+/**
+ * ファイル取得の出力を [{path, mode, content(Buffer)}] に分解する。
+ * OK マーカーの無いファイル（読めなかったもの）は含めない。
+ */
+export function parseFileOutput(text, requests) {
+  const normalized = normalizeFileRequests(requests);
+  const entries = [];
+  let current = -1;
+  let accepted = false;
+  let encoded = "";
+  const flush = () => {
+    if (current >= 0 && accepted && normalized[current]) {
+      entries.push({
+        path: normalized[current].path,
+        mode: normalized[current].mode,
+        content: Buffer.from(encoded.replace(/\s+/g, ""), "base64"),
+      });
+    }
+  };
+  for (const line of (text ?? "").split("\n")) {
+    const begin = /^__POCHI_FILE_BEGIN_(\d+)__$/.exec(line);
+    const ok = /^__POCHI_FILE_OK_(\d+)__$/.exec(line);
+    const end = /^__POCHI_FILE_END_(\d+)__$/.exec(line);
+    if (begin) {
+      current = Number(begin[1]);
+      accepted = false;
+      encoded = "";
+    } else if (ok && Number(ok[1]) === current) {
+      accepted = true;
+    } else if (end && Number(end[1]) === current) {
+      flush();
+      current = -1;
+      accepted = false;
+      encoded = "";
+    } else if (current >= 0 && accepted) {
+      encoded += line.trim();
+    }
+  }
+  return entries;
+}
+
+/**
+ * ssh で対象に接続し、指定ファイルを取得する。戻り値は
+ * parseFileOutput と同じ [{path, mode, content(Buffer)}]（取得順）。
+ * 接続自体の失敗は例外。個別のファイルが読めないことは例外にせず、
+ * そのファイルが結果から落ちるだけにする。
+ */
+export function collectFilesViaSsh(ip, requests, { keyPath, knownHostsPath, user = "ouchi", port = null, timeoutMs = 15000, exec = execFile } = {}) {
+  const normalized = normalizeFileRequests(requests);
+  if (normalized.length === 0) return Promise.resolve([]);
+  const args = buildSshArgs(ip, { keyPath, knownHostsPath, user, port, timeoutMs });
+  args.push(buildFileCommand(normalized));
+  // base64 は元の約1.4倍。1リクエスト 2MB 分の受け皿を用意する。
+  const maxBuffer = Math.max(2 * 1024 * 1024, normalized.length * 2 * 1024 * 1024);
+  return new Promise((resolve, reject) => {
+    exec("ssh", args, { timeout: timeoutMs + 5000, maxBuffer }, (error, stdout, stderr) => {
+      if (error) {
+        const detail = (stderr ?? "").trim().split("\n").pop() || error.message;
+        reject(new Error(`SSH 接続に失敗しました: ${detail}`));
+        return;
+      }
+      resolve(parseFileOutput(stdout ?? "", normalized));
     });
   });
 }

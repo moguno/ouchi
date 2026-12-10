@@ -1,0 +1,1799 @@
+openapi: 3.1.0
+info:
+  title: ouchi.local API
+  version: 2.0.0-rc6
+  description: |
+    ouchi.local（自宅サーバ用アプライアンス配布物）の REST API の正となる定義。
+    台帳（ネットワーク／デバイス／インターフェース／サービス／関係）の CRUD、
+    監視ステータスの報告と取得、プラグイン管理を含む。
+
+    認証はない。LAN 内での利用を前提とした設計であり、外部に公開してはならない。
+
+    規約（2026-12-08 是正で統一）:
+    - エラー応答は全て {error, issues?} 形式。
+    - 作成・更新・削除の成功は 200（201 は使わない）。入力不正と不正な ID は 400、
+      存在しないリソースは 404、一意性や使用中などの競合は 409。
+    - 検証は二系統。報告系（status / active / spec）は厳格で、定義外の
+      トップレベルフィールドが混入すると 400。台帳 CRUD 系は issues 検証で、
+      未知フィールドは無視する。
+    - 書き込みは原則として全量置き換え。
+servers:
+  - url: /
+    description: ポータルと同一オリジン
+tags:
+  - name: 基盤
+    description: 死活確認とアイコン中継
+  - name: 台帳
+    description: 台帳データの CRUD と一括転送
+  - name: プロジェクト
+    description: プロジェクトの管理
+  - name: 設定
+    description: デプロイメント全体の設定
+  - name: 監視・ステータス
+    description: 外部チェッカーからの報告と、集約ステータスの取得
+  - name: プラグイン管理
+    description: メールスロット・プラグインの登録管理
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+      description: リソースの主キー ID
+  responses:
+    BadRequest:
+      description: 入力不正（検証エラー、不正な ID など）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: リソースが存在しない
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: 一意性・使用中などの競合
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: 要約文
+        issues:
+          type: array
+          description: 検証エラーの内訳（検証エラーのときのみ）
+          items:
+            $ref: "#/components/schemas/ValidationIssue"
+      example:
+        error: 入力内容を確認してください
+        issues:
+          - path: name
+            message: 名前は必須です
+    ValidationIssue:
+      type: object
+      required: [path, message]
+      properties:
+        path:
+          type: string
+        message:
+          type: string
+    Properties:
+      type: object
+      description: 台帳エンティティのメモ（キー文字列→値文字列）
+      additionalProperties:
+        type: string
+    Ok:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+    Project:
+      type: object
+      required: [id, name, title, color, properties, pluginProperties, instructionProperties]
+      properties:
+        id: { type: integer }
+        name: { type: string, description: 識別子（一意） }
+        title: { type: string, description: 表示用タイトル }
+        color: { type: string, description: 作成時にハッシュで決まる色 }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
+    ProjectInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        title: { type: string }
+        color: { type: string }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
+    Network:
+      type: object
+      required: [id, projectId, name, cidr, accent, note, properties, dhcpRanges, sortOrder, pluginProperties, instructionProperties]
+      properties:
+        id: { type: integer }
+        projectId: { type: integer }
+        name: { type: string, description: 一意 }
+        cidr: { type: ["string", "null"] }
+        accent: { type: string }
+        note: { type: ["string", "null"] }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
+        dhcpRanges:
+          type: array
+          items:
+            type: object
+            required: [start, end]
+            properties:
+              start: { type: string, description: IPv4 アドレス }
+              end: { type: string, description: IPv4 アドレス }
+        sortOrder: { type: integer, description: 表示順（小さいほど上位） }
+    NetworkInput:
+      type: object
+      required: [projectId, name]
+      properties:
+        projectId: { type: integer }
+        name: { type: string }
+        cidr: { type: ["string", "null"] }
+        accent: { type: string }
+        note: { type: ["string", "null"] }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
+        dhcpRanges:
+          type: array
+          items:
+            type: object
+            required: [start, end]
+            properties:
+              start: { type: string }
+              end: { type: string }
+        sortOrder: { type: integer }
+    Interface:
+      type: object
+      required: [id, projectId, deviceId, name, networkId, ip, mac, monitorEnabled, properties, pluginProperties, instructionProperties]
+      properties:
+        id: { type: integer }
+        projectId: { type: integer }
+        deviceId: { type: integer }
+        name: { type: string }
+        networkId: { type: ["integer", "null"] }
+        ip: { type: ["string", "null"] }
+        mac: { type: ["string", "null"] }
+        monitorEnabled: { type: boolean, description: 到達性監視の対象にするか（既定 false） }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
+    InterfaceInput:
+      type: object
+      required: [deviceId, name]
+      properties:
+        deviceId: { type: integer }
+        name: { type: string }
+        networkId: { type: ["integer", "null"] }
+        ip: { type: ["string", "null"] }
+        mac: { type: ["string", "null"] }
+        monitorEnabled: { type: boolean }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
+    Device:
+      type: object
+      required: [id, projectId, hostname, petname, properties, category, sshUser, sshPort, sshEnabled, sftpEnabled, monitorEnabled, adminWebEnabled, adminWebScheme, adminWebPort, meterEnabled, note, sortOrder, managementInterfaceId, interfaces, pluginProperties, instructionProperties]
+      properties:
+        id: { type: integer }
+        projectId: { type: integer }
+        hostname: { type: string, description: 一意 }
+        petname: { type: ["string", "null"], description: 表示名 }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
+        category:
+          type: string
+          enum: [network, physical, vm, service]
+          description: デバイス種別（service は SaaS 疑似デバイス）
+        sshUser: { type: ["string", "null"] }
+        sshPort: { type: ["integer", "null"] }
+        sshEnabled: { type: boolean, description: 接続メニューに SSH を出すか（監視には影響しない） }
+        sftpEnabled: { type: boolean, description: 接続メニューに SFTP を出すか（監視には影響しない） }
+        monitorEnabled: { type: boolean, description: このデバイスを監視の対象にするか。false のとき監視ターゲット（/api/monitoring/targets）とステータス判定（/api/status のタイムアウト・集約）から外れる }
+        adminWebEnabled: { type: boolean, description: 接続メニューに管理画面を出すか }
+        adminWebScheme: { type: ["string", "null"], enum: [http, https, null], description: 管理画面のスキーム }
+        adminWebPort: { type: ["integer", "null"], description: 管理画面のポート（null はスキームの既定） }
+        meterEnabled: { type: boolean }
+        note: { type: ["string", "null"] }
+        sortOrder: { type: integer }
+        managementInterfaceId:
+          type: ["integer", "null"]
+          description: 管理インターフェース（監視の代表 I/F）の ID
+        interfaces:
+          type: array
+          items: { $ref: "#/components/schemas/Interface" }
+    DeviceInput:
+      type: object
+      required: [projectId, hostname, category]
+      properties:
+        projectId: { type: integer }
+        hostname: { type: string }
+        petname: { type: ["string", "null"] }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
+        category: { type: string, enum: [network, physical, vm, service] }
+        sshUser: { type: ["string", "null"] }
+        sshPort: { type: ["integer", "null"] }
+        sshEnabled: { type: boolean }
+        sftpEnabled: { type: boolean }
+        monitorEnabled: { type: boolean }
+        adminWebEnabled: { type: boolean }
+        adminWebScheme: { type: ["string", "null"], enum: [http, https, null] }
+        adminWebPort: { type: ["integer", "null"] }
+        meterEnabled: { type: boolean }
+        note: { type: ["string", "null"] }
+        sortOrder: { type: integer }
+        managementInterfaceId: { type: ["integer", "null"] }
+    Service:
+      type: object
+      required: [id, projectId, interfaceId, petname, description, properties, port, protocol, scheme, topPath, monitorPath, serviceUrl, username, iconKey, monitorEnabled, sortOrder, url, monitorUrl, pluginProperties, instructionProperties]
+      properties:
+        id: { type: integer }
+        projectId: { type: integer }
+        interfaceId: { type: integer }
+        petname: { type: string, description: サービス名（必須・重複可） }
+        description: { type: ["string", "null"] }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
+        port: { type: integer }
+        protocol: { type: string, enum: [tcp, udp] }
+        scheme: { type: string, enum: [http, https, none, ssh, rdp] }
+        topPath: { type: ["string", "null"] }
+        monitorPath: { type: ["string", "null"] }
+        serviceUrl: { type: ["string", "null"] }
+        username: { type: ["string", "null"] }
+        iconKey: { type: ["string", "null"], description: "アイコン参照（iconify:<prefix>:<name> 形式）" }
+        monitorEnabled: { type: boolean, description: 監視対象にするか（既定 false） }
+        sortOrder: { type: integer }
+        url: { type: ["string", "null"], description: 合成済み URL }
+        monitorUrl: { type: ["string", "null"] }
+    ServiceInput:
+      type: object
+      required: [interfaceId, petname, port]
+      properties:
+        interfaceId: { type: integer }
+        petname: { type: string }
+        description: { type: ["string", "null"] }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
+        port: { type: integer }
+        protocol: { type: string, enum: [tcp, udp] }
+        scheme: { type: string, enum: [http, https, none, ssh, rdp] }
+        topPath: { type: ["string", "null"] }
+        monitorPath: { type: ["string", "null"] }
+        username: { type: ["string", "null"] }
+        iconKey: { type: ["string", "null"] }
+        monitorEnabled: { type: boolean }
+        sortOrder: { type: integer }
+    RelationName:
+      type: object
+      required: [id, projectId, name, color, lineStart, lineEnd, relationCount, sortOrder]
+      properties:
+        id: { type: integer }
+        projectId: { type: integer }
+        name: { type: string, description: 一意 }
+        color: { type: string }
+        lineStart: { $ref: "#/components/schemas/LineEndpointShape" }
+        lineEnd: { $ref: "#/components/schemas/LineEndpointShape" }
+        relationCount: { type: integer }
+        sortOrder: { type: integer }
+    RelationNameInput:
+      type: object
+      required: [projectId, name]
+      properties:
+        projectId: { type: integer }
+        name: { type: string }
+        color: { type: string }
+        lineStart: { $ref: "#/components/schemas/LineEndpointShape" }
+        lineEnd: { $ref: "#/components/schemas/LineEndpointShape" }
+        sortOrder: { type: integer }
+    LineEndpointShape:
+      type: string
+      enum: [none, arrow, circle, square, diamond]
+    Relation:
+      type: object
+      required: [id, projectId, relationNameId, relationName, fromDeviceId, toDeviceId, fromLabel, toLabel, properties, color, lineStart, lineEnd, pluginProperties, instructionProperties]
+      properties:
+        id: { type: integer }
+        projectId: { type: integer }
+        relationNameId: { type: integer }
+        relationName: { type: string }
+        fromDeviceId: { type: integer }
+        toDeviceId: { type: integer }
+        fromInterfaceId: { type: ["integer", "null"] }
+        toInterfaceId: { type: ["integer", "null"] }
+        fromInterfaceName: { type: ["string", "null"] }
+        toInterfaceName: { type: ["string", "null"] }
+        fromServiceId: { type: ["integer", "null"] }
+        toServiceId: { type: ["integer", "null"] }
+        fromServiceName: { type: ["string", "null"] }
+        toServiceName: { type: ["string", "null"] }
+        fromLabel: { type: string }
+        toLabel: { type: string }
+        port: { type: ["integer", "null"] }
+        protocol: { type: ["string", "null"], enum: [tcp, udp, null] }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
+        color: { type: string }
+        lineStart: { $ref: "#/components/schemas/LineEndpointShape" }
+        lineEnd: { $ref: "#/components/schemas/LineEndpointShape" }
+    RelationInput:
+      type: object
+      required: [projectId, relationNameId, fromDeviceId, toDeviceId]
+      properties:
+        projectId: { type: integer }
+        relationNameId: { type: integer }
+        fromDeviceId: { type: integer }
+        toDeviceId: { type: integer }
+        fromInterfaceId: { type: ["integer", "null"] }
+        toInterfaceId: { type: ["integer", "null"] }
+        fromServiceId: { type: ["integer", "null"] }
+        toServiceId: { type: ["integer", "null"] }
+        port: { type: ["integer", "null"] }
+        protocol: { type: ["string", "null"], enum: [tcp, udp, null] }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
+    Settings:
+      type: object
+      required: [domain, title]
+      properties:
+        domain: { type: string, example: ouchi.local }
+        title: { type: string }
+        properties: { $ref: "#/components/schemas/Properties" }
+        pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのマップ（プロジェクトのメモと同一） }
+        instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（プロジェクトのメモと同一） }
+        statusTimeoutSeconds:
+          type: integer
+          description: ステータス陳腐化の閾値（秒、1〜604800、既定 300）。デプロイメント全体の設定
+    PortalData:
+      type: object
+      required: [version, projects, networks, devices, services, relationNames, relations, settings]
+      properties:
+        version: { type: integer, enum: [2] }
+        projects:
+          type: array
+          items: { $ref: "#/components/schemas/Project" }
+        networks:
+          type: array
+          items: { $ref: "#/components/schemas/Network" }
+        devices:
+          type: array
+          items: { $ref: "#/components/schemas/Device" }
+        services:
+          type: array
+          items: { $ref: "#/components/schemas/Service" }
+        relationNames:
+          type: array
+          items: { $ref: "#/components/schemas/RelationName" }
+        relations:
+          type: array
+          items: { $ref: "#/components/schemas/Relation" }
+        settings: { $ref: "#/components/schemas/Settings" }
+    StatusLevel:
+      type: string
+      enum: [healthy, debug, info, notice, warning, err, crit, alert, emerg]
+      description: syslog レベル＋healthy
+    ScalarProperty:
+      description: 構造化プロパティのスカラー（型明示が必須、型と中身の不一致は 400）。全種別共通で任意フィールド important（boolean）と alarm（しきい値判定）を持てる
+      oneOf:
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [int] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            value: { type: integer }
+            unit: { type: string }
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [double] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            value: { type: number }
+            unit: { type: string }
+        - type: object
+          required: [type, current, max]
+          properties:
+            type: { type: string, enum: [range-int] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            current: { type: integer }
+            max: { type: integer }
+            unit: { type: string }
+        - type: object
+          required: [type, current, max]
+          properties:
+            type: { type: string, enum: [range-double] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            current: { type: number }
+            max: { type: number }
+            unit: { type: string }
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [timestamp] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            value: { type: string, description: ISO 8601 文字列 }
+        - type: object
+          required: [type, seconds]
+          properties:
+            type: { type: string, enum: [duration] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            seconds: { type: number }
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [string] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            value: { type: string, maxLength: 100 }
+            icon: { type: string, description: "iconify:<prefix>:<name> 形式のみ" }
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [long-string] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            value: { type: string, maxLength: 100 }
+            icon: { type: string, description: "iconify:<prefix>:<name> 形式のみ" }
+    FileProperty:
+      description: 報告されたファイルへの参照（複合種別で、スカラーではない。トップレベルと array の要素にだけ置け、map の値には置けない。本文は報告に乗らず、ポータルが表示時に報告プラグインへコールバックして取得する）
+      type: object
+      required: [type, name, path]
+      properties:
+        type: { type: string, enum: [file] }
+        important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+        alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+        name: { type: string, maxLength: 100, description: ファイル名（ラベル） }
+        path: { type: string, maxLength: 1024, description: "コールバックパス（/file/<デバイスID>/<実パス>。デバイスIDは報告先デバイスと一致すること）" }
+    LogFileProperty:
+      description: 報告されたログファイルへの参照（形は FileProperty と同じ。報告側がログ特化の扱いをするものを型で伝え、ポータルのビューアはテーリング表示する。トップレベルと array の要素にだけ置け、map の値には置けない）
+      type: object
+      required: [type, name, path]
+      properties:
+        type: { type: string, enum: [logfile] }
+        important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+        alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+        name: { type: string, maxLength: 100, description: ファイル名（ラベル） }
+        path: { type: string, maxLength: 1024, description: "コールバックパス（/log/<デバイスID>/<実パス>。型と接頭辞が食い違う宣言は 400。デバイスIDは報告先デバイスと一致すること）" }
+    LeafProperty:
+      description: 葉（トップレベルと array の要素になれる値。スカラーかファイル）
+      oneOf:
+        - $ref: "#/components/schemas/ScalarProperty"
+        - $ref: "#/components/schemas/FileProperty"
+        - $ref: "#/components/schemas/LogFileProperty"
+    StructuredProperty:
+      description: 構造化プロパティ（葉、map、array のいずれか。入れ子は不可）
+      oneOf:
+        - $ref: "#/components/schemas/LeafProperty"
+        - type: object
+          required: [type, items]
+          properties:
+            type: { type: string, enum: [map] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            items:
+              type: object
+              description: ラベル→スカラー（1〜16件、ラベル64文字まで。file は置けない）
+              additionalProperties: { $ref: "#/components/schemas/ScalarProperty" }
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [array] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            value:
+              type: array
+              maxItems: 16
+              items: { $ref: "#/components/schemas/LeafProperty" }
+    StructuredProperties:
+      type: object
+      description: キー→構造化プロパティ
+      additionalProperties: { $ref: "#/components/schemas/StructuredProperty" }
+    StatusAlarm:
+      type: object
+      required: [level]
+      description: プロパティに付けるアラーム（報告側のしきい値判定。トップレベルのキーにだけ付けられる。map 型でも要素ごとではなくキー全体に付ける）
+      properties:
+        level: { type: string, enum: [warning, err, crit, alert, emerg], description: アラームのレベル（warning 以上のみ） }
+        message: { type: string, maxLength: 100, description: 吹き出しに出す一言（任意） }
+    StatusReport:
+      type: object
+      required: [description]
+      description: ステータス報告（全量置き換え。定義外フィールドは 400）。本体は事実のみで level も吹き出し文も持たない。深刻度は各プロパティの alarm で宣言する
+      properties:
+        description: { type: string, description: 一行要約（必須） }
+        properties: { $ref: "#/components/schemas/StructuredProperties" }
+        pluginId: { type: integer, description: 報告プラグインのID（任意。登録済みプラグインのIDでなければ 400。ファイルのコールバック先の解決に使う） }
+      example:
+        description: "CPU 2.8% / Mem 39.2% / Disk 88.7%"
+        properties:
+          CPU: { type: range-double, current: 2.8, max: 100, unit: "%" }
+          Disks: { type: map, items: { "/": { type: range-double, current: 88.7, max: 100, unit: "%" } }, alarm: { level: warning, message: ディスク 88.7% } }
+    ActiveReport:
+      type: object
+      required: [active]
+      description: 到達確認報告（到達できたかの真偽値と任意の一言のみ。level / description / properties は含められない。定義外フィールドは 400）
+      properties:
+        active: { type: boolean, description: 到達できたかどうか }
+        message: { type: string, maxLength: 100, description: 到達不可のときに吹き出しに出す一言（任意、省略で消去） }
+      example:
+        active: false
+        message: ping 応答なし
+    ActiveView:
+      type: object
+      description: 到達確認のビュー（メモリ内のみ、再起動で揮発）
+      properties:
+        active: { type: ["boolean", "null"], description: 最後に報告された到達可否（未報告は null） }
+        message: { type: ["string", "null"] }
+        lastModified: { type: string, description: 最終受信時刻（ISO 8601） }
+        timedOut: { type: boolean }
+        effectiveLevel: { type: ["string", "null"], description: 到達不可とタイムアウトは err、到達可能は healthy }
+    AttributeReport:
+      type: object
+      required: [properties]
+      description: 属性報告（/spec の本体。level/description/message の混入は 400）
+      properties:
+        properties: { $ref: "#/components/schemas/StructuredProperties" }
+    StatusEntry:
+      type: object
+      description: ステータスの1件分（メモリ内のみ、再起動で揮発）
+      properties:
+        id: { type: integer }
+        level: { type: ["string", "null"], description: 導出レベル（プロパティの alarm の最悪値。アラーム無しの報告は healthy、未報告は null） }
+        effectiveLevel: { type: ["string", "null"], description: タイムアウトを織り込んだ実効レベル }
+        description: { type: ["string", "null"] }
+        properties: { $ref: "#/components/schemas/StructuredProperties" }
+        lastModified: { type: string, description: 最終受信時刻（ISO 8601） }
+        timedOut: { type: boolean }
+        aggregatedLevel: { type: ["string", "null"], description: デバイス集約（status と active の実効レベルの最悪値。サービスは含まない） }
+        active: { $ref: "#/components/schemas/ActiveView", description: デバイスの到達確認（active）のビュー（デバイスエントリのみ） }
+        activeExpected: { type: boolean, description: 到達確認が期待されるか（監視ON かつ IP のある I/F を持つデバイス。デバイスエントリのみ） }
+        statusExpected: { type: boolean, description: ステータス報告が期待されるか（管理I/F を持つデバイス。デバイスエントリのみ） }
+        spec: { type: ["object", "null"], description: 属性報告 spec（未報告は null。Machine/Hostname 等の識別情報もここに含む） }
+        reporter: { type: ["object", "null"], description: "報告プラグイン（ファイルのコールバック解決用）。pluginId と、join で発表されたブラウザ向けポート port（未発表は null で取得不可）。報告がプラグインを名乗らなければ null", properties: { pluginId: { type: integer }, port: { type: ["integer", "null"] } }, required: [pluginId, port] }
+      additionalProperties: true
+    StatusResponse:
+      type: object
+      required: [timeoutSeconds, devices, services]
+      properties:
+        timeoutSeconds: { type: integer }
+        devices:
+          type: array
+          items: { $ref: "#/components/schemas/StatusEntry" }
+        services:
+          type: array
+          items: { $ref: "#/components/schemas/StatusEntry" }
+      additionalProperties: true
+    MonitoringTargets:
+      type: object
+      description: 監視対象の一覧（version 4。/file テンプレートは廃止——ファイルは status の file 値で参照する）。デバイスの monitorEnabled が false のデバイスは、到達性・サービス・情報取得の全区分に現れない（監視OFFのデバイスは targets に載らないのが仕様）
+      required: [version, timeoutSeconds, report, reachability, services, info]
+      properties:
+        version: { type: integer, enum: [4] }
+        timeoutSeconds: { type: integer }
+        report:
+          type: object
+          description: 報告テンプレート（契約として固定された文字列。利用者はこの文字列で宛先を解決する）
+          required: [deviceActive, deviceStatus, deviceSpec, serviceStatus]
+          properties:
+            deviceActive: { type: string, enum: ["PUT /api/devices/{id}/active"] }
+            deviceStatus: { type: string, enum: ["PUT /api/devices/{id}/status"] }
+            deviceSpec: { type: string, enum: ["PUT /api/devices/{id}/spec"] }
+            serviceStatus: { type: string, enum: ["PUT /api/services/{id}/status"] }
+        reachability:
+          type: array
+          description: 到達性チェック対象（デバイス単位。monitorEnabled かつ IP のある I/F を持つデバイス。IP は管理I/F のものがあればそれ、無ければ最初の IP 付き I/F）
+          items:
+            type: object
+            properties:
+              deviceId: { type: integer }
+              deviceName: { type: string }
+              interfaceId: { type: integer }
+              interfaceName: { type: string }
+              ip: { type: string }
+            additionalProperties: true
+        services:
+          type: array
+          description: 監視対象のサービス
+          items:
+            type: object
+            additionalProperties: true
+        info:
+          type: array
+          description: 情報取得対象（管理I/F の IP。デバイスに SSH ポートの指定があれば sshPort も付く。SSH ユーザーは含まれない＝チェッカーは自前の監視アカウントで接続する）
+          items:
+            type: object
+            properties:
+              deviceId: { type: integer }
+              deviceName: { type: string }
+              interfaceId: { type: integer }
+              interfaceName: { type: string }
+              ip: { type: string }
+              sshPort: { type: integer }
+            additionalProperties: true
+    Plugin:
+      type: object
+      required: [id, slotUrl, name, description, icon, settingsPort, settingsPath, actions, createdAt, lastOkAt, lastAttemptAt]
+      properties:
+        id: { type: integer }
+        slotUrl: { type: string, description: プラグインのベース URL（イベントは末尾に /events を付けたメールスロットへ届く） }
+        name: { type: ["string", "null"], description: 参入イベントで届いた名前（未着は null） }
+        description: { type: ["string", "null"] }
+        icon: { type: ["string", "null"] }
+        settingsPort: { type: ["integer", "null"], description: 設定画面のポート（ホスト側） }
+        settingsPath: { type: ["string", "null"] }
+        actions:
+          type: array
+          description: プラグインが参入イベントで宣言したアクション
+          items: { $ref: "#/components/schemas/PluginAction" }
+        createdAt: { type: integer, description: 登録時刻（epoch ミリ秒） }
+        lastOkAt: { type: ["integer", "null"], description: 最終の配達成功（epoch ミリ秒、メモリ内） }
+        lastAttemptAt: { type: ["integer", "null"] }
+    PluginActionParam:
+      type: object
+      required: [name, label, type]
+      properties:
+        name: { type: string, description: "識別子（英小文字・数字・ハイフンのスラッグ）" }
+        label: { type: string, maxLength: 30 }
+        type: { type: string, enum: [string, number, boolean, select] }
+        default: { description: 既定値（型に一致するものだけ有効） }
+        options:
+          type: array
+          description: type が select のときの選択肢
+          items: { type: string }
+    PluginAction:
+      type: object
+      required: [id, label, presentation]
+      properties:
+        id: { type: string, description: "識別子（英小文字・数字・ハイフンのスラッグ、プラグイン内で一意）" }
+        label: { type: string, maxLength: 30 }
+        icon: { type: string }
+        presentation: { type: string, enum: [button, menu], description: ボタンで出すかメニューに入れるか }
+        targets:
+          type: array
+          maxItems: 5
+          description: アクションの対象種別（省略時は project 扱い）
+          items: { type: string, enum: [project, device, device-management-interface, interface, service] }
+        params:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/PluginActionParam" }
+    Notice:
+      type: object
+      required: [id, pluginId, pluginName, kind, requestId, message, receivedAt]
+      description: プラグインのお知らせ（notify イベント由来、メモリ内のみ）
+      properties:
+        id: { type: integer, description: 通番（since のカーソル） }
+        pluginId: { type: integer }
+        pluginName: { type: ["string", "null"], description: 受信時点のプラグイン名 }
+        kind: { type: ["string", "null"], description: "種別（例: commit-succeeded / commit-failed）" }
+        requestId: { type: ["string", "null"], description: 対応するコミット依頼の ID }
+        message: { type: string, maxLength: 200 }
+        receivedAt: { type: string, description: 受信時刻（ISO 8601） }
+    PluginInput:
+      type: object
+      required: [slotUrl]
+      properties:
+        slotUrl: { type: string, example: "http://ouchi-pochi:8080/events" }
+    ImportResult:
+      type: object
+      required: [ok, imported]
+      properties:
+        ok: { type: boolean }
+        imported:
+          type: object
+          properties:
+            networks: { type: integer }
+            devices: { type: integer }
+            interfaces: { type: integer }
+            relationNames: { type: integer }
+            relations: { type: integer }
+            services: { type: integer }
+            sshKeys: { type: integer }
+            deviceKeys: { type: integer }
+            projects: { type: integer }
+          additionalProperties: true
+paths:
+  /api/health:
+    get:
+      tags: [基盤]
+      summary: 死活確認
+      operationId: getHealth
+      responses:
+        "200":
+          description: 正常
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, service]
+                properties:
+                  ok: { type: boolean }
+                  service: { type: string, example: ouchi.local }
+  /iconify/{path}:
+    get:
+      tags: [基盤]
+      summary: Iconify API の中継
+      description: アイコン取得をポータルと同一オリジンに中継する（上流はセルフホストの Iconify API、未設定時は公開 API）。
+      operationId: getIconify
+      parameters:
+        - name: path
+          in: path
+          required: true
+          schema: { type: string }
+          description: Iconify API のパス
+      responses:
+        "200":
+          description: 上流の応答を透過
+  /api/portal:
+    get:
+      tags: [台帳]
+      summary: 全データの集約取得
+      description: ポータルの初期表示用スナップショット（version 2）。個別 CRUD と並ぶ、もう一つの読み口。
+      operationId: getPortal
+      responses:
+        "200":
+          description: 全データ
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortalData" }
+  /api/export:
+    get:
+      tags: [台帳]
+      summary: 台帳 YAML のエクスポート
+      description: 1プロジェクト分の台帳を YAML（ouchi-ledger/21）で返す。project の指定は必須（省略時は 400）。
+      operationId: exportLedger
+      parameters:
+        - name: project
+          in: query
+          required: true
+          schema: { type: integer }
+          description: プロジェクト ID
+      responses:
+        "200":
+          description: 台帳 YAML
+          content:
+            application/yaml:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/import:
+    post:
+      tags: [台帳]
+      summary: 台帳 YAML のインポート
+      description: YAML 全体を検証し、問題がなければトランザクションで台帳を置き換える。検証エラー時は DB を変更しない。
+      operationId: importLedger
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema: { type: string }
+      responses:
+        "200":
+          description: 取り込み結果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/projects:
+    get:
+      tags: [プロジェクト]
+      summary: プロジェクト一覧
+      operationId: listProjects
+      responses:
+        "200":
+          description: 一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Project" }
+    post:
+      tags: [プロジェクト]
+      summary: プロジェクト作成
+      operationId: createProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectInput" }
+      responses:
+        "200":
+          description: 作成されたプロジェクト
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/projects/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [プロジェクト]
+      summary: プロジェクト取得
+      operationId: getProject
+      responses:
+        "200":
+          description: プロジェクト
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [プロジェクト]
+      summary: プロジェクト更新（全量置き換え）
+      operationId: updateProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectInput" }
+      responses:
+        "200":
+          description: 更新されたプロジェクト
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [プロジェクト]
+      summary: プロジェクト削除
+      operationId: deleteProject
+      responses:
+        "200":
+          description: 削除した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/projects/{id}/renumber-display-order:
+    post:
+      tags: [プロジェクト]
+      summary: 表示順の振り直し
+      description: そのプロジェクト内の表示順（sortOrder）を連番に振り直す。
+      operationId: renumberDisplayOrder
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 振り直した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/settings:
+    get:
+      tags: [設定]
+      summary: 設定の取得
+      operationId: getSettings
+      responses:
+        "200":
+          description: 設定
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+    put:
+      tags: [設定]
+      summary: 設定の更新（全量置き換え）
+      operationId: updateSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Settings" }
+      responses:
+        "200":
+          description: 更新された設定
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/networks:
+    get:
+      tags: [台帳]
+      summary: ネットワーク一覧
+      operationId: listNetworks
+      responses:
+        "200":
+          description: 一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Network" }
+    post:
+      tags: [台帳]
+      summary: ネットワーク作成
+      operationId: createNetwork
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NetworkInput" }
+      responses:
+        "200":
+          description: 作成されたネットワーク
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Network" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/networks/order:
+    put:
+      tags: [台帳]
+      summary: ネットワークの表示順を一括設定
+      operationId: reorderNetworks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 順序どおりのネットワーク ID の配列を含む
+              additionalProperties: true
+      responses:
+        "200":
+          description: 更新した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/networks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [台帳]
+      summary: ネットワーク取得
+      operationId: getNetwork
+      responses:
+        "200":
+          description: ネットワーク
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Network" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [台帳]
+      summary: ネットワーク更新（全量置き換え）
+      operationId: updateNetwork
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NetworkInput" }
+      responses:
+        "200":
+          description: 更新されたネットワーク
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Network" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [台帳]
+      summary: ネットワーク削除
+      operationId: deleteNetwork
+      responses:
+        "200":
+          description: 削除した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/devices:
+    get:
+      tags: [台帳]
+      summary: デバイス一覧
+      operationId: listDevices
+      responses:
+        "200":
+          description: 一覧（各デバイスは interfaces を同梱）
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Device" }
+    post:
+      tags: [台帳]
+      summary: デバイス作成
+      operationId: createDevice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceInput" }
+      responses:
+        "200":
+          description: 作成されたデバイス
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/devices/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [台帳]
+      summary: デバイス取得
+      operationId: getDevice
+      responses:
+        "200":
+          description: デバイス
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [台帳]
+      summary: デバイス更新（全量置き換え）
+      operationId: updateDevice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceInput" }
+      responses:
+        "200":
+          description: 更新されたデバイス
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [台帳]
+      summary: デバイス削除（配下も一括）
+      operationId: deleteDevice
+      responses:
+        "200":
+          description: 削除した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/devices/{id}/relations:
+    get:
+      tags: [台帳]
+      summary: デバイスの関係一覧
+      description: そのデバイスに接続する関係を双方向にたどって返す。
+      operationId: getDeviceRelations
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: depth
+          in: query
+          required: false
+          schema: { type: integer }
+          description: たどる深さ
+      responses:
+        "200":
+          description: 関係の一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Relation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/interfaces:
+    get:
+      tags: [台帳]
+      summary: インターフェース一覧
+      operationId: listInterfaces
+      responses:
+        "200":
+          description: 一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Interface" }
+    post:
+      tags: [台帳]
+      summary: インターフェース作成
+      operationId: createInterface
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InterfaceInput" }
+      responses:
+        "200":
+          description: 作成されたインターフェース
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Interface" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/interfaces/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [台帳]
+      summary: インターフェース取得
+      operationId: getInterface
+      responses:
+        "200":
+          description: インターフェース
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Interface" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [台帳]
+      summary: インターフェース更新（全量置き換え）
+      operationId: updateInterface
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InterfaceInput" }
+      responses:
+        "200":
+          description: 更新されたインターフェース
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Interface" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [台帳]
+      summary: インターフェース削除
+      operationId: deleteInterface
+      responses:
+        "200":
+          description: 削除した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/services:
+    get:
+      tags: [台帳]
+      summary: サービス一覧
+      operationId: listServices
+      responses:
+        "200":
+          description: 一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Service" }
+    post:
+      tags: [台帳]
+      summary: サービス作成
+      operationId: createService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceInput" }
+      responses:
+        "200":
+          description: 作成されたサービス
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/services/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [台帳]
+      summary: サービス取得
+      operationId: getService
+      responses:
+        "200":
+          description: サービス
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [台帳]
+      summary: サービス更新（全量置き換え）
+      operationId: updateService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceInput" }
+      responses:
+        "200":
+          description: 更新されたサービス
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [台帳]
+      summary: サービス削除
+      operationId: deleteService
+      responses:
+        "200":
+          description: 削除した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/relation-names:
+    get:
+      tags: [台帳]
+      summary: 関係名一覧
+      operationId: listRelationNames
+      responses:
+        "200":
+          description: 一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RelationName" }
+    post:
+      tags: [台帳]
+      summary: 関係名作成
+      operationId: createRelationName
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RelationNameInput" }
+      responses:
+        "200":
+          description: 作成された関係名
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RelationName" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/relation-names/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [台帳]
+      summary: 関係名取得
+      operationId: getRelationName
+      responses:
+        "200":
+          description: 関係名
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RelationName" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [台帳]
+      summary: 関係名更新（全量置き換え）
+      operationId: updateRelationName
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RelationNameInput" }
+      responses:
+        "200":
+          description: 更新された関係名
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RelationName" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [台帳]
+      summary: 関係名削除（使用中は 409）
+      operationId: deleteRelationName
+      responses:
+        "200":
+          description: 削除した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/relations:
+    get:
+      tags: [台帳]
+      summary: 関係一覧
+      operationId: listRelations
+      responses:
+        "200":
+          description: 一覧
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Relation" }
+    post:
+      tags: [台帳]
+      summary: 関係作成
+      operationId: createRelation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RelationInput" }
+      responses:
+        "200":
+          description: 作成された関係
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Relation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/relations/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [台帳]
+      summary: 関係取得
+      operationId: getRelation
+      responses:
+        "200":
+          description: 関係
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Relation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [台帳]
+      summary: 関係更新（全量置き換え）
+      operationId: updateRelation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RelationInput" }
+      responses:
+        "200":
+          description: 更新された関係
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Relation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [台帳]
+      summary: 関係削除
+      operationId: deleteRelation
+      responses:
+        "200":
+          description: 削除した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/plugin-properties/{entityType}/{entityId}:
+    put:
+      tags: [台帳]
+      summary: レジストリを作成・更新する
+      description: レジストリ（プラグイン等が印として付けるメモ）を書く専用の口。レジストリはユーザーメモ（properties）とは別のマップ（pluginProperties）にあり、名前空間は独立している（同名のユーザーメモがあっても移動しない）。通常のエンティティ保存ではレジストリは変更できない。entityType は projects / networks / devices / interfaces / services / relations のいずれか。
+      operationId: setPluginProperty
+      parameters:
+        - name: entityType
+          in: path
+          required: true
+          schema: { type: string, enum: [projects, networks, devices, interfaces, services, relations] }
+        - name: entityId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, value]
+              properties:
+                key: { type: string, description: メモのキー（前後の空白を除いて128文字以内。文字種の制約はない） }
+                value: { type: string, description: メモの値（文字列、複数行可） }
+      responses:
+        "200":
+          description: 書き込み後のメモ状態
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entityType, id, key, value, properties, pluginProperties, instructionProperties]
+                properties:
+                  entityType: { type: string }
+                  id: { type: integer }
+                  key: { type: string }
+                  value: { type: string }
+                  properties: { $ref: "#/components/schemas/Properties" }
+                  pluginProperties: { $ref: "#/components/schemas/Properties" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/plugin-properties/{entityType}/{entityId}/reset:
+    post:
+      tags: [台帳]
+      summary: レジストリをプラグイン単位でリセットする
+      description: 対象エンティティのレジストリ（pluginProperties と instructionProperties の両層）から、body で指定したプラグイン名を先頭セグメントに持つキーを一括削除し、そのプラグインが登録されていれば registry-reset イベントで通知する（プラグインは初期化に参加する）。全エンティティ種別で使える。プラグインが未登録でも、接頭辞キーが0件でもエラーにせず、削除件数を返す冪等な操作。対象エンティティが存在しない場合のみ 404。
+      operationId: resetPluginProperties
+      parameters:
+        - name: entityType
+          in: path
+          required: true
+          schema: { type: string, enum: [projects, networks, devices, interfaces, services, relations] }
+        - name: entityId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plugin]
+              properties:
+                plugin: { type: string, description: プラグイン名（キーの先頭セグメント） }
+      responses:
+        "200":
+          description: リセット結果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entityType, id, plugin, deleted]
+                properties:
+                  entityType: { type: string }
+                  id: { type: integer }
+                  plugin: { type: string }
+                  deleted: { type: integer, description: 削除されたキーの件数（両層の和集合） }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/plugin-properties/{entityType}/{entityId}/{key}:
+    delete:
+      tags: [台帳]
+      summary: レジストリを削除する
+      description: レジストリを消す。書き手であるプラグイン／自動化が自分のレジストリを掃除するための経路で、ポータルからは使用しない（ポータルではレジストリは表示のみで、編集も削除もできない）。レジストリでないキーを指定すると 400。
+      operationId: deletePluginProperty
+      parameters:
+        - name: entityType
+          in: path
+          required: true
+          schema: { type: string, enum: [projects, networks, devices, interfaces, services, relations] }
+        - name: entityId
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+          description: メモのキー。キーに文字種の制約はないため、/ や % や日本語を含むキーはパーセントエンコードして渡すこと
+      responses:
+        "200":
+          description: 削除した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/devices/{id}/status:
+    put:
+      tags: [監視・ステータス]
+      summary: デバイスステータスの報告
+      description: 外部チェッカーがデバイスの状態を報告する。メモリ内のみ保持し、全量置き換え。定義外フィールドは 400。
+      operationId: reportDeviceStatus
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StatusReport" }
+      responses:
+        "200":
+          description: 記録されたステータス
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusEntry" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/services/{id}/status:
+    put:
+      tags: [監視・ステータス]
+      summary: サービスステータスの報告
+      description: 外部チェッカーがサービスの状態を報告する。監視する旗が OFF のサービスは判定・集約から除外されるが、報告自体は保持される。
+      operationId: reportServiceStatus
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StatusReport" }
+      responses:
+        "200":
+          description: 記録されたステータス
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusEntry" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/devices/{id}/active:
+    put:
+      tags: [監視・ステータス]
+      summary: デバイス到達確認の報告
+      description: デバイス単位の到達確認（active）を報告する。本体は到達できたかの真偽値と任意の一言のみで、level / description / properties は含められない（デバイスステータスの領分）。ステータスとは別口で、ステータスが取れなかったときにこそ報告できることが要諦。I/F ごとの死活監視はサポートせず、旧 PUT /api/interfaces/{id}/monitoring は廃止済み（404）。
+      operationId: reportDeviceActive
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActiveReport" }
+      responses:
+        "200":
+          description: 記録された到達確認
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  active: { type: ["boolean", "null"] }
+                  message: { type: ["string", "null"] }
+                  lastModified: { type: string }
+                  timedOut: { type: boolean }
+                  effectiveLevel: { type: ["string", "null"] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/devices/{id}/spec:
+    put:
+      tags: [監視・ステータス]
+      summary: デバイス属性（spec）の報告
+      description: ほぼ静的な事実（能力・識別情報。Machine/Hostname もここ）を報告する。ステータス系フィールドの混入は 400。旧 PUT /api/devices/{id}/report（category 方式）と旧 PUT /api/devices/{id}/file は廃止済み（404）。ファイルは status の file 値（コールバック参照）で扱う。
+      operationId: reportDeviceSpec
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AttributeReport" }
+      responses:
+        "200":
+          description: 記録された属性
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  properties: { $ref: "#/components/schemas/StructuredProperties" }
+                  lastModified: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/monitoring/targets:
+    get:
+      tags: [監視・ステータス]
+      summary: 監視対象の取得
+      description: 外部チェッカーが監視対象と報告先テンプレートを取得する（version 4）。テンプレート文字列は契約として固定。
+      operationId: getMonitoringTargets
+      responses:
+        "200":
+          description: 監視対象
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MonitoringTargets" }
+  /api/status:
+    get:
+      tags: [監視・ステータス]
+      summary: ステータス全件の取得
+      description: デバイス／サービスのステータスと集約（status と active の実効レベルの最悪値）、active、spec、報告プラグイン（reporter）を返す。陳腐化は読み取り時に実効レベルへ反映される。
+      operationId: getStatus
+      responses:
+        "200":
+          description: ステータス全件
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusResponse" }
+  /api/plugins:
+    get:
+      tags: [プラグイン管理]
+      summary: 登録プラグインの一覧
+      description: 登録情報に生死（最終応答・最終試行、メモリ内）を合成して返す。
+      operationId: listPlugins
+      responses:
+        "200":
+          description: 一覧
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plugins]
+                properties:
+                  plugins:
+                    type: array
+                    items: { $ref: "#/components/schemas/Plugin" }
+    post:
+      tags: [プラグイン管理]
+      summary: プラグインの登録
+      description: プラグインのベース URL を登録する（登録の儀式）。スキーム＋ホスト＋ポートまででよく、末尾の /events は付けても付けなくても同じ登録になる。登録直後に接続イベントがスロット（ベース URL＋/events）へ投函される。重複登録は 409。
+      operationId: registerPlugin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PluginInput" }
+      responses:
+        "200":
+          description: 登録されたプラグイン
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plugin]
+                properties:
+                  plugin: { $ref: "#/components/schemas/Plugin" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/plugins/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      tags: [プラグイン管理]
+      summary: プラグインの登録解除
+      operationId: unregisterPlugin
+      responses:
+        "200":
+          description: 解除した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/plugins/{id}/connect:
+    post:
+      tags: [プラグイン管理]
+      summary: 接続イベントの手動送信
+      description: 登録済みプラグインのスロットへ接続イベントを送り直す。
+      operationId: connectPlugin
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: プラグイン
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plugin]
+                properties:
+                  plugin: { $ref: "#/components/schemas/Plugin" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/notices:
+    get:
+      tags: [プラグイン管理]
+      summary: プラグインのお知らせ取得
+      description: プラグインが notify イベントで知らせたお知らせ（メモリ内のみ、直近50件）を返す。ポータルはこれをポーリングしてスナックバーを出す。
+      operationId: listNotices
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema: { type: integer }
+          description: この ID より新しいお知らせだけを返す（省略時は全件）
+      responses:
+        "200":
+          description: お知らせの一覧（古い順）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notices]
+                properties:
+                  notices:
+                    type: array
+                    items: { $ref: "#/components/schemas/Notice" }
+  /api/plugins/{id}/actions/{actionId}:
+    post:
+      tags: [プラグイン管理]
+      summary: プラグインのアクションを実行
+      description: プラグインが参入イベントで宣言したアクションを発火させる。projectId はポータルのアクティブプロジェクト（文脈であり、パラメータではない）。target はアクションが押された対象（文脈であり、パラメータとは別枠）。宣言に targets がある場合は必須で、対象の実在と所属整合（I/F がそのデバイスのものか、管理I/F がデバイスの指定と一致するか等）が検証される。対象の指定に関する問題（存在しない対象・宣言されていない対象種別・所属の不整合）はすべて 400 で、404 はパス上の資源（プラグイン／アクション自体）が無い場合だけに使う。宣言に targets が無いアクションは target 省略または type=project を受理する。params は宣言に照らして検証され、宣言されていないキーや型の不一致は 400。結果はプラグインの notify イベントとして戻り、/api/notices に現れる。
+      operationId: firePluginAction
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: actionId
+          in: path
+          required: true
+          schema: { type: string }
+          description: アクションの識別子
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId: { type: ["integer", "null"], description: 文脈としてのプロジェクト ID（実在しないものは 400） }
+                target:
+                  type: object
+                  description: 文脈としての対象（宣言に targets がある場合は必須）
+                  required: [type]
+                  properties:
+                    type: { type: string, enum: [project, device, device-management-interface, interface, service] }
+                    deviceId: { type: ["integer", "null"] }
+                    interfaceId: { type: ["integer", "null"] }
+                    serviceId: { type: ["integer", "null"] }
+                params:
+                  type: object
+                  description: 宣言されたパラメータの値（省略分は既定値で補完）
+                  additionalProperties: true
+            example:
+              projectId: 1
+              params:
+                minutes: 5
+      responses:
+        "200":
+          description: 発火した
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requestId]
+                properties:
+                  requestId: { type: string, example: act-1a2b3c4d5e6f }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }

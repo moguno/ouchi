@@ -63,6 +63,11 @@ export function validateProjectPayload(input: unknown): ValidationIssue[] {
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
   }
+  if (Object.hasOwn(input, "instructionProperties")) {
+    issues.push(
+      ...validatePropertiesPayload(input.instructionProperties),
+    );
+  }
   return issues;
 }
 
@@ -92,6 +97,11 @@ export function validateNetworkPayload(input: unknown): ValidationIssue[] {
   }
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
+  }
+  if (Object.hasOwn(input, "instructionProperties")) {
+    issues.push(
+      ...validatePropertiesPayload(input.instructionProperties),
+    );
   }
   if (input.dhcpRanges !== undefined) {
     issues.push(
@@ -221,6 +231,45 @@ export function validateDevicePayload(input: unknown): ValidationIssue[] {
   ) {
     issues.push({ path: "sshPort", message: "SSHポートが不正です" });
   }
+  if (input.sshEnabled !== undefined && typeof input.sshEnabled !== "boolean") {
+    issues.push({ path: "sshEnabled", message: "SSHの有効設定が不正です" });
+  }
+  if (input.sftpEnabled !== undefined && typeof input.sftpEnabled !== "boolean") {
+    issues.push({ path: "sftpEnabled", message: "SFTPの有効設定が不正です" });
+  }
+  if (input.monitorEnabled !== undefined && typeof input.monitorEnabled !== "boolean") {
+    issues.push({ path: "monitorEnabled", message: "監視の有効設定が不正です" });
+  }
+  if (
+    input.adminWebEnabled !== undefined &&
+    typeof input.adminWebEnabled !== "boolean"
+  ) {
+    issues.push({
+      path: "adminWebEnabled",
+      message: "管理画面の有効設定が不正です",
+    });
+  }
+  if (
+    input.adminWebScheme !== undefined &&
+    input.adminWebScheme !== null &&
+    input.adminWebScheme !== "http" &&
+    input.adminWebScheme !== "https"
+  ) {
+    issues.push({
+      path: "adminWebScheme",
+      message: "管理画面のスキームが不正です",
+    });
+  }
+  if (
+    input.adminWebPort !== undefined &&
+    input.adminWebPort !== null &&
+    !isPort(input.adminWebPort)
+  ) {
+    issues.push({
+      path: "adminWebPort",
+      message: "管理画面のポートが不正です",
+    });
+  }
   if (typeof input.meterEnabled !== "boolean") {
     issues.push({ path: "meterEnabled", message: "メーター設定が不正です" });
   }
@@ -236,14 +285,19 @@ export function validateDevicePayload(input: unknown): ValidationIssue[] {
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
   }
+  if (Object.hasOwn(input, "instructionProperties")) {
+    issues.push(
+      ...validatePropertiesPayload(input.instructionProperties),
+    );
+  }
   if (
-    input.infoInterfaceId !== undefined &&
-    input.infoInterfaceId !== null &&
-    !isPositiveInteger(input.infoInterfaceId)
+    input.managementInterfaceId !== undefined &&
+    input.managementInterfaceId !== null &&
+    !isPositiveInteger(input.managementInterfaceId)
   ) {
     issues.push({
-      path: "infoInterfaceId",
-      message: "情報取得インターフェースが不正です",
+      path: "managementInterfaceId",
+      message: "管理インターフェースが不正です",
     });
   }
   const deviceSortIssue = sortOrderIssue(input.sortOrder);
@@ -291,6 +345,11 @@ export function validateInterfacePayload(input: unknown): ValidationIssue[] {
   }
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
+  }
+  if (Object.hasOwn(input, "instructionProperties")) {
+    issues.push(
+      ...validatePropertiesPayload(input.instructionProperties),
+    );
   }
   return issues;
 }
@@ -361,6 +420,11 @@ export function validateRelationPayload(input: unknown): ValidationIssue[] {
   );
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
+  }
+  if (Object.hasOwn(input, "instructionProperties")) {
+    issues.push(
+      ...validatePropertiesPayload(input.instructionProperties),
+    );
   }
   return issues;
 }
@@ -477,6 +541,11 @@ export function validateServicePayload(input: unknown): ValidationIssue[] {
   }
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
+  }
+  if (Object.hasOwn(input, "instructionProperties")) {
+    issues.push(
+      ...validatePropertiesPayload(input.instructionProperties),
+    );
   }
   const serviceSortIssue = sortOrderIssue(input.sortOrder);
   if (serviceSortIssue) {

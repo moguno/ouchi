@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { StatusView } from "../src/portal/StatusView";
 import type { StatusResponseView } from "../src/portal/statusPresentation";
@@ -55,16 +55,23 @@ const status: StatusResponseView = {
       id: 1,
       level: "warning",
       description: "ディスク使用率がしきい値を超えています",
-      message: "ディスク90%",
       properties: {
-        CPU: { type: "int", value: 28, unit: "%" },
-        MemFree: { type: "range-int", current: 10, max: 128, unit: "GB" },
+        CPU: { type: "int", value: 28, unit: "%", important: true },
+        MemFree: {
+          type: "range-int",
+          current: 10,
+          max: 128,
+          unit: "GB",
+          important: true,
+        },
         Disks: {
           type: "map",
+          important: true,
           items: {
             sda: { type: "range-int", current: 20, max: 240, unit: "GB" },
             sdb: { type: "range-int", current: 310, max: 400, unit: "GB" },
           },
+          alarm: { level: "warning", message: "ディスク90%" },
         },
       },
       lastModified: recent,
@@ -77,7 +84,7 @@ const status: StatusResponseView = {
       level: "healthy",
       description: "ok",
       properties: {
-        CPU: { type: "int", value: 6, unit: "%" },
+        CPU: { type: "int", value: 6, unit: "%", important: true },
       },
       lastModified: new Date(Date.now() - 3_600_000).toISOString(),
       timedOut: true,
@@ -102,22 +109,12 @@ const status: StatusResponseView = {
 
 describe("StatusView", () => {
   it("renders device cards with metric rows and hides stale metrics", () => {
-    render(
-      <StatusView
-        cardKeys={[
-          { key: "CPU" },
-          { key: "MemFree", label: "空きメモリ" },
-          { key: "Disks" },
-        ]}
-        data={data}
-        status={status}
-      />,
-    );
+    render(<StatusView data={data} status={status} />);
     expect(screen.getByRole("heading", { name: "ステータス" })).toBeTruthy();
     expect(screen.getByText("NanoPi-R2S")).toBeTruthy();
-    // A labelled key shows its label instead of the key name.
-    expect(screen.getAllByText("空きメモリ").length).toBeGreaterThan(0);
-    expect(screen.queryByText("MemFree")).toBeNull();
+    // The card shows the keys the reporter flagged important,
+    // under their key names.
+    expect(screen.getByText("MemFree")).toBeTruthy();
     expect(screen.getByText("28 %")).toBeTruthy();
     expect(screen.getByText("10 / 128 GB")).toBeTruthy();
     // Array elements stack with their labels as keys.
@@ -129,31 +126,35 @@ describe("StatusView", () => {
     expect(screen.queryByText("おうちGit")).toBeNull();
     // The timed-out device keeps its chip but its metrics read as
     // unknown — stale numbers must not look alive.
-    expect(screen.getByText("ステータス不明")).toBeTruthy();
+    expect(screen.getByText("デバイス情報不明")).toBeTruthy();
     expect(screen.queryByText("6 %")).toBeNull();
   });
 
-  it("warns when reports exist but the display profile hides every metric", () => {
-    const onOpenMonitoringSettings = vi.fn();
-    const { rerender } = render(
-      <StatusView
-        cardKeys={[]}
-        data={data}
-        onOpenMonitoringSettings={onOpenMonitoringSettings}
-        status={status}
-      />,
-    );
-    expect(screen.getByText("表示キーを設定してください")).toBeTruthy();
-    expect(screen.queryByText("28 %")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "監視設定" }));
-    expect(onOpenMonitoringSettings).toHaveBeenCalledTimes(1);
-    // With "*" the same reports all show and the warning is gone.
-    rerender(<StatusView cardKeys={[{ key: "*" }]} data={data} status={status} />);
-    expect(screen.queryByText(/表示キーが未設定のため/)).toBeNull();
+  it("shows only the important-flagged keys on cards, without any warning banner", () => {
+    const partial: StatusResponseView = {
+      ...status,
+      devices: status.devices.map((device) =>
+        device.id === 1
+          ? {
+              ...device,
+              properties: {
+                CPU: { type: "int", value: 28, unit: "%", important: true },
+                MemFree: { type: "range-int", current: 10, max: 128, unit: "GB" },
+              },
+            }
+          : device,
+      ),
+    };
+    render(<StatusView data={data} status={partial} />);
     expect(screen.getByText("28 %")).toBeTruthy();
+    // MemFree carries no flag, so it stays off the card — and no
+    // "configure the display" warning exists anymore (2026-12-10:
+    // the display profile was abolished for the flag).
+    expect(screen.queryByText("10 / 128 GB")).toBeNull();
+    expect(screen.queryByText("表示キーを設定してください")).toBeNull();
   });
 
-  it("sections the cards by network, launcher-style", () => {
+  it("sections the cards by network, then category inside, like the map view", () => {
     const grouped: PortalDataV2 = {
       ...data,
       networks: [
@@ -163,12 +164,12 @@ describe("StatusView", () => {
       devices: [
         ...data.devices,
         { id: "3", name: "kuro", petname: "OCI-Kuro", category: "vm" },
-        { id: "4", name: "notion", petname: "Notion", category: "physical" },
+        { id: "4", name: "notion", petname: "Notion", category: "service" },
       ],
       interfaces: [
         ...data.interfaces,
         // Device 1 also sits on the second network: its card
-        // appears in both sections.
+        // appears in both network sections.
         {
           id: "i9",
           deviceId: "1",
@@ -187,24 +188,92 @@ describe("StatusView", () => {
     };
     render(
       <StatusView
-        cardKeys={[]}
         data={grouped}
         status={status}
       />,
     );
-    expect(
-      screen.getByRole("heading", { name: /おうちLAN192/ }),
-    ).toBeTruthy();
-    expect(screen.getByRole("heading", { name: /OCI192/ })).toBeTruthy();
-    expect(
-      screen.getByRole("heading", { name: /ネットワークなし/ }),
-    ).toBeTruthy();
-    expect(screen.getByText("192.168.0.0/24")).toBeTruthy();
+    // Outer sections are the networks, in display order, with
+    // the interface-less devices gathered at the end.
+    const networkHeadings = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((heading) => heading.textContent ?? "")
+      .filter((text) => text.includes("台"));
+    expect(networkHeadings).toHaveLength(3);
+    expect(networkHeadings[0]).toContain("おうちLAN");
+    expect(networkHeadings[0]).toContain("2台 / I/F 2件");
+    expect(networkHeadings[1]).toContain("OCI");
+    expect(networkHeadings[1]).toContain("2台 / I/F 2件");
+    expect(networkHeadings[2]).toContain("ネットワークなし");
+    // Inside each network, cards group by category in category
+    // order with the map view's labels and count pills.
+    const categoryLabels = ["ネットワーク機器", "物理マシン", "VM", "SaaS"];
+    const categoryHeadings = screen
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.textContent ?? "")
+      .filter((text) =>
+        categoryLabels.some((label) => text.startsWith(label)),
+      );
+    expect(categoryHeadings).toHaveLength(5);
+    expect(categoryHeadings[0]).toContain("ネットワーク機器");
+    expect(categoryHeadings[1]).toContain("物理マシン");
+    expect(categoryHeadings[2]).toContain("ネットワーク機器");
+    expect(categoryHeadings[3]).toContain("VM");
+    expect(categoryHeadings[4]).toContain("SaaS");
     // NanoPi-R2S is on both networks, so its card renders twice;
     // Notion has no interface and lands in the no-network section.
     expect(screen.getAllByText("NanoPi-R2S")).toHaveLength(2);
     expect(screen.getByText("Notion")).toBeTruthy();
     expect(screen.getByText("OCI-Kuro")).toBeTruthy();
+    // Each card's IP line lists only its own section's network:
+    // the おうちLAN card shows .19 but not the OCI address, and
+    // the OCI card the other way round.
+    const nanoCards = screen
+      .getAllByText("NanoPi-R2S")
+      .map((title) => title.closest("article")?.textContent ?? "");
+    expect(nanoCards[0]).toContain("192.168.0.19");
+    expect(nanoCards[0]).not.toContain("192.168.253.19");
+    expect(nanoCards[1]).toContain("192.168.253.19");
+    expect(nanoCards[1]).not.toContain("192.168.0.19");
+  });
+
+  it("offers the admin web UI in the connect menu and hides the button when everything is off", () => {
+    const withWeb: PortalDataV2 = {
+      ...data,
+      devices: data.devices.map((device) =>
+        device.id === "2"
+          ? {
+              ...device,
+              adminWebEnabled: true,
+              adminWebScheme: "https" as const,
+              adminWebPort: 8443,
+            }
+          : { ...device, sshEnabled: false, sftpEnabled: false },
+      ),
+    };
+    render(<StatusView data={withWeb} status={status} />);
+    // Device 1 has SSH switched off and no admin web UI: no button.
+    expect(
+      screen.queryByRole("button", { name: "NanoPi-R2Sのメニュー" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Beelinkのメニュー" }));
+    expect(
+      screen.getByRole("menuitem", { name: "SSH" }).getAttribute("href"),
+    ).toBe("ssh://192.168.0.12:22");
+    expect(
+      screen.getByRole("menuitem", { name: "SFTP" }).getAttribute("href"),
+    ).toBe("sftp://192.168.0.12:22");
+    expect(
+      screen.getByRole("menuitem", { name: "管理画面" }).getAttribute("href"),
+    ).toBe("https://192.168.0.12:8443/");
+  });
+
+  it("picking SSH from a card's connect menu does not open the detail popup", () => {
+    render(<StatusView data={data} status={status} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "NanoPi-R2Sのメニュー" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "SSH" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("opens the detail popup with the full status and spec when a card is clicked", () => {
@@ -224,6 +293,8 @@ describe("StatusView", () => {
                 properties: {
                   OS: { type: "long-string", value: "Armbian 26.11 trixie" },
                   Cores: { type: "int", value: 4 },
+                  Machine: { type: "string", value: "rockchip64" },
+                  Hostname: { type: "string", value: "nanopi-r2s" },
                 },
                 lastModified: recent,
               },
@@ -231,7 +302,7 @@ describe("StatusView", () => {
           : device,
       ),
     };
-    render(<StatusView cardKeys={[]} data={data} status={withSpec} />);
+    render(<StatusView data={data} status={withSpec} />);
     fireEvent.click(screen.getByText("NanoPi-R2S"));
 
     const dialog = screen.getByRole("dialog");
@@ -239,79 +310,379 @@ describe("StatusView", () => {
     // The status side: every property, untruncated. The report's
     // summary description is not repeated here (2026-12-07).
     expect(screen.getByText(longNote)).toBeTruthy();
-    // The spec side rides along in its own section.
+    // The spec side rides along in its own section — naming
+    // facts included, since identity folded into spec
+    // (2026-12-10); there is no identity section anymore.
     expect(screen.getByText("スペック")).toBeTruthy();
     expect(screen.getByText("Armbian 26.11 trixie")).toBeTruthy();
+    expect(screen.queryByText("アイデンティティ")).toBeNull();
+    expect(screen.getByText("rockchip64")).toBeTruthy();
+    expect(screen.getByText("nanopi-r2s")).toBeTruthy();
+    const text = dialog.textContent ?? "";
+    expect(text.indexOf("リソース")).toBeLessThan(text.indexOf("スペック"));
 
     // Escape dismisses the popup.
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("shows the reachability band in the detail popup", () => {
-    const reachData: PortalDataV2 = {
-      ...data,
-      interfaces: [
-        {
-          id: "11",
-          deviceId: "1",
-          name: "eth0",
-          networkId: "n1",
-          ip: "192.168.0.19",
-          monitorEnabled: true,
-        },
-      ],
-    };
+  it("shows the integrated band in the detail popup", () => {
+    // The popup's single band mirrors the opened card's bubble:
+    // here the reachability (active) NG wins the tiers, so the
+    // band carries its message — and the health section itself
+    // keeps only the plain reachability line.
     const reachStatus: StatusResponseView = {
       ...status,
-      interfaces: [
+      devices: status.devices.map((device) =>
+        device.id === 1
+          ? {
+              ...device,
+              activeExpected: true,
+              active: {
+                active: false,
+                message: "ping 応答なし",
+                lastModified: recent,
+                timedOut: false,
+                effectiveLevel: "err",
+              },
+            }
+          : device,
+      ),
+    };
+    render(<StatusView data={data} status={reachStatus} />);
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    expect(screen.getByText("ヘルスチェック")).toBeTruthy();
+    const dialog = screen.getByRole("dialog");
+    const band = dialog.querySelector(".ouchi-status-reach");
+    expect(band?.className).toContain("ouchi-status-reach--alert");
+    expect(band?.textContent).toBe("ping 応答なし");
+    // The band sits above the sections, and the health section
+    // keeps the reachability report's own line as a solid band
+    // of its own (2026-12-10): the same message, red for down.
+    const text = dialog.textContent ?? "";
+    expect(text.indexOf("ping 応答なし")).toBeLessThan(
+      text.indexOf("ヘルスチェック"),
+    );
+    const line = dialog.querySelector(".ouchi-status-reach-line");
+    expect(line?.textContent).toBe("ping 応答なし");
+    expect(line?.className).toContain("is-down");
+  });
+
+  it("bands the health line yellow-green when reachable, gray when not a target", () => {
+    const healthyStatus: StatusResponseView = {
+      ...status,
+      devices: status.devices.map((device) =>
+        device.id === 1
+          ? {
+              ...device,
+              activeExpected: true,
+              active: {
+                active: true,
+                message: null,
+                lastModified: recent,
+                timedOut: false,
+                effectiveLevel: "healthy",
+              },
+            }
+          : device,
+      ),
+    };
+    const { unmount } = render(
+      <StatusView data={data} status={healthyStatus} />,
+    );
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    const line = screen
+      .getByRole("dialog")
+      .querySelector(".ouchi-status-reach-line");
+    expect(line?.textContent).toBe("到達しています");
+    expect(line?.className).toContain("is-healthy");
+    unmount();
+
+    // No reachability expected: the gray not-a-target band.
+    render(<StatusView data={data} status={status} />);
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    const none = screen
+      .getByRole("dialog")
+      .querySelector(".ouchi-status-reach-line");
+    expect(none?.textContent).toBe("到達確認の対象ではありません");
+    expect(none?.className).toContain("is-none");
+  });
+
+  it("mirrors the device judgement in the popup band from any card", () => {
+    // Two networks: the judgement is device-level (2026-12-10),
+    // so the band belongs to every card of the device — the n2
+    // card mirrors it just like the n1 card.
+    const dualData: PortalDataV2 = {
+      ...data,
+      networks: [
+        { id: "n1", name: "おうちLAN", accent: "#5a54c4" },
+        { id: "n2", name: "別ネット", accent: "#3a9e6e" },
+      ],
+      devices: [
         {
-          id: 11,
-          deviceId: 1,
-          level: "warning",
-          description: "ping loss 12%",
-          message: "パケットロス 12%",
-          properties: {},
-          lastModified: recent,
-          timedOut: false,
-          effectiveLevel: "warning",
-          monitorEnabled: true,
+          id: "1",
+          name: "r2s",
+          petname: "NanoPi-R2S",
+          category: "network",
+          managementInterfaceId: "1",
+        },
+        { id: "2", name: "beelink", petname: "Beelink", category: "physical" },
+      ],
+      interfaces: [
+        { ...data.interfaces[0], id: "1" },
+        data.interfaces[1],
+        {
+          id: "i3",
+          deviceId: "1",
+          name: "eth1",
+          networkId: "n2",
+          ip: "192.168.1.19",
         },
       ],
     };
-    render(<StatusView cardKeys={[]} data={reachData} status={reachStatus} />);
-    fireEvent.click(screen.getByText("NanoPi-R2S"));
-    expect(screen.getByText("ヘルスチェック")).toBeTruthy();
-    const band = screen.getByText(/パケットロス 12%/);
-    expect(band.className).toContain("ouchi-status-reach--warning");
+    const dualStatus: StatusResponseView = {
+      ...status,
+      devices: status.devices.map((deviceEntry) =>
+        deviceEntry.id === 1
+          ? {
+              ...deviceEntry,
+              statusExpected: true,
+              properties: {
+                ...deviceEntry.properties,
+                Disks: {
+                  type: "map" as const,
+                  important: true,
+                  items: {
+                    sda: { type: "range-int" as const, current: 213, max: 240, unit: "GB" },
+                  },
+                  alarm: { level: "warning", message: "ディスク 88.7%" },
+                },
+              },
+            }
+          : deviceEntry,
+      ),
+    };
+    render(<StatusView data={dualData} status={dualStatus} />);
+
+    const lanSection = screen
+      .getByText("おうちLAN")
+      .closest("section") as HTMLElement;
+    fireEvent.click(within(lanSection).getByText("NanoPi-R2S"));
+    const dialog = screen.getByRole("dialog");
+    const band = dialog.querySelector(".ouchi-status-reach");
+    expect(band?.className).toContain("ouchi-status-reach--warning");
+    expect(band?.textContent).toContain("ディスク 88.7%");
+    fireEvent.click(within(dialog).getByRole("button", { name: "閉じる" }));
+
+    const otherSection = screen
+      .getByText("別ネット")
+      .closest("section") as HTMLElement;
+    fireEvent.click(within(otherSection).getByText("NanoPi-R2S"));
+    const dialog2 = screen.getByRole("dialog");
+    const band2 = dialog2.querySelector(".ouchi-status-reach");
+    expect(band2?.className).toContain("ouchi-status-reach--warning");
+    expect(band2?.textContent).toContain("ディスク 88.7%");
   });
 
-  it("keeps the device status message out of the detail popup", () => {
-    // Each popup section shows only its own API's reports: the
-    // device status message belongs to the card bubble, not to
-    // any popup section (2026-12-07).
+  it("shows デバイス情報不明 as the popup band when the device status timed out", () => {
+    const infoData: PortalDataV2 = {
+      ...data,
+      devices: [
+        {
+          id: "1",
+          name: "r2s",
+          petname: "NanoPi-R2S",
+          category: "network",
+          managementInterfaceId: "1",
+        },
+        { id: "2", name: "beelink", petname: "Beelink", category: "physical" },
+      ],
+      interfaces: [{ ...data.interfaces[0], id: "1" }, data.interfaces[1]],
+    };
+    const staleStatus: StatusResponseView = {
+      ...status,
+      devices: status.devices.map((deviceEntry) =>
+        deviceEntry.id === 1
+          ? {
+              ...deviceEntry,
+              timedOut: true,
+              effectiveLevel: "err",
+              statusExpected: true,
+            }
+          : deviceEntry,
+      ),
+    };
+    render(<StatusView data={infoData} status={staleStatus} />);
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    const dialog = screen.getByRole("dialog");
+    const band = within(dialog).getByText("デバイス情報不明");
+    expect(band.className).toContain("ouchi-status-reach--timeout");
+  });
+
+  it("keeps an unexpected device's alarms out of the detail popup", () => {
+    // A device with no status expected never raises its alarms
+    // into a bubble or a popup band (2026-12-05 separation, kept
+    // under the alarm redesign).
     const msgStatus: StatusResponseView = {
       ...status,
       devices: status.devices.map((deviceEntry) =>
         deviceEntry.id === 1
-          ? { ...deviceEntry, message: "ディスク 88.7%" }
+          ? {
+              ...deviceEntry,
+              properties: {
+                ...deviceEntry.properties,
+                Disks: {
+                  type: "map" as const,
+                  important: true,
+                  items: {
+                    sda: { type: "range-int" as const, current: 213, max: 240, unit: "GB" },
+                  },
+                  alarm: { level: "warning", message: "ディスク 88.7%" },
+                },
+              },
+              statusExpected: false,
+            }
           : deviceEntry,
       ),
     };
-    render(<StatusView cardKeys={[]} data={data} status={msgStatus} />);
+    render(<StatusView data={data} status={msgStatus} />);
     fireEvent.click(screen.getByText("NanoPi-R2S"));
     expect(screen.queryByText("ディスク 88.7%")).toBeNull();
   });
 
   it("says the spec is unreported in the detail popup when there is none", () => {
-    render(<StatusView cardKeys={[]} data={data} status={status} />);
+    render(<StatusView data={data} status={status} />);
     fireEvent.click(screen.getByText("Beelink"));
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(
       screen.getByText("スペックはまだ報告されていません"),
     ).toBeTruthy();
+    expect(screen.queryByText("アイデンティティ")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("lays the detail popup out in two columns only when files or spec exist", () => {
+    // Neither files nor spec: the single-column width stays.
+    const { unmount } = render(<StatusView data={data} status={status} />);
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    expect(screen.getByRole("dialog").className).not.toContain(
+      "is-two-column",
+    );
+    unmount();
+
+    // A spec report fills the right column, so the popup widens.
+    const withSpec: StatusResponseView = {
+      ...status,
+      devices: status.devices.map((device) =>
+        device.id === 1
+          ? {
+              ...device,
+              spec: {
+                properties: {
+                  OS: { type: "long-string", value: "Debian 12" },
+                },
+                lastModified: recent,
+              },
+            }
+          : device,
+      ),
+    };
+    render(<StatusView data={data} status={withSpec} />);
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    expect(screen.getByRole("dialog").className).toContain("is-two-column");
+  });
+
+  it("lists file references in the popup and fetches the content from the reporting plugin", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      text: async () => "line one\nline two\n",
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const withFiles: StatusResponseView = {
+      ...status,
+      devices: status.devices.map((device) =>
+        device.id === 1
+          ? {
+              ...device,
+              properties: {
+                ...device.properties,
+                Logs: {
+                  type: "array",
+                  value: [
+                    {
+                      type: "logfile",
+                      name: "messages",
+                      path: "/log/1/var/log/messages",
+                    },
+                  ],
+                },
+              },
+              reporter: { pluginId: 2, port: 8091 },
+            }
+          : device,
+      ),
+    };
+    render(<StatusView data={data} status={withFiles} />);
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    // The file section groups the array under its key and shows
+    // the on-device directory (the callback prefix stripped).
+    // ("Logs" also labels the same array in the resources
+    // section, where file values render as name-only rows.)
+    expect(screen.getAllByText("Logs").length).toBeGreaterThan(0);
+    expect(screen.getByText("/var/log")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "messagesを開く" }));
+    // The viewer fetches the content from the reporting plugin:
+    // the current host, its announced port, the callback path.
+    expect(await screen.findByText("line one")).toBeTruthy();
+    expect(screen.getByText("line two")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:8091/log/1/var/log/messages",
+    );
+    expect(screen.getByText(/\/var\/log\/messages/)).toBeTruthy();
+    // A logfile's viewer tails by default: the toggle is on.
+    expect(
+      screen.getByRole("button", { name: "テーリング" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the viewer's error state when the plugin cannot be reached", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("down");
+      }),
+    );
+    const withFiles: StatusResponseView = {
+      ...status,
+      devices: status.devices.map((device) =>
+        device.id === 1
+          ? {
+              ...device,
+              properties: {
+                ...device.properties,
+                Logs: {
+                  type: "array",
+                  value: [
+                    {
+                      type: "logfile",
+                      name: "messages",
+                      path: "/log/1/var/log/messages",
+                    },
+                  ],
+                },
+              },
+              reporter: { pluginId: 2, port: 8091 },
+            }
+          : device,
+      ),
+    };
+    render(<StatusView data={data} status={withFiles} />);
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    fireEvent.click(screen.getByRole("button", { name: "messagesを開く" }));
+    expect(await screen.findByText("取得できませんでした")).toBeTruthy();
+    vi.unstubAllGlobals();
   });
 
 });

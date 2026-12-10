@@ -36,4 +36,6 @@ Apache License 2.0 で提供します。
   アプリへ SVG 本体は同梱しません。
 - SVG の権利・ライセンスは各アイコンセットに従います
   （例: Simple Icons は CC0、Material Design Icons は Apache License 2.0、
-  Lucide は ISC License）。
+  Lucide は ISC License、Bootstrap Icons と Clarity は MIT License）。
+  pochi が報告するストレージ種別アイコンでは Bootstrap Icons（`bi:nvme-fill`）と
+  Clarity（`clarity:ssd-solid`）も使います。

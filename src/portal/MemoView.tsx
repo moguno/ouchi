@@ -22,6 +22,16 @@ interface MemoEntry {
   sub: string;
   meta: string;
   properties: PortalProperties;
+  pluginProperties: PortalProperties;
+}
+
+/** All memo keys of an entry: user memos first, then system
+ * memos (the two maps share one namespace, so no overlap). */
+function allMemoKeys(entry: MemoEntry): string[] {
+  return [
+    ...Object.keys(entry.properties),
+    ...Object.keys(entry.pluginProperties),
+  ];
 }
 
 const GROUPS: { kind: MemoTargetKind; label: string }[] = [
@@ -66,6 +76,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
             name: "",
             title: data.settings?.title || "ouchi",
             properties: data.settings?.properties ?? {},
+            pluginProperties: data.settings?.pluginProperties ?? {},
           },
         ];
   for (const project of projects) {
@@ -78,6 +89,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
         .filter(Boolean)
         .join(" ・ "),
       properties: project.properties ?? {},
+      pluginProperties: project.pluginProperties ?? {},
     });
   }
   for (const network of sortNetworksForDisplay(data.networks)) {
@@ -98,6 +110,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
         .filter(Boolean)
         .join(" ・ "),
       properties: network.properties ?? {},
+      pluginProperties: network.pluginProperties ?? {},
     });
   }
   for (const device of data.devices) {
@@ -129,6 +142,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
         .filter(Boolean)
         .join(" ・ "),
       properties: device.properties ?? {},
+      pluginProperties: device.pluginProperties ?? {},
     });
   }
   for (const iface of data.interfaces) {
@@ -154,6 +168,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
         .filter(Boolean)
         .join(" ・ "),
       properties: iface.properties ?? {},
+      pluginProperties: iface.pluginProperties ?? {},
     });
   }
   for (const service of data.services) {
@@ -177,6 +192,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
         .filter(Boolean)
         .join(" ・ "),
       properties: service.properties ?? {},
+      pluginProperties: service.pluginProperties ?? {},
     });
   }
   for (const relation of data.relations) {
@@ -210,6 +226,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
       sub: relation.relationName,
       meta: `${relation.relationName} ・ ${side(relation.fromDeviceId, relation.fromInterfaceId, relation.fromServiceId, relation.fromLabel)} → ${side(relation.toDeviceId, relation.toInterfaceId, relation.toServiceId, relation.toLabel)}`,
       properties: relation.properties ?? {},
+      pluginProperties: relation.pluginProperties ?? {},
     });
   }
   return entries;
@@ -247,12 +264,12 @@ export function MemoView({
   const [savedNote, setSavedNote] = useState("");
 
   const defaultEntry =
-    entries.find((e) => Object.keys(e.properties).length > 0) ?? entries[0];
+    entries.find((e) => allMemoKeys(e).length > 0) ?? entries[0];
   const selectedEntry =
     (selected &&
       entries.find((e) => e.kind === selected.kind && e.id === selected.id)) ||
     defaultEntry;
-  const keys = selectedEntry ? Object.keys(selectedEntry.properties) : [];
+  const keys = selectedEntry ? allMemoKeys(selectedEntry) : [];
   const activeKey =
     selectedKey && keys.includes(selectedKey) ? selectedKey : (keys[0] ?? null);
   const draftId = selectedEntry && activeKey
@@ -260,14 +277,21 @@ export function MemoView({
     : null;
   const savedValue =
     selectedEntry && activeKey
-      ? (selectedEntry.properties[activeKey] ?? "")
+      ? (selectedEntry.properties[activeKey] ??
+        selectedEntry.pluginProperties[activeKey] ??
+        "")
       : "";
   const draftValue = draftId ? (drafts[draftId] ?? savedValue) : "";
   const dirty = draftValue !== savedValue;
+  const activeIsSystem = Boolean(
+    selectedEntry &&
+      activeKey &&
+      Object.hasOwn(selectedEntry.pluginProperties, activeKey),
+  );
 
   function selectEntry(entry: MemoEntry) {
     setSelected({ kind: entry.kind, id: entry.id });
-    setSelectedKey(Object.keys(entry.properties)[0] ?? null);
+    setSelectedKey(allMemoKeys(entry)[0] ?? null);
     setAdding(false);
     setAddError("");
     setConfirmDelete(false);
@@ -337,7 +361,10 @@ export function MemoView({
       setAddError("キーを入力してください。");
       return;
     }
-    if (Object.hasOwn(selectedEntry.properties, name)) {
+    if (
+      Object.hasOwn(selectedEntry.properties, name) ||
+      Object.hasOwn(selectedEntry.pluginProperties, name)
+    ) {
       setAddError("同じキーがすでにあります。");
       return;
     }
@@ -356,7 +383,7 @@ export function MemoView({
 
   const normalizedQuery = query.trim().toLowerCase();
   function entryVisible(entry: MemoEntry): boolean {
-    if (onlyMemo && Object.keys(entry.properties).length === 0) {
+    if (onlyMemo && allMemoKeys(entry).length === 0) {
       return false;
     }
     if (!normalizedQuery) {
@@ -366,6 +393,7 @@ export function MemoView({
       entry.title,
       entry.sub,
       ...Object.entries(entry.properties).flatMap(([k, v]) => [k, v]),
+      ...Object.entries(entry.pluginProperties).flatMap(([k, v]) => [k, v]),
     ]
       .join(" ")
       .toLowerCase();
@@ -415,7 +443,7 @@ export function MemoView({
                 (e) => e.kind === group.kind,
               );
               const memoCount = groupEntries.filter(
-                (e) => Object.keys(e.properties).length > 0,
+                (e) => allMemoKeys(e).length > 0,
               ).length;
               const isCollapsed = collapsed.has(group.kind);
               return (
@@ -444,7 +472,7 @@ export function MemoView({
                   </div>
                   {!isCollapsed &&
                     groupEntries.filter(entryVisible).map((entry) => {
-                      const count = Object.keys(entry.properties).length;
+                      const count = allMemoKeys(entry).length;
                       const isSelected =
                         selectedEntry?.kind === entry.kind &&
                         selectedEntry?.id === entry.id;
@@ -504,6 +532,9 @@ export function MemoView({
                       onClick={() => selectKey(key)}
                     >
                       <span className="ouchi-memo-key-name">{key}</span>
+                      {Object.hasOwn(selectedEntry.pluginProperties, key) && (
+                        <span className="ouchi-memo-regdot">レジストリ</span>
+                      )}
                       {selectedEntry.properties[key]?.startsWith("ENC[") && (
                         <span className="ouchi-memo-encdot">SOPS</span>
                       )}
@@ -572,46 +603,52 @@ export function MemoView({
                           }
                           setSavedNote("");
                         }}
-                        readOnly={saveDisabled}
+                        readOnly={saveDisabled || activeIsSystem}
                         value={draftValue}
                       />
                       <div className="ouchi-memo-hint">
-                        {savedValue.startsWith("ENC[")
-                          ? "SOPS の暗号文です。平文は入れないこと。"
-                          : "値は文字列です。改行できます。"}
+                        {activeIsSystem
+                          ? "レジストリです。プラグイン等が付ける印で、ここでは編集も削除もできません。"
+                          : savedValue.startsWith("ENC[")
+                            ? "SOPS の暗号文です。平文は入れないこと。"
+                            : "値は文字列です。改行できます。"}
                       </div>
                       {!saveDisabled && (
                         <div className="ouchi-memo-actions">
-                          <button
-                            className="ouchi-memo-save"
-                            disabled={!dirty}
-                            onClick={() => void handleSaveValue()}
-                            type="button"
-                          >
-                            保存
-                          </button>
-                          <button
-                            className="ouchi-memo-revert"
-                            disabled={!dirty}
-                            onClick={() => {
-                              if (draftId) {
-                                setDrafts((prev) => {
-                                  const next = { ...prev };
-                                  delete next[draftId];
-                                  return next;
-                                });
-                              }
-                            }}
-                            type="button"
-                          >
-                            元に戻す
-                          </button>
+                          {!activeIsSystem && (
+                            <>
+                              <button
+                                className="ouchi-memo-save"
+                                disabled={!dirty}
+                                onClick={() => void handleSaveValue()}
+                                type="button"
+                              >
+                                保存
+                              </button>
+                              <button
+                                className="ouchi-memo-revert"
+                                disabled={!dirty}
+                                onClick={() => {
+                                  if (draftId) {
+                                    setDrafts((prev) => {
+                                      const next = { ...prev };
+                                      delete next[draftId];
+                                      return next;
+                                    });
+                                  }
+                                }}
+                                type="button"
+                              >
+                                元に戻す
+                              </button>
+                            </>
+                          )}
                           {savedNote && (
                             <span className="ouchi-memo-saved" role="status">
                               {savedNote}
                             </span>
                           )}
-                          {confirmDelete ? (
+                          {activeIsSystem ? null : confirmDelete ? (
                             <span className="ouchi-memo-del-confirm">
                               このキーを削除しますか？
                               <button

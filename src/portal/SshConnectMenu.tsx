@@ -3,8 +3,12 @@ import { createPortal } from "react-dom";
 import "./styles/connect-menu.css";
 
 interface SshConnectMenuButtonProps {
-  sshUrl: string;
-  sftpUrl: string;
+  sshUrl?: string | null;
+  sftpUrl?: string | null;
+  /** The device's admin web UI, offered under SSH/SFTP when the
+   * device registers one (device connect button only; service
+   * tiles never pass it). */
+  webUrl?: string | null;
   /** Class for the trigger button (the host's tile/icon styling). */
   triggerClassName: string;
   /** Accessible name for the trigger; omit when the content names it. */
@@ -29,6 +33,7 @@ interface SshConnectMenuButtonProps {
 export function SshConnectMenuButton({
   sshUrl,
   sftpUrl,
+  webUrl,
   triggerClassName,
   triggerLabel,
   menuAlign = "center",
@@ -101,6 +106,12 @@ export function SshConnectMenuButton({
         createPortal(
           <div
             className="ouchi-connect-menu"
+            // The menu is portaled out of the card DOM, but React
+            // events still bubble through the React tree — without
+            // this, picking SSH inside a status card also fires
+            // the card's own click and opens the detail popup
+            // behind the SSH client (2026-12-09 bug report).
+            onClick={(event) => event.stopPropagation()}
             ref={menuRef}
             role="menu"
             style={{
@@ -110,27 +121,90 @@ export function SshConnectMenuButton({
                 menuAlign === "center" ? "translateX(-50%)" : undefined,
             }}
           >
-            <a
-              href={sshUrl}
-              onClick={() => setOpen(false)}
-              rel="noreferrer"
-              role="menuitem"
-              target="_blank"
-            >
-              SSH
-            </a>
-            <a
-              href={sftpUrl}
-              onClick={() => setOpen(false)}
-              rel="noreferrer"
-              role="menuitem"
-              target="_blank"
-            >
-              SFTP
-            </a>
+            {sshUrl && (
+              <a
+                href={sshUrl}
+                onClick={() => setOpen(false)}
+                rel="noreferrer"
+                role="menuitem"
+                target="_blank"
+              >
+                SSH
+              </a>
+            )}
+            {sftpUrl && (
+              <a
+                href={sftpUrl}
+                onClick={() => setOpen(false)}
+                rel="noreferrer"
+                role="menuitem"
+                target="_blank"
+              >
+                SFTP
+              </a>
+            )}
+            {webUrl && (
+              <a
+                href={webUrl}
+                onClick={() => setOpen(false)}
+                rel="noreferrer"
+                role="menuitem"
+                target="_blank"
+              >
+                管理画面
+              </a>
+            )}
           </div>,
           document.body,
         )}
     </>
+  );
+}
+
+/**
+ * The small menu button at a device title's top-left (status
+ * cards, the status detail popup, map cards, 2026-12-09): the
+ * SSH/SFTP chooser above with a compact trigger, its menu
+ * anchored to the button's left edge. The trigger carries a
+ * hamburger icon, not a terminal glyph: the menu it opens is a
+ * general one (SSH/SFTP/admin UI, and plugin actions where a
+ * host merges them in), not an SSH-only affordance (2026-12-10).
+ */
+export function DeviceConnectButton({
+  targets,
+  deviceName,
+}: {
+  targets: {
+    sshUrl: string | null;
+    sftpUrl: string | null;
+    webUrl: string | null;
+  };
+  deviceName: string;
+}) {
+  return (
+    <SshConnectMenuButton
+      menuAlign="left"
+      sftpUrl={targets.sftpUrl}
+      sshUrl={targets.sshUrl}
+      triggerClassName="ouchi-connect-trigger"
+      triggerLabel={`${deviceName}のメニュー`}
+      webUrl={targets.webUrl}
+    >
+      <svg
+        aria-hidden="true"
+        fill="none"
+        height="14"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2.2"
+        viewBox="0 0 24 24"
+        width="14"
+      >
+        <path d="M4 7h16" />
+        <path d="M4 12h16" />
+        <path d="M4 17h16" />
+      </svg>
+    </SshConnectMenuButton>
   );
 }

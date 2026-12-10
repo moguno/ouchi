@@ -200,7 +200,7 @@ const portalData: PortalDataV2 = {
 const apiData: PortalApiData = {
   version: 2,
   projects: [
-    { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c39a4a", properties: {} },
+    { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c39a4a", properties: {}, pluginProperties: {}, instructionProperties: {} },
   ],
   networks: portalData.networks.map((network, index) => ({
     id: index + 1,
@@ -210,6 +210,7 @@ const apiData: PortalApiData = {
     accent: network.accent,
     note: null,
     properties: {},
+    pluginProperties: {}, instructionProperties: {},
     dhcpRanges: [],
     sortOrder: (index + 1) * 10,
   })),
@@ -219,13 +220,20 @@ const apiData: PortalApiData = {
     hostname: device.name,
     petname: device.petname ?? null,
     properties: device.properties ?? {},
+    pluginProperties: {}, instructionProperties: {},
     category: device.category,
     sshUser: device.ssh?.user ?? null,
     sshPort: device.ssh?.port ?? null,
+    sshEnabled: device.sshEnabled ?? true,
+    sftpEnabled: device.sftpEnabled ?? true,
+    monitorEnabled: device.monitorEnabled ?? true,
+    adminWebEnabled: device.adminWebEnabled ?? false,
+    adminWebScheme: device.adminWebScheme ?? null,
+    adminWebPort: device.adminWebPort ?? null,
     meterEnabled: device.meterEnabled ?? false,
     note: null,
     sortOrder: (index + 1) * 10,
-    infoInterfaceId: null,
+    managementInterfaceId: null,
     interfaces: portalData.interfaces
       .filter((iface) => iface.deviceId === device.id)
       .map((iface) => ({
@@ -238,6 +246,7 @@ const apiData: PortalApiData = {
         mac: iface.mac ?? null,
         monitorEnabled: iface.monitorEnabled ?? false,
         properties: iface.properties ?? {},
+        pluginProperties: {}, instructionProperties: {},
       })),
   })),
   services: portalData.services.map((item, index) => ({
@@ -247,6 +256,7 @@ const apiData: PortalApiData = {
     petname: item.petname,
     description: item.description ?? null,
     properties: item.properties ?? {},
+    pluginProperties: {}, instructionProperties: {},
     port: item.port,
     protocol: item.protocol,
     scheme: item.scheme,
@@ -301,6 +311,7 @@ const apiData: PortalApiData = {
     port: relation.port,
     protocol: relation.protocol,
     properties: relation.properties ?? {},
+    pluginProperties: {}, instructionProperties: {},
     color: relation.color,
     lineStart: relation.lineStart,
     lineEnd: relation.lineEnd,
@@ -358,7 +369,7 @@ describe("OuchiPortal", () => {
 
     expect(
       await screen.findByRole("heading", {
-        name: "ステータスカードの表示キー",
+        name: "ステータスのタイムアウト",
       }),
     ).toBeInTheDocument();
     expect(window.location.hash).toContain("tab=monitoring");
@@ -1283,6 +1294,7 @@ describe("OuchiPortal", () => {
         port: null,
         protocol: null,
         properties: {},
+        instructionProperties: {},
       });
     });
   });
@@ -1391,6 +1403,7 @@ describe("OuchiPortal", () => {
         port: null,
         protocol: null,
         properties: {},
+        instructionProperties: {},
       });
     });
 
@@ -2128,7 +2141,7 @@ describe("OuchiPortal", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("switches to a full-screen six-tab management view and preserves portal state", async () => {
+  it("switches to a full-screen seven-tab management view and preserves portal state", async () => {
     const user = userEvent.setup();
     const { container } = render(<OuchiPortal data={portalData} />);
 
@@ -2154,6 +2167,7 @@ describe("OuchiPortal", () => {
       "関係",
       "共通設定",
       "監視",
+      "プラグイン",
       "ユーティリティ",
     ]);
     expect(
@@ -2440,7 +2454,20 @@ describe("OuchiPortal", () => {
     ).toBeVisible();
   });
 
-  it("shows colour-only status bubbles from /api/status polling", async () => {
+  it("shows status bubbles from /api/status polling", async () => {
+    // The tiered per-card judgement (2026-12-08): device tiers
+    // live on the card holding the information-retrieval
+    // interface, so the fixture devices name theirs.
+    const data: PortalDataV2 = {
+      ...portalData,
+      devices: portalData.devices.map((device) =>
+        device.id === "1"
+          ? { ...device, managementInterfaceId: "10" }
+          : device.id === "2"
+            ? { ...device, managementInterfaceId: "11" }
+            : device,
+      ),
+    };
     const statusResponse = {
       timeoutSeconds: 300,
       devices: [
@@ -2448,11 +2475,18 @@ describe("OuchiPortal", () => {
           id: 1,
           level: "err",
           description: "down",
-          properties: {},
+          properties: {
+            CPU: {
+              type: "int",
+              value: 99,
+              alarm: { level: "err", message: "down" },
+            },
+          },
           lastModified: "2026-12-03T00:01:00.000Z",
           timedOut: false,
           effectiveLevel: "err",
           aggregatedLevel: "err",
+          statusExpected: true,
         },
         {
           id: 2,
@@ -2463,6 +2497,7 @@ describe("OuchiPortal", () => {
           timedOut: true,
           effectiveLevel: "err",
           aggregatedLevel: "err",
+          statusExpected: true,
         },
       ],
       services: [
@@ -2471,11 +2506,40 @@ describe("OuchiPortal", () => {
           deviceId: 1,
           level: "warning",
           description: "hot",
-          message: "熱い",
-          properties: {},
+          properties: {
+            CPU: {
+              type: "int",
+              value: 92,
+              alarm: { level: "warning", message: "熱い" },
+            },
+          },
           lastModified: "2026-12-03T00:01:00.000Z",
           timedOut: false,
           effectiveLevel: "warning",
+          monitorEnabled: true,
+        },
+      ],
+      interfaces: [
+        {
+          id: 10,
+          deviceId: 1,
+          level: "healthy",
+          description: "到達確認",
+          properties: {},
+          lastModified: "2026-12-03T00:01:00.000Z",
+          timedOut: false,
+          effectiveLevel: "healthy",
+          monitorEnabled: true,
+        },
+        {
+          id: 11,
+          deviceId: 2,
+          level: "healthy",
+          description: "到達確認",
+          properties: {},
+          lastModified: "2026-12-03T00:01:00.000Z",
+          timedOut: false,
+          effectiveLevel: "healthy",
           monitorEnabled: true,
         },
       ],
@@ -2486,26 +2550,30 @@ describe("OuchiPortal", () => {
         : jsonResponse({ ok: true }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    render(<OuchiPortal data={portalData} />);
+    render(<OuchiPortal data={data} />);
 
+    // Device 1's own err alarm drives its card bubble (tier 4);
+    // the bubble text is the alarm's message.
     expect(
-      await screen.findByRole("img", { name: "異常ステータス" }),
+      await screen.findByRole("img", { name: "異常ステータス：down" }),
     ).toBeVisible();
     const warningBubble = screen.getByRole("img", {
       name: "警告ステータス：熱い",
     });
     expect(warningBubble).toBeVisible();
     expect(warningBubble).toHaveTextContent("熱い");
-    // Only the service tile carries the message: the owning device
-    // has its own reported err, which outranks the child's warning.
+    // Only the service tile carries the warning: services no
+    // longer aggregate into their device.
     expect(
       screen.getAllByRole("img", { name: "警告ステータス：熱い" }),
     ).toHaveLength(1);
+    // Device 2's status went silent: the device-unknown tier
+    // with its fixed wording.
     const timeoutBubble = screen.getByRole("img", {
-      name: "ステータス不明（タイムアウト）",
+      name: "ステータス不明（タイムアウト）：デバイス情報不明",
     });
     expect(timeoutBubble).toBeVisible();
-    expect(timeoutBubble).toHaveTextContent("ステータス不明");
+    expect(timeoutBubble).toHaveTextContent("デバイス情報不明");
     expect(screen.queryByText("HELP!")).toBeNull();
   });
 
@@ -2704,7 +2772,7 @@ describe("OuchiPortal", () => {
     );
   });
 
-  it("sends the interface monitor flag when saving a device in API mode", async () => {
+  it("has no per-interface monitor checkbox in the device dialog", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(
       (_input: string | URL | Request, _init?: RequestInit) =>
@@ -2720,26 +2788,13 @@ describe("OuchiPortal", () => {
       within(view).getByRole("button", { name: "fortigateを編集" }),
     );
     const dialog = screen.getByRole("dialog", { name: "デバイスを編集" });
-    // Interface 10 starts monitored (fixture); turn it off and save.
-    const checkbox = within(dialog).getByLabelText("監視 1");
-    expect(checkbox).toBeChecked();
-    await user.click(checkbox);
-    await user.click(within(dialog).getByRole("button", { name: "保存" }));
-
-    await waitFor(() => {
-      const updateCall = fetchMock.mock.calls.find(
-        ([input, init]) =>
-          String(input).endsWith("/api/interfaces/10") &&
-          init?.method === "PUT",
-      );
-      expect(updateCall).toBeDefined();
-      expect(JSON.parse(String(updateCall?.[1]?.body))).toEqual(
-        expect.objectContaining({ monitorEnabled: false }),
-      );
-    });
+    // Per-interface liveness monitoring was abolished
+    // (2026-12-10): the interface rows carry no monitor switch.
+    // Monitoring is switched per device on the 監視・管理 tab.
+    expect(within(dialog).queryByLabelText("監視 1")).toBeNull();
   });
 
-  it("saves the interface monitor checkbox from the device dialog", async () => {
+  it("preserves the stored interface monitor flag when saving a device", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn();
     render(
@@ -2752,16 +2807,74 @@ describe("OuchiPortal", () => {
       />,
     );
     const dialog = screen.getByRole("dialog", { name: "デバイスを編集" });
-    const checkbox = within(dialog).getByLabelText("監視 1");
-    expect(checkbox).toBeChecked();
-    await user.click(checkbox);
     await user.click(within(dialog).getByRole("button", { name: "保存" }));
+    // The flag is inert data now (kept in the ledger, unread by
+    // the monitoring judgement): a save round-trips it untouched.
     expect(onSave).toHaveBeenCalledWith(
       "device",
       expect.objectContaining({
         interfaces: expect.arrayContaining([
-          expect.objectContaining({ monitorEnabled: false }),
+          expect.objectContaining({ monitorEnabled: true }),
         ]),
+      }),
+    );
+  });
+
+  it("edits the connect-menu settings on the device dialog's monitor tab", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    render(
+      <EntityDialog
+        data={portalData}
+        editingId={portalData.devices[0].id}
+        kind="device"
+        onClose={() => undefined}
+        onSave={onSave}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "デバイスを編集" });
+    await user.click(within(dialog).getByRole("tab", { name: "監視・管理" }));
+    // Every attribute stays editable whatever the switches say;
+    // the switches only govern the connect menu and monitoring.
+    const webCheckbox = within(dialog).getByLabelText(
+      "管理画面を接続メニューに出す",
+    );
+    expect(webCheckbox).not.toBeChecked();
+    expect(
+      within(dialog).getByLabelText("管理画面のポート"),
+    ).not.toBeDisabled();
+    expect(within(dialog).getByLabelText("SSHユーザー")).not.toBeDisabled();
+    await user.click(webCheckbox);
+    await user.selectOptions(
+      within(dialog).getByLabelText("管理画面のスキーム"),
+      "https",
+    );
+    await user.type(
+      within(dialog).getByLabelText("管理画面のポート"),
+      "8443",
+    );
+    // SSH and SFTP are separate switches now, and the monitoring
+    // switch sits above the connect-menu group.
+    const sftpCheckbox = within(dialog).getByLabelText(
+      "SFTPを接続メニューに出す",
+    );
+    expect(sftpCheckbox).toBeChecked();
+    await user.click(sftpCheckbox);
+    const monitorCheckbox = within(dialog).getByLabelText("監視を有効にする");
+    expect(monitorCheckbox).toBeChecked();
+    await user.click(monitorCheckbox);
+    await user.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(onSave).toHaveBeenCalledWith(
+      "device",
+      expect.objectContaining({
+        device: expect.objectContaining({
+          adminWebEnabled: true,
+          adminWebScheme: "https",
+          adminWebPort: 8443,
+          sshEnabled: true,
+          sftpEnabled: false,
+          monitorEnabled: false,
+        }),
       }),
     );
   });
@@ -3070,6 +3183,7 @@ describe("OuchiPortal", () => {
           accent: "#4ba755",
           note: null,
           properties: {},
+          pluginProperties: {}, instructionProperties: {},
           dhcpRanges: [],
           sortOrder: 40,
         });
@@ -3111,6 +3225,7 @@ describe("OuchiPortal", () => {
       accent: "#4ba755",
       note: null,
       properties: {},
+      instructionProperties: {},
       dhcpRanges: [],
       projectId: 1,
     });
@@ -3341,6 +3456,7 @@ describe("OuchiPortal", () => {
       title: "実家のおうち",
       color: "#3f6fb5",
       properties: {},
+      pluginProperties: {}, instructionProperties: {},
     });
     let deleted = false;
     const fetchMock = vi.fn(

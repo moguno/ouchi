@@ -445,7 +445,7 @@ describe("MCP block", () => {
     const listed = (await callMcpTool("list_projects", {}))
       .structuredContent?.result as Array<{ id: number; name: string }>;
     expect(listed).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {} },
+      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
     ]);
 
     const project = (await callMcpTool("create_project", {
@@ -459,6 +459,7 @@ describe("MCP block", () => {
       title: "実験用のおうち",
       color: "#79c059",
       properties: { 方針: "MCP" },
+      pluginProperties: {}, instructionProperties: {},
     });
 
     const device = (await callMcpTool("create_device", {
@@ -1003,7 +1004,9 @@ describe("MCP block", () => {
   });
 
   it("exports and replaces one project through the YAML tools", async () => {
-    const exported = await callMcpTool("export_ledger_yaml", {});
+    const exported = await callMcpTool("export_ledger_yaml", {
+      project_id: 1,
+    });
     expect(exported.isError).toBe(false);
     const yaml = exported.content?.[0]?.text;
     expect(typeof yaml).toBe("string");
@@ -1103,7 +1106,7 @@ describe("MCP block", () => {
         "import_ledger_yaml",
       ]),
     );
-    expect(listed.result?.tools).toHaveLength(44);
+    expect(listed.result?.tools).toHaveLength(46);
 
     const mapResponse = await httpRequestToApp(actualMcpApp.fetch, {
       method: "POST",
@@ -1149,7 +1152,7 @@ describe("MCP block", () => {
     try {
       await client.connect(transport);
       const tools = await client.listTools();
-      expect(tools.tools).toHaveLength(44);
+      expect(tools.tools).toHaveLength(46);
       expect(tools.tools.map((tool) => tool.name)).toContain(
         "get_network_map",
       );

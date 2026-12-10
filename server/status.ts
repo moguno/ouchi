@@ -58,50 +58,191 @@ export function worstStatusLevel(
   return worst;
 }
 
+/** An alarm declared on a status property (2026-12-10 user
+ * decision): the reporter's threshold judgement for that key —
+ * a warning-or-worse level and a one-line message for the
+ * bubble. Alarms live on the top-level keys only (a map's alarm
+ * covers the whole map; elements never carry one), and they
+ * are the status's only severity signal: the report body has
+ * no level of its own anymore. The schema validates the shape
+ * wherever the shared property shape is used, but alarms
+ * carry meaning only in a device / service status report. */
+export interface StatusAlarm {
+  level: "warning" | "err" | "crit" | "alert" | "emerg";
+  message?: string;
+}
+
+export const ALARM_LEVELS: readonly string[] = [
+  "warning",
+  "err",
+  "crit",
+  "alert",
+  "emerg",
+];
+
 // Structured property values (2026-12-05 user design): every value
 // carries an explicit type so the portal can compare and render
 // metrics without guessing. Behaviour is selected by the type
-// alone; there are no style option fields. A string kind joined
+// alone; there are no style option fields. One cross-type field
+// exists (2026-12-10 user decision): the optional `important`
+// flag, by which the reporter declares "this key belongs on the
+// device status card". The schema accepts it on any property —
+// the shared StructuredProperties shape — but it carries display
+// meaning only for the device status's top-level keys; the
+// detail popup always shows every key. A string kind joined
 // on 2026-12-06 (user decision) for short reported facts that are
 // not metrics — OS name / version and the like — and a long-string
 // kind followed the same day for facts the sender knows are long
 // (CPU model names), which wrap instead of truncating; free-form
-// prose still belongs in description / message.
+// prose still belongs in the description.
 export type StatusPropertyScalar =
-  | { type: "int"; value: number; unit?: string }
-  | { type: "double"; value: number; unit?: string }
-  | { type: "range-int"; current: number; max: number; unit?: string }
-  | { type: "range-double"; current: number; max: number; unit?: string }
+  | { type: "int"; value: number; unit?: string; important?: boolean; alarm?: StatusAlarm }
+  | { type: "double"; value: number; unit?: string; important?: boolean; alarm?: StatusAlarm }
+  | { type: "range-int"; current: number; max: number; unit?: string; important?: boolean; alarm?: StatusAlarm }
+  | { type: "range-double"; current: number; max: number; unit?: string; important?: boolean; alarm?: StatusAlarm }
   /** A point in time as an ISO 8601 string — every instant in
    * the API uses the same representation (2026-12-07). Shown as
    * elapsed + absolute. */
-  | { type: "timestamp"; value: string }
+  | { type: "timestamp"; value: string; important?: boolean; alarm?: StatusAlarm }
   /** A length of time in seconds (e.g. uptime); shown formatted. */
-  | { type: "duration"; seconds: number }
+  | { type: "duration"; seconds: number; important?: boolean; alarm?: StatusAlarm }
   /** A short reported fact (e.g. OS name); shown as-is, at most
    * 100 characters — the same cap as message. The optional icon
    * is an ouchi icon identifier (iconify:<prefix>:<name>, the
    * service-icon reference form) shown beside the text. */
-  | { type: "string"; value: string; icon?: string }
+  | { type: "string"; value: string; icon?: string; important?: boolean; alarm?: StatusAlarm }
   /** A longer reported fact (e.g. a CPU model name). Same value
    * and icon rules as string, but the display wraps it to at
    * most two lines instead of truncating it to one (2026-12-06:
    * the sender declares length semantics through the type,
    * never through a style-like option). */
-  | { type: "long-string"; value: string; icon?: string };
+  | { type: "long-string"; value: string; icon?: string; important?: boolean; alarm?: StatusAlarm };
+
+/** A reported file (a log, a config) as a reference (2026-12-10,
+ * callback form, replacing the same day's embedded-content
+ * form). Deliberately NOT a scalar (governance ruling): the
+ * scalars above are single primitive values, while a file is a
+ * composite of name (the file's name — the label where no key
+ * names it, e.g. inside an array) and path — a callback path on
+ * the reporting plugin, /file/<deviceId>/<real path> or
+ * /log/<deviceId>/<real path>. The content itself never rides
+ * the report: the portal fetches it from the plugin when the
+ * viewer opens. It shares with the scalars only the leaf
+ * property: it may stand at the top level or sit inside an
+ * array — never in a map, whose key-to-measurement model a
+ * document breaks. */
+export interface StatusPropertyFile {
+  type: "file";
+  name: string;
+  path: string;
+  important?: boolean;
+  alarm?: StatusAlarm;
+}
+
+/** A reported log file, as a reference of its own type
+ * (2026-12-10): the reporter treats logs specially (pochi
+ * serves only their tail), so the kind rides the type instead
+ * of being recoverable only from the path prefix — a logfile's
+ * path is a /log/<deviceId>/... callback, a file's is
+ * /file/<deviceId>/..., and a declaration that pairs the wrong
+ * prefix with the type is rejected. The portal keys its
+ * tailing behaviour on this type. */
+export interface StatusPropertyLogFile {
+  type: "logfile";
+  name: string;
+  path: string;
+  important?: boolean;
+  alarm?: StatusAlarm;
+}
+
+/** The callback path grammar: /file/<deviceId>/<real path> or
+ * /log/<deviceId>/<real path>. The device segment names the
+ * device the file belongs to; the rest is the file's real path
+ * on that device (the viewer shows it with the prefix stripped)
+ * and may not contain dot segments. */
+const FILE_CALLBACK_PATH = /^\/(file|log)\/(\d+)\/(.+)$/;
+
+export function fileCallbackDeviceId(path: string): number | null {
+  const match = FILE_CALLBACK_PATH.exec(path);
+  if (!match) {
+    return null;
+  }
+  if (match[3].split("/").some((segment) => segment === ".." || segment === ".")) {
+    return null;
+  }
+  return Number(match[2]);
+}
+
+/** Which callback namespace a path belongs to: "file" for
+ * /file/..., "log" for /log/..., null when the path does not
+ * follow the grammar (dot segments included). */
+export function fileCallbackKind(path: string): "file" | "log" | null {
+  const match = FILE_CALLBACK_PATH.exec(path);
+  if (!match || fileCallbackDeviceId(path) === null) {
+    return null;
+  }
+  return match[1] === "log" ? "log" : "file";
+}
+
+/** The on-device path a callback path points at, for display:
+ * the grammar prefix stripped ("/etc/hosts"). Null when the
+ * path does not follow the grammar. */
+export function fileDisplayPath(path: string): string | null {
+  const match = FILE_CALLBACK_PATH.exec(path);
+  return match ? `/${match[3]}` : null;
+}
+
+/** Every file leaf in a properties record (top level and array
+ * elements — the only places a file may sit) whose callback
+ * path names a different device than `deviceId`. A reporter
+ * must only ever point at the reported device's own files. */
+export function statusFileDeviceIssue(
+  properties: StatusProperties,
+  deviceId: number,
+): string | null {
+  const visit = (value: StatusPropertyValue): string | null => {
+    if (value.type === "file" || value.type === "logfile") {
+      return fileCallbackDeviceId(value.path) === deviceId
+        ? null
+        : "file の path は報告先デバイスのコールバックパスで指定してください";
+    }
+    if (value.type === "array") {
+      for (const item of value.value) {
+        const issue = visit(item);
+        if (issue) return issue;
+      }
+    }
+    return null;
+  };
+  for (const value of Object.values(properties)) {
+    const issue = visit(value);
+    if (issue) return issue;
+  }
+  return null;
+}
+
+/** A leaf value: a scalar, a file or a log file — what may sit
+ * at the top level of a properties record or inside an array. */
+export type StatusPropertyLeaf =
+  | StatusPropertyScalar
+  | StatusPropertyFile
+  | StatusPropertyLogFile;
 
 export type StatusPropertyValue =
-  | StatusPropertyScalar
+  | StatusPropertyLeaf
   /** A labelled set of scalar values (e.g. several disks keyed by
    * mount point). Keys are the labels — unique, meaningful
-   * identifiers — and insertion order is the display order. */
-  | { type: "map"; items: Record<string, StatusPropertyScalar> }
-  /** An ordered list of scalar values with no labels (e.g. the
-   * product names of attached USB devices). Duplicates are
-   * allowed; the order is the display order. Split from map on
-   * 2026-12-06 (user decision): enumeration data does not meet
-   * the map premise of unique, meaningful keys. Neither nests. */
-  | { type: "array"; value: StatusPropertyScalar[] };
+   * identifiers — and insertion order is the display order.
+   * Scalars only: a file is not a measurement and never appears
+   * here. */
+  | { type: "map"; items: Record<string, StatusPropertyScalar>; important?: boolean; alarm?: StatusAlarm }
+  /** An ordered list of leaf values with no labels (e.g. the
+   * product names of attached USB devices, or a set of log
+   * files). Duplicates are allowed; the order is the display
+   * order. Split from map on 2026-12-06 (user decision):
+   * enumeration data does not meet the map premise of unique,
+   * meaningful keys. Neither nests. */
+  | { type: "array"; value: StatusPropertyLeaf[]; important?: boolean; alarm?: StatusAlarm };
 
 export type StatusProperties = Record<string, StatusPropertyValue>;
 
@@ -114,6 +255,8 @@ const STATUS_PROPERTY_TYPES = new Set([
   "duration",
   "string",
   "long-string",
+  "file",
+  "logfile",
   "map",
   "array",
 ]);
@@ -160,9 +303,54 @@ function unitIssue(value: Record<string, unknown>): string | null {
   return null;
 }
 
+/** The alarm on one property value, validated: an alarm sits on
+ * a top-level key only (nested values — map items, array
+ * elements — never carry one: the key's alarm speaks for the
+ * whole value), its level is warning or worse, and its message
+ * is the bubble one-liner of at most 100 characters. */
+function alarmIssue(
+  record: Record<string, unknown>,
+  nested: boolean,
+): string | null {
+  if (record.alarm === undefined) {
+    return null;
+  }
+  if (nested) {
+    return "alarm はトップレベルのキーにだけ付けられます";
+  }
+  const alarm = record.alarm;
+  if (typeof alarm !== "object" || alarm === null || Array.isArray(alarm)) {
+    return "alarm は {level, message} のオブジェクトで指定してください";
+  }
+  const entry = alarm as Record<string, unknown>;
+  for (const key of Object.keys(entry)) {
+    if (!["level", "message"].includes(key)) {
+      return `alarm に ${key} は含められません`;
+    }
+  }
+  if (
+    typeof entry.level !== "string" ||
+    !ALARM_LEVELS.includes(entry.level)
+  ) {
+    return "alarm.level は warning / err / crit / alert / emerg のいずれかで指定してください";
+  }
+  if (
+    entry.message !== undefined &&
+    (typeof entry.message !== "string" || entry.message.length > 100)
+  ) {
+    return "alarm.message は100文字以内の文字列で指定してください";
+  }
+  return null;
+}
+
 /** Validate one structured property value; returns an error message
- * or null when the shape matches its declared type. */
-export function statusPropertyIssue(value: unknown): string | null {
+ * or null when the shape matches its declared type. `nested`
+ * marks values inside a map / array, which follow the leaf
+ * restrictions (no alarm of their own). */
+export function statusPropertyIssue(
+  value: unknown,
+  nested = false,
+): string | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return "値は型付きオブジェクトで指定してください";
   }
@@ -171,7 +359,17 @@ export function statusPropertyIssue(value: unknown): string | null {
     typeof record.type !== "string" ||
     !STATUS_PROPERTY_TYPES.has(record.type)
   ) {
-    return "type は int / double / range-int / range-double / timestamp / duration / string / long-string / map / array のいずれかで指定してください";
+    return "type は int / double / range-int / range-double / timestamp / duration / string / long-string / file / map / array のいずれかで指定してください";
+  }
+  if (
+    record.important !== undefined &&
+    typeof record.important !== "boolean"
+  ) {
+    return "important は真偽値で指定してください";
+  }
+  const alarm = alarmIssue(record, nested);
+  if (alarm) {
+    return alarm;
   }
   switch (record.type) {
     case "int":
@@ -222,6 +420,29 @@ export function statusPropertyIssue(value: unknown): string | null {
         return `${record.type} の value は100文字以内で指定してください`;
       }
       return stringIconIssue(record);
+    case "file":
+    case "logfile": {
+      const kind = record.type === "logfile" ? "log" : "file";
+      if (
+        typeof record.name !== "string" ||
+        record.name.length === 0 ||
+        record.name.length > 100
+      ) {
+        return `${record.type} の name は100文字以内の文字列で指定してください`;
+      }
+      if (
+        typeof record.path !== "string" ||
+        record.path.length === 0 ||
+        record.path.length > 1024 ||
+        fileCallbackKind(record.path) !== kind
+      ) {
+        return `${record.type} の path は /${kind}/<デバイスID>/<パス> のコールバックパスで指定してください`;
+      }
+      if (record.content !== undefined) {
+        return `${record.type} に content は含められません（内容はコールバックで取得します）`;
+      }
+      return null;
+    }
     case "map": {
       const items = record.items;
       if (
@@ -242,12 +463,20 @@ export function statusPropertyIssue(value: unknown): string | null {
         if (
           typeof item === "object" &&
           item !== null &&
+          ((item as Record<string, unknown>).type === "file" ||
+            (item as Record<string, unknown>).type === "logfile")
+        ) {
+          return "map の中には file / logfile を入れられません";
+        }
+        if (
+          typeof item === "object" &&
+          item !== null &&
           ((item as Record<string, unknown>).type === "array" ||
             (item as Record<string, unknown>).type === "map")
         ) {
           return "map の中には map / array を入れられません";
         }
-        const issue = statusPropertyIssue(item);
+        const issue = statusPropertyIssue(item, true);
         if (issue) {
           return `map.${label}: ${issue}`;
         }
@@ -271,7 +500,7 @@ export function statusPropertyIssue(value: unknown): string | null {
         ) {
           return "array の中には map / array を入れられません";
         }
-        const issue = statusPropertyIssue(item);
+        const issue = statusPropertyIssue(item, true);
         if (issue) {
           return `array[${index}]: ${issue}`;
         }
@@ -283,41 +512,106 @@ export function statusPropertyIssue(value: unknown): string | null {
   }
 }
 
+
+
+/** A status report (2026-12-10 alarm redesign): facts only —
+ * a one-line description and the structured properties. The
+ * body carries no level and no bubble message of its own:
+ * severity lives on the properties' alarms, and the read
+ * view's level is derived from them. A reporter that is a
+ * registered plugin names itself with pluginId so the portal
+ * can call back for the report's file contents. */
 export interface StatusReport {
-  level: StatusLevel;
   description: string;
-  /** Short text shown inside the portal's status bubble. Optional;
-   * a report without it clears the previous message. */
-  message?: string;
   properties: StatusProperties;
+  pluginId?: number;
+}
+
+/** The worst alarm level among a report's top-level properties,
+ * or null when no key raises one. */
+export function worstAlarmLevel(
+  properties: StatusProperties,
+): StatusLevel | null {
+  let worst: StatusLevel | null = null;
+  for (const value of Object.values(properties)) {
+    const level = value.alarm?.level;
+    if (level && (worst === null || SEVERITY[level] > SEVERITY[worst])) {
+      worst = level;
+    }
+  }
+  return worst;
+}
+
+/** A device reachability report (2026-12-10, simplified the
+ * same day by user decision): a plain boolean — reachable or
+ * not — plus the optional bubble text. No level, no
+ * description: the sender has nothing more to say than whether
+ * the device answered, and finer gradations belong to the
+ * device status. */
+export interface ActiveReport {
+  active: boolean;
+  /** Short text shown inside the portal's status bubble when
+   * the device is unreachable. Optional; a report without it
+   * clears the previous message. */
+  message?: string;
+}
+
+/** The reachability view of one device: the last reported fact
+ * with the timeout judgement applied. An unreachable report and
+ * a timeout both read as err in effectiveLevel — unreachable is
+ * the basic failure, and silence must not look alive either. */
+export interface ActiveView {
+  /** Reachable as last reported, or null when nothing was
+   * reported. */
+  active: boolean | null;
+  /** The bubble text as last reported, or null. */
+  message: string | null;
+  /** ISO timestamp of the last report; the startup time before
+   * the first report. */
+  lastModified: string;
+  /** True when now - lastModified exceeded the timeout (or
+   * nothing was ever reported). */
+  timedOut: boolean;
+  /** err when timed out or reported unreachable, healthy when
+   * reported reachable, null when unreported and unjudged. */
+  effectiveLevel: StatusLevel | null;
 }
 
 export interface StatusEntryView {
-  /** The level as last reported, or null when nothing was reported. */
+  /** The derived level: the worst alarm among the report's
+   * properties, healthy when a report without alarms exists,
+   * or null when nothing was reported. */
   level: StatusLevel | null;
   description: string | null;
-  /** The bubble text as last reported, or null. Kept while timed out
-   * (it is the last known word, shown in the purple bubble). */
-  message: string | null;
   properties: StatusProperties;
   /** ISO timestamp of the last report; the startup time before the
    * first report (2026-12-03: startup counts as lastModified). */
   lastModified: string;
-  /** True when now - lastModified exceeded the timeout. The reported
+  /** True when now - lastModified exceeded the timeout. The derived
    * level is kept as-is; effectiveLevel carries the judgement. */
   timedOut: boolean;
   /** level with the timeout judgement applied: err when timed out. */
   effectiveLevel: StatusLevel | null;
+  /** The reporting plugin, resolved for file callbacks: its id
+   * and the browser-facing port it announced at join (null when
+   * it announced none — its files then cannot be fetched).
+   * Null when the last report named no plugin. */
+  reporter: { pluginId: number; port: number | null } | null;
 }
 
 interface StoredEntry extends StatusReport {
   lastModifiedMs: number;
 }
 
-/** A device's spec as read back: the reported properties and when
- * they were last received. Spec carries no level and no timeout —
- * it is reference data, not a health signal. */
-export interface SpecView {
+/** A device's spec attributes as read back (PUT
+ * /api/devices/:id/spec, the one attribute resource since the
+ * 2026-12-10 split; the short-lived /file resource was retired
+ * the same day when file contents moved to plugin callbacks):
+ * near-static capability and naming facts (OS, kernel, CPU
+ * model, Machine, Hostname — the former identity folded in).
+ * Attributes carry no level and no timeout — they are
+ * reference data, not a health signal. */
+export interface AttributeView {
   properties: StatusProperties;
   lastModified: string;
 }
@@ -325,18 +619,29 @@ export interface SpecView {
 export class StatusStore {
   private readonly devices = new Map<number, StoredEntry>();
   private readonly services = new Map<number, StoredEntry>();
-  private readonly interfaces = new Map<number, StoredEntry>();
+  private readonly actives = new Map<
+    number,
+    { active: boolean; message: string | null; lastModifiedMs: number }
+  >();
   private readonly specs = new Map<
     number,
     { properties: StatusProperties; lastModifiedMs: number }
   >();
   private readonly now: () => number;
+  /** Resolves a reporting plugin's announced browser-facing
+   * port for file callbacks; injected by the app (the store
+   * itself knows nothing of the plugin registry). */
+  private readonly pluginPort: (pluginId: number) => number | null;
   /** Process startup time; the lastModified baseline for entities
    * that have not reported yet. */
   readonly startedAtMs: number;
 
-  constructor(now: () => number = Date.now) {
+  constructor(
+    now: () => number = Date.now,
+    pluginPort: (pluginId: number) => number | null = () => null,
+  ) {
     this.now = now;
+    this.pluginPort = pluginPort;
     this.startedAtMs = now();
   }
 
@@ -348,13 +653,13 @@ export class StatusStore {
     return this.report(this.services, id, report);
   }
 
-  /** Device spec (2026-12-06): near-static identity properties
-   * (OS, kernel, CPU model, …) reported separately from the
-   * status. Memory-only like the status, but kept in its own
-   * store: no level, no timeout judgement, no aggregation. Every
-   * report replaces the properties wholesale and refreshes the
-   * received time, mirroring the status store's semantics. */
-  reportSpec(id: number, properties: StatusProperties): SpecView {
+  /** Device spec attributes (2026-12-06): near-static facts
+   * reported separately from the status. Memory-only like the
+   * status, but kept in their own store: no level, no timeout
+   * judgement, no aggregation. Every report replaces the
+   * properties wholesale and refreshes the received time,
+   * mirroring the status store's semantics. */
+  reportSpec(id: number, properties: StatusProperties): AttributeView {
     this.specs.set(id, {
       properties: { ...properties },
       lastModifiedMs: this.now(),
@@ -362,7 +667,7 @@ export class StatusStore {
     return this.specView(id)!;
   }
 
-  specView(id: number): SpecView | null {
+  specView(id: number): AttributeView | null {
     const entry = this.specs.get(id);
     if (!entry) {
       return null;
@@ -373,11 +678,21 @@ export class StatusStore {
     };
   }
 
-  /** Reachability monitoring lives in its own store (2026-12-05
-   * payload separation): interface reports carry a level only,
-   * never properties — metrics belong to the device status. */
-  reportInterface(id: number, report: StatusReport): StatusEntryView {
-    return this.report(this.interfaces, id, report);
+  /** Device reachability ("active") lives in its own store
+   * (2026-12-05 payload separation, moved from per-interface
+   * monitoring to the device on 2026-12-10): the report is a
+   * plain boolean plus an optional message — never properties,
+   * never a level; metrics and gradations belong to the device
+   * status. The channel stays separate from the status on
+   * purpose: reachability must be reportable exactly when the
+   * status could not be collected. */
+  reportActive(id: number, report: ActiveReport): ActiveView {
+    this.actives.set(id, {
+      active: report.active,
+      message: report.message ?? null,
+      lastModifiedMs: this.now(),
+    });
+    return this.activeView(id, 0);
   }
 
   private report(
@@ -385,8 +700,8 @@ export class StatusStore {
     id: number,
     report: StatusReport,
   ): StatusEntryView {
-    // Every update refreshes lastModified, even when the level and
-    // description are unchanged: it means "last received at".
+    // Every update refreshes lastModified, even when the content
+    // is unchanged: it means "last received at".
     const entry: StoredEntry = {
       ...report,
       properties: { ...report.properties },
@@ -404,8 +719,29 @@ export class StatusStore {
     return this.view(this.services.get(id), timeoutMs);
   }
 
-  interfaceView(id: number, timeoutMs: number): StatusEntryView {
-    return this.view(this.interfaces.get(id), timeoutMs);
+  activeView(id: number, timeoutMs: number): ActiveView {
+    const entry = this.actives.get(id);
+    const lastModifiedMs = entry?.lastModifiedMs ?? this.startedAtMs;
+    // Never reported counts as timed out from the start, like
+    // the status views: a monitored device is unknown until its
+    // first report arrives.
+    const timedOut =
+      entry === undefined ||
+      (timeoutMs > 0 && this.now() - lastModifiedMs > timeoutMs);
+    const active = entry?.active ?? null;
+    return {
+      active,
+      message: entry?.message ?? null,
+      lastModified: new Date(lastModifiedMs).toISOString(),
+      timedOut,
+      effectiveLevel: timedOut
+        ? "err"
+        : active === null
+          ? null
+          : active
+            ? "healthy"
+            : "err",
+    };
   }
 
   private view(
@@ -419,15 +755,26 @@ export class StatusStore {
     const timedOut =
       entry === undefined ||
       (timeoutMs > 0 && this.now() - lastModifiedMs > timeoutMs);
-    const level = entry?.level ?? null;
+    // The level is derived, never reported: the worst alarm the
+    // report's properties raise, or healthy for a report that
+    // raises none (2026-12-10 alarm redesign).
+    const level = entry
+      ? (worstAlarmLevel(entry.properties) ?? "healthy")
+      : null;
     return {
       level,
       description: entry?.description ?? null,
-      message: entry?.message ?? null,
       properties: entry ? { ...entry.properties } : {},
       lastModified: new Date(lastModifiedMs).toISOString(),
       timedOut,
       effectiveLevel: timedOut ? "err" : level,
+      reporter:
+        entry?.pluginId !== undefined
+          ? {
+              pluginId: entry.pluginId,
+              port: this.pluginPort(entry.pluginId),
+            }
+          : null,
     };
   }
 }

@@ -1,0 +1,124 @@
+.ouchi-snackbars {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 22px;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.ouchi-snackbar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 340px;
+  max-width: min(560px, 92vw);
+  background: #23283b;
+  color: #fff;
+  border-radius: 12px;
+  padding: 11px 14px;
+  font-size: 14px;
+  box-shadow: 0 10px 30px rgba(35, 40, 59, 0.35);
+  position: relative;
+  overflow: hidden;
+  animation: ouchi-snackbar-in 0.25s ease-out;
+}
+
+@keyframes ouchi-snackbar-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ouchi-snackbar {
+    animation: none;
+  }
+}
+
+.ouchi-snackbar-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex: none;
+  background: #4caf7d;
+}
+
+.ouchi-snackbar.is-failure .ouchi-snackbar-icon {
+  background: #e05252;
+}
+
+.ouchi-snackbar-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ouchi-snackbar-who {
+  color: #aab1c8;
+  font-size: 12.5px;
+}
+
+.ouchi-snackbar-message {
+  overflow-wrap: anywhere;
+}
+
+.ouchi-snackbar-request {
+  color: #7a8099;
+  font-size: 11.5px;
+  flex: none;
+}
+
+.ouchi-snackbar-close {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: #aab1c8;
+  font-size: 15px;
+  padding: 2px 4px;
+  cursor: pointer;
+  flex: none;
+}
+
+.ouchi-snackbar-ttl {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.45);
+  animation: ouchi-snackbar-ttl 6s linear forwards;
+}
+
+.ouchi-snackbar.is-failure .ouchi-snackbar-ttl {
+  background: rgba(255, 120, 120, 0.7);
+}
+
+@keyframes ouchi-snackbar-ttl {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ouchi-snackbar-ttl {
+    animation: none;
+    width: 100%;
+  }
+}

@@ -1,5 +1,6 @@
-// 到達性チェック。方法（ping）の選択も重大度の判断も pochi の責任で、
-// ouchi は関与しない（2026-12-05 確定設計）。
+// 到達性チェック。ping はデバイス単位の到達確認（active）の
+// フォールバックで、ロス率から active の真偽への対応づけは
+// 呼び出し側（main.js の checkActive）が行う。
 import { execFile } from "node:child_process";
 
 /** ping の出力からパケットロス率（%）を取り出す。取れなければ null。 */
@@ -42,11 +43,4 @@ export function runPing(ip, { count = 3, timeoutSeconds = 2, exec = execFile } =
       },
     );
   });
-}
-
-/** ロス率から監視レベルを決める。全損=err、一部ロス=warning、無損=healthy。 */
-export function levelForPingLoss(lossPercent) {
-  if (lossPercent >= 100) return "err";
-  if (lossPercent > 0) return "warning";
-  return "healthy";
 }

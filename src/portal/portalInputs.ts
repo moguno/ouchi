@@ -21,6 +21,7 @@ export function toInterfaceInput(
     mac: iface.mac || null,
     monitorEnabled: iface.monitorEnabled ?? false,
     properties: iface.properties ?? {},
+    instructionProperties: iface.instructionProperties ?? {},
   };
 }
 
@@ -29,14 +30,21 @@ export function toDeviceInput(device: PortalDevice): PortalDeviceInput {
     hostname: device.name.trim(),
     petname: device.petname?.trim() || null,
     properties: device.properties ?? {},
+    instructionProperties: device.instructionProperties ?? {},
     category: device.category,
     sshUser: device.ssh?.user || null,
     sshPort: device.ssh?.port ?? null,
+    sshEnabled: device.sshEnabled ?? true,
+    sftpEnabled: device.sftpEnabled ?? true,
+    monitorEnabled: device.monitorEnabled ?? true,
+    adminWebEnabled: device.adminWebEnabled ?? false,
+    adminWebScheme: device.adminWebScheme ?? null,
+    adminWebPort: device.adminWebPort ?? null,
     meterEnabled: device.meterEnabled ?? false,
     note: device.note || null,
     sortOrder: device.sortOrder,
-    infoInterfaceId: device.infoInterfaceId
-      ? Number(device.infoInterfaceId)
+    managementInterfaceId: device.managementInterfaceId
+      ? Number(device.managementInterfaceId)
       : null,
   };
 }
@@ -44,6 +52,7 @@ export function toDeviceInput(device: PortalDevice): PortalDeviceInput {
 export function toRelationInput(
   relation: PortalRelation,
   properties?: PortalProperties,
+  instructionProperties?: PortalProperties,
 ): PortalRelationInput {
   const endpointId = (value: string | null) =>
     value === null ? null : Number(value);
@@ -58,6 +67,9 @@ export function toRelationInput(
     port: relation.port,
     protocol: relation.protocol,
     ...(properties !== undefined ? { properties } : {}),
+    ...(instructionProperties !== undefined
+      ? { instructionProperties }
+      : {}),
   };
 }
 
@@ -67,6 +79,7 @@ export function toServiceInput(service: PortalService): PortalServiceInput {
     petname: service.petname,
     description: service.description || null,
     properties: service.properties ?? {},
+    instructionProperties: service.instructionProperties ?? {},
     port: service.port,
     protocol: service.protocol,
     scheme: service.scheme,

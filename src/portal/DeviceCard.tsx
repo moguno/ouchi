@@ -1,6 +1,6 @@
 import "./styles/portal-board.css";
 import "./styles/portal-board-v2.css";
-import type { CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { GenericServiceMark } from "./genericIcons";
 import { ServiceIcon } from "./icons";
 import {
@@ -15,16 +15,27 @@ import {
   serviceName,
   type DeviceVisual,
 } from "./portalPresentation";
-import { buildRdpFile, buildSftpUrl, downloadRdpFile } from "./urls";
-import { SshConnectMenuButton } from "./SshConnectMenu";
+import {
+  buildDeviceConnectUrls,
+  buildRdpFile,
+  buildSftpUrl,
+  downloadRdpFile,
+} from "./urls";
+import {
+  DeviceConnectButton,
+  SshConnectMenuButton,
+} from "./SshConnectMenu";
 import type {
   StatusBubbleInfo,
   StatusBubbleKind,
 } from "./statusPresentation";
+import { PluginActionMenuButton } from "./PluginActionMenu";
 
 // Speech bubble for problem statuses: warning is a yellow bubble,
-// err and above is red (both colour-only), and a timeout is a purple
-// bubble labelled ステータス不明 because the real state is unknown.
+// err and above is red, and a timeout is a purple bubble whose
+// label names the unknown state (device judgements carry their
+// own wording, e.g. I/Fステータス不明; anything else falls back
+// to ステータス不明).
 // The aria-label keeps the state available to assistive technology.
 const BUBBLE_LABELS: Record<StatusBubbleKind, string> = {
   warning: "警告ステータス",
@@ -39,11 +50,42 @@ export function StatusBubble({
   info?: StatusBubbleInfo | null;
   small?: boolean;
 }) {
+  // A bubble driven by status alarms cycles through them, one
+  // every three seconds (2026-12-10): the colour stays at the
+  // worst alarm's while the words rotate; a single alarm rests.
+  const alarms = info?.alarms ?? [];
+  const cycleKey = alarms
+    .map((alarm) => `${alarm.key}:${alarm.level}:${alarm.message ?? ""}`)
+    .join("|");
+  const [index, setIndex] = useState(0);
+  useEffect(() => {
+    setIndex(0);
+  }, [cycleKey]);
+  useEffect(() => {
+    if (alarms.length < 2) {
+      return;
+    }
+    const timer = setInterval(
+      () => setIndex((current) => (current + 1) % alarms.length),
+      3000,
+    );
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cycleKey]);
   if (!info) {
     return null;
   }
-  const { kind, message } = info;
-  const fullText = message ?? (kind === "timeout" ? "ステータス不明" : null);
+  const { kind, message, label } = info;
+  const currentAlarm =
+    alarms.length > 0 ? alarms[index % alarms.length] : undefined;
+  const alarmText = currentAlarm
+    ? (currentAlarm.message ?? currentAlarm.key)
+    : null;
+  const fullText =
+    alarmText ??
+    message ??
+    label ??
+    (kind === "timeout" ? "ステータス不明" : null);
   // Card bubbles show at most 20 characters (2026-12-04 spec); the
   // aria-label above keeps the full message. Tile bubbles are much
   // narrower and rely on the CSS ellipsis of the label span instead.
@@ -51,9 +93,15 @@ export function StatusBubble({
     fullText && !small && fullText.length > 20
       ? `${fullText.slice(0, 20)}…`
       : fullText;
+  const spoken =
+    alarms.length > 0
+      ? alarms.map((alarm) => alarm.message ?? alarm.key).join("、")
+      : (message ?? label);
   return (
     <span
-      aria-label={message ? `${BUBBLE_LABELS[kind]}：${message}` : BUBBLE_LABELS[kind]}
+      aria-label={
+        spoken ? `${BUBBLE_LABELS[kind]}：${spoken}` : BUBBLE_LABELS[kind]
+      }
       className={[
         "ouchi-status-bubble",
         `ouchi-status-bubble--${kind}`,
@@ -201,6 +249,11 @@ function ServiceTile({
     >
       <StatusBubble info={statusInfo} small />
       {iconTarget}
+      <PluginActionMenuButton
+        label={`${name}のメニュー`}
+        target={{ type: "service", serviceId: Number(service.id) }}
+        triggerVariant="hamburger"
+      />
       <span className="ouchi-service-copy">
         <strong>{name}</strong>
         <small>
@@ -251,6 +304,14 @@ export function DeviceCard({
   const selected = device.id === selectedDeviceId;
   const petname = device.petname?.trim();
   const displayName = deviceName(device);
+  // The title's connect button (2026-12-09, replacing the
+  // selection radio, whose job the card border now does alone):
+  // this card's interface is the connection target.
+  const connect = buildDeviceConnectUrls(
+    device,
+    services.filter((service) => service.scheme === "ssh"),
+    iface,
+  );
   const style =
     visual.mode === "related" && visual.color
       ? ({ "--ouchi-relation-color": visual.color } as CSSProperties)
@@ -281,6 +342,12 @@ export function DeviceCard({
     >
       <StatusBubble info={statusInfo} />
       <header className="ouchi-node-header">
+        {connect && (
+          <DeviceConnectButton
+            deviceName={displayName}
+            targets={connect}
+          />
+        )}
         <button
           aria-label={`${displayName}を${selected ? "選択解除" : "選択"}`}
           aria-pressed={selected}
@@ -288,7 +355,6 @@ export function DeviceCard({
           onClick={() => onSelect(device.id)}
           type="button"
         >
-          <span className="ouchi-node-radio" aria-hidden="true" />
           <span className="ouchi-device-title">
             <span id={`device-${iface.id}`}>{displayName}</span>
             {sameDevice && selected && (

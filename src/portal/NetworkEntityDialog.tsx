@@ -21,9 +21,12 @@ import {
   FormActions,
   FormNotice,
   PropertiesEditor,
+  RegistryPane,
   propertiesFromDrafts,
   propertyDraftsFrom,
   setIssues,
+  instructionDraftsFrom,
+  pluginPropertyEntriesFrom,
 } from "./EntityFormParts";
 import { SettingsPane, SettingsTabs } from "./SettingsTabs";
 import type {
@@ -62,6 +65,9 @@ export function NetworkEntityDialog({
   const [propertyDrafts, setPropertyDrafts] = useState<PropertyDraft[]>(
     () => propertyDraftsFrom(editing?.properties),
   );
+  const pluginPropertyEntries = pluginPropertyEntriesFrom(editing);
+  const [instructionDrafts, setInstructionDrafts] =
+    useState<PropertyDraft[]>(() => instructionDraftsFrom(editing));
 
   function updateDhcpDraft(index: number, patch: Partial<DhcpRangeDraft>) {
     setDhcpDrafts((current) =>
@@ -141,6 +147,9 @@ export function NetworkEntityDialog({
       properties: normalizeProperties(
         propertiesFromDrafts(propertyDrafts),
       ),
+      instructionProperties: normalizeProperties(
+        propertiesFromDrafts(instructionDrafts),
+      ),
       dhcpRanges: ranges,
       sortOrder: parsedSortOrder,
     });
@@ -156,6 +165,7 @@ export function NetworkEntityDialog({
           { id: "base", label: "基本" },
           { id: "dhcp", label: "DHCP" },
           { id: "memo", label: "メモ" },
+          ...(editing ? [{ id: "registry", label: "レジストリ" }] : []),
         ]}
       />
       <div className="ouchi-settings-panes">
@@ -286,6 +296,15 @@ export function NetworkEntityDialog({
         <PropertiesEditor
           drafts={propertyDrafts}
           setDrafts={setPropertyDrafts}
+        />
+      </SettingsPane>
+      <SettingsPane active={activeTab === "registry"}>
+        <RegistryPane
+          entityId={editing?.id}
+          entityType="networks"
+          instructionDrafts={instructionDrafts}
+          pluginEntries={pluginPropertyEntries}
+          setInstructionDrafts={setInstructionDrafts}
         />
       </SettingsPane>
       </div>

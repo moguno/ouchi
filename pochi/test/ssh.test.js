@@ -7,16 +7,35 @@ import {
   parseOsRelease,
   parseCpuinfo,
   parseDeviceTreeModel,
+  parseDmiProductName,
+  parseHostname,
   parseUsbDevices,
+  parseUsbInterfaces,
+  usbVersionForSpeed,
   parseStorageDevices,
+  storageIconFor,
+  formatStorageCapacity,
   parseNproc,
+  parseHwmon,
+  parseProcessStatLine,
+  parseProcessSection,
+  topProcesses,
   buildSshReport,
+  buildRemoteCommand,
+  collectViaSsh,
+  shellQuote,
+  buildFileCommand,
+  parseFileOutput,
+  collectFilesViaSsh,
+  REMOTE_COMMAND,
 } from "../src/ssh.js";
 
-test("parseCpuLine は cpu 行から total / idle を作る", () => {
+test("parseCpuLine は cpu 行から total / idle / iowait を作る", () => {
   const snap = parseCpuLine("cpu  100 0 100 800 20 0 10 0 0 0");
   assert.equal(snap.total, 1030);
   assert.equal(snap.idle, 800);
+  // iowait は5番目の値（user, nice, system, idle の次）
+  assert.equal(snap.iowait, 20);
   assert.equal(parseCpuLine("cpu0 1 2 3 4"), null);
   assert.equal(parseCpuLine(""), null);
 });
@@ -62,6 +81,27 @@ test("buildSshReport は構造化 properties を作る", () => {
   assert.equal(properties.Memory.max, Math.round((1000000 * 1024) / (1024 * 1024)));
   assert.equal(properties.Disks.items["/"].max, 10);
   assert.equal(properties.Disks.items["/"].current, 5);
+});
+
+test("buildSshReport は /proc/stat の内訳から IOWait を出す", () => {
+  const text = [
+    "__STAT1__",
+    "cpu  100 0 100 800 20 0 10 0 0 0",
+    "__STAT2__",
+    "cpu  150 0 150 900 70 0 10 0 0 0",
+    "__MEM__",
+    "MemTotal:        1000000 kB",
+    "MemAvailable:     500000 kB",
+  ].join("\n");
+  const { properties, percents } = buildSshReport(text);
+  // total 差分 250, idle 差分 100 → CPU 60%。iowait 差分 50 → 20%
+  assert.equal(properties.CPU.current, 60);
+  assert.deepEqual(properties.IOWait, { type: "range-double", current: 20, max: 100, unit: "%" });
+  // 警報の材料（percents）には入れない
+  assert.equal(percents.iowait, undefined);
+  // 設定で無効化した場合は出さない
+  const disabled = buildSshReport(text, {}, new Set(["CPU", "Memory"]));
+  assert.equal(disabled.properties.IOWait, undefined);
 });
 
 test("buildSshReport は解釈できない出力で例外にする", () => {
@@ -185,10 +225,141 @@ test("parseUsbDevices はメーカー名と製品名を連結し、空 product �
     "Keyboard||0a81",
     "",
   ].join("\n");
-  // メーカー名があれば「メーカー名 製品名」、無ければ製品名のみ（Keyboard）
-  assert.deepEqual(parseUsbDevices(text), ["Logitech USB Receiver", "Logitech USB Receiver", "Keyboard"]);
+  // メーカー名があれば「メーカー名 製品名」、無ければ製品名のみ（Keyboard）。
+  // クラス情報が無ければ icon なしの項目になる
+  assert.deepEqual(parseUsbDevices(text), [
+    { value: "Logitech USB Receiver" },
+    { value: "Logitech USB Receiver" },
+    { value: "Keyboard" },
+  ]);
   assert.deepEqual(parseUsbDevices(""), []);
   assert.deepEqual(parseUsbDevices(undefined), []);
+});
+
+test("parseUsbInterfaces はクラスラベルをデバイスごとにまとめ、重複を除いて出現順を保つ", () => {
+  const text = [
+    "2-1|03|02",
+    "3-2|08|06",
+    "4-1|08|06",
+    "4-1|0a|00",
+    "4-1|08|06",
+    "5-1|04|00",
+    "6-1|03|01",
+    "6-2|03|00",
+    "",
+  ].join("\n");
+  const interfaces = parseUsbInterfaces(text);
+  assert.deepEqual(interfaces.get("2-1"), ["HID / Mouse"]);
+  assert.deepEqual(interfaces.get("3-2"), ["Mass Storage"]);
+  // 複数クラスは出現順に並び、同じラベルは1回だけ
+  assert.deepEqual(interfaces.get("4-1"), ["Mass Storage", "CDC Data"]);
+  // 対応表に無いクラスコード（04）は読み捨てる
+  assert.equal(interfaces.get("5-1"), undefined);
+  // HID はプロトコルで Keyboard / Mouse に細分し、それ以外は HID のみ
+  assert.deepEqual(interfaces.get("6-1"), ["HID / Keyboard"]);
+  assert.deepEqual(interfaces.get("6-2"), ["HID"]);
+  assert.deepEqual(parseUsbInterfaces(""), new Map());
+  assert.deepEqual(parseUsbInterfaces(undefined), new Map());
+});
+
+test("parseUsbDevices はクラスを文字列ではなく icon で持ち、複合デバイスはクラスごとに項目を分ける", () => {
+  const devices = [
+    "QEMU USB Tablet|QEMU|0627|2-1",
+    "RTL9210 NVME||1234|3-2",
+    "Composite Device|Some Maker|5678|4-1",
+    "Unknown Class Device|Some Maker|9abc|5-1",
+    "No Class Device|Some Maker|def0|9-9",
+  ].join("\n");
+  const interfaces = parseUsbInterfaces(
+    ["2-1|03|02", "3-2|08|06", "4-1|08|06", "4-1|0a|00", "5-1|04|00"].join("\n"),
+  );
+  assert.deepEqual(parseUsbDevices(devices, interfaces), [
+    // HID / Mouse はマウスのアイコン
+    { value: "QEMU QEMU USB Tablet", icon: "iconify:mdi:mouse" },
+    // Mass Storage はハードディスクのアイコン
+    { value: "RTL9210 NVME", icon: "iconify:mdi:harddisk" },
+    // 複合デバイスはクラスごとに項目が分かれ、ラベルの出現順に並ぶ
+    { value: "Some Maker Composite Device", icon: "iconify:mdi:harddisk" },
+    { value: "Some Maker Composite Device", icon: "iconify:mdi:serial-port" },
+    // 対応表に無いクラスしか無いデバイスと、クラス情報が無いデバイスは icon なしの1項目
+    { value: "Some Maker Unknown Class Device" },
+    { value: "Some Maker No Class Device" },
+  ]);
+});
+
+test("parseUsbDevices は全クラスのラベルに対応する icon を付ける", () => {
+  // クラスコード → 期待するアイコン。HID はプロトコルで細分する
+  const cases = [
+    ["01|00", "iconify:mdi:headphones"], // Audio
+    ["02|00", "iconify:mdi:serial-port"], // CDC Control
+    ["03|01", "iconify:mdi:keyboard"], // HID / Keyboard
+    ["03|02", "iconify:mdi:mouse"], // HID / Mouse
+    ["03|00", "iconify:mdi:gamepad"], // HID（細分なし）
+    ["05|00", "iconify:mdi:vibrate"], // Physical
+    ["06|00", "iconify:mdi:scanner"], // Image
+    ["07|00", "iconify:mdi:printer"], // Printer
+    ["08|00", "iconify:mdi:harddisk"], // Mass Storage
+    ["09|00", "iconify:mdi:hub"], // Hub
+    ["0a|00", "iconify:mdi:serial-port"], // CDC Data
+    ["0b|00", "iconify:mdi:smart-card"], // Smart Card
+    ["0d|00", "iconify:mdi:shield"], // Content Security
+    ["0e|00", "iconify:mdi:webcam"], // Video
+    ["0f|00", "iconify:mdi:stethoscope"], // Personal Healthcare
+    ["10|00", "iconify:mdi:monitor"], // Audio/Video
+    ["dc|00", "iconify:mdi:wrench"], // Diagnostic
+    ["e0|00", "iconify:mdi:bluetooth"], // Wireless
+    ["ef|00", "iconify:mdi:chip"], // Miscellaneous
+    ["fe|00", "iconify:mdi:chip"], // Application Specific
+    ["ff|00", "iconify:mdi:chip"], // Vendor Specific
+  ];
+  for (const [classProtocol, icon] of cases) {
+    const interfaces = parseUsbInterfaces(`1-1|${classProtocol}`);
+    assert.deepEqual(
+      parseUsbDevices("Dev|Maker|1234|1-1", interfaces),
+      [{ value: "Maker Dev", icon }],
+      classProtocol,
+    );
+  }
+});
+
+test("usbVersionForSpeed は speed（Mbps）を USB バージョン表記へ読み替える", () => {
+  assert.equal(usbVersionForSpeed("1.5"), "1.0");
+  assert.equal(usbVersionForSpeed("12"), "1.1");
+  assert.equal(usbVersionForSpeed("480"), "2.0");
+  assert.equal(usbVersionForSpeed("5000"), "3.0");
+  assert.equal(usbVersionForSpeed("10000"), "3.1");
+  assert.equal(usbVersionForSpeed("20000"), "3.2");
+  assert.equal(usbVersionForSpeed("40000"), "4.0");
+  // 対応表に無い速度・読めない値は併記しない
+  assert.equal(usbVersionForSpeed("9999"), undefined);
+  assert.equal(usbVersionForSpeed("0"), undefined);
+  assert.equal(usbVersionForSpeed(""), undefined);
+  assert.equal(usbVersionForSpeed("unknown"), undefined);
+  assert.equal(usbVersionForSpeed(undefined), undefined);
+});
+
+test("parseUsbDevices はバージョンを角括弧で名前の前に付け、クラスは icon で持つ", () => {
+  const devices = [
+    "RTL9210 NVME||1234|3-2|5000",
+    "QEMU USB Tablet|QEMU|0627|2-1|480",
+    "Version Only Device|Some Maker|5678|4-1|480",
+    "Class Only Device|Some Maker|9abc|5-1|9999",
+    "Plain Device|Some Maker|def0|6-1|",
+  ].join("\n");
+  const interfaces = parseUsbInterfaces(
+    ["3-2|08|06", "2-1|03|02", "5-1|08|06"].join("\n"),
+  );
+  assert.deepEqual(parseUsbDevices(devices, interfaces), [
+    // バージョン（角括弧、名前の前、後ろにスペース1つ）は value に残り、クラスは icon になる
+    { value: "[3.0] RTL9210 NVME", icon: "iconify:mdi:harddisk" },
+    { value: "[2.0] QEMU QEMU USB Tablet", icon: "iconify:mdi:mouse" },
+    // バージョンだけ分かる場合は角括弧のみで icon なし
+    { value: "[2.0] Some Maker Version Only Device" },
+    // 未知の速度でクラスだけある場合は icon のみ
+    { value: "Some Maker Class Only Device", icon: "iconify:mdi:harddisk" },
+    // どちらも分からない場合は名前のみ
+    { value: "Some Maker Plain Device" },
+  ]);
 });
 
 // USB セクション付きのサンプル（Board の後ろに USB が並ぶことも見る）
@@ -226,6 +397,101 @@ test("buildSshReport は USB を array で Board の後ろに付ける", () => {
   assert.equal(properties.Disks.type, "map");
 });
 
+// USB クラス付きのサンプル（__USBIF__ セクションでクラスを併記する）
+const USB_CLASS_SAMPLE = [
+  "__STAT1__",
+  "cpu  100 0 100 800 20 0 10 0 0 0",
+  "__STAT2__",
+  "cpu  150 0 150 900 20 0 10 0 0 0",
+  "__MEM__",
+  "MemTotal:        1000000 kB",
+  "MemAvailable:     500000 kB",
+  "__USB__",
+  "QEMU USB Tablet|QEMU|0627|2-1",
+  "RTL9210 NVME||1234|3-2",
+  "__USBIF__",
+  "2-1|03|02",
+  "3-2|08|06",
+  "__DF__",
+  "Filesystem     Type   1B-blocks        Used   Available Use% Mounted on",
+  "/dev/sda1      ext4  10737418240 5368709120  5368709120  50% /",
+].join("\n");
+
+test("buildSshReport は USB のクラスを icon で付ける", () => {
+  const { properties } = buildSshReport(USB_CLASS_SAMPLE, {});
+  assert.deepEqual(properties.USB, {
+    type: "array",
+    value: [
+      { type: "long-string", value: "QEMU QEMU USB Tablet", icon: "iconify:mdi:mouse" },
+      { type: "long-string", value: "RTL9210 NVME", icon: "iconify:mdi:harddisk" },
+    ],
+  });
+});
+
+// 複合デバイス（Audio + HID）付きのサンプル
+const USB_COMPOSITE_SAMPLE = [
+  "__STAT1__",
+  "cpu  100 0 100 800 20 0 10 0 0 0",
+  "__STAT2__",
+  "cpu  150 0 150 900 20 0 10 0 0 0",
+  "__MEM__",
+  "MemTotal:        1000000 kB",
+  "MemAvailable:     500000 kB",
+  "__USB__",
+  "USB Audio and HID|CSCTEK|1234|2-1|12",
+  "__USBIF__",
+  "2-1|01|00",
+  "2-1|03|00",
+  "__DF__",
+  "Filesystem     Type   1B-blocks        Used   Available Use% Mounted on",
+  "/dev/sda1      ext4  10737418240 5368709120  5368709120  50% /",
+].join("\n");
+
+test("buildSshReport は複合 USB デバイスをクラスごとに項目へ分ける", () => {
+  const { properties } = buildSshReport(USB_COMPOSITE_SAMPLE, {});
+  assert.deepEqual(properties.USB, {
+    type: "array",
+    value: [
+      { type: "long-string", value: "[1.1] CSCTEK USB Audio and HID", icon: "iconify:mdi:headphones" },
+      { type: "long-string", value: "[1.1] CSCTEK USB Audio and HID", icon: "iconify:mdi:gamepad" },
+    ],
+  });
+});
+
+// USB バージョン付きのサンプル（__USB__ の speed から角括弧で併記する）
+const USB_VERSION_SAMPLE = [
+  "__STAT1__",
+  "cpu  100 0 100 800 20 0 10 0 0 0",
+  "__STAT2__",
+  "cpu  150 0 150 900 20 0 10 0 0 0",
+  "__MEM__",
+  "MemTotal:        1000000 kB",
+  "MemAvailable:     500000 kB",
+  "__USB__",
+  "QEMU USB Tablet|QEMU|0627|2-1|480",
+  "RTL9210 NVME||1234|3-2|5000",
+  "USB Receiver|Logitech|046d|4-1|12",
+  "__USBIF__",
+  "2-1|03|02",
+  "3-2|08|06",
+  "__DF__",
+  "Filesystem     Type   1B-blocks        Used   Available Use% Mounted on",
+  "/dev/sda1      ext4  10737418240 5368709120  5368709120  50% /",
+].join("\n");
+
+test("buildSshReport は USB に接続バージョンを角括弧で名前の前に付け、クラスは icon で付ける", () => {
+  const { properties } = buildSshReport(USB_VERSION_SAMPLE, {});
+  assert.deepEqual(properties.USB, {
+    type: "array",
+    value: [
+      { type: "long-string", value: "[2.0] QEMU QEMU USB Tablet", icon: "iconify:mdi:mouse" },
+      { type: "long-string", value: "[3.0] RTL9210 NVME", icon: "iconify:mdi:harddisk" },
+      // クラスが無いデバイスはバージョンの角括弧を名前の前に付けるだけ
+      { type: "long-string", value: "[1.1] Logitech USB Receiver" },
+    ],
+  });
+});
+
 test("buildSshReport は USB が1件もなければキーを省く", () => {
   const { properties } = buildSshReport(SAMPLE);
   assert.equal(properties.USB, undefined);
@@ -238,17 +504,70 @@ test("parseStorageDevices は SATA / NVMe の型番を取り、空白を丸め�
     "sdb|  INTEL   SSDSC2KW256G8  ",
     "",
   ].join("\n");
+  // 種別情報（type / rotational）が無い行は、名前で判定できる NVMe
+  // 以外は汎用アイコンに倒れる
   assert.deepEqual(parseStorageDevices(text), [
-    { device: "sda", model: "WDC WD10EZEX-08WN4A0" },
-    { device: "nvme0n1", model: "Samsung SSD 970 EVO Plus 500GB" },
-    { device: "sdb", model: "INTEL SSDSC2KW256G8" },
+    { device: "sda", model: "WDC WD10EZEX-08WN4A0", icon: "iconify:mdi:database" },
+    { device: "nvme0n1", model: "Samsung SSD 970 EVO Plus 500GB", icon: "iconify:bi:nvme-fill" },
+    { device: "sdb", model: "INTEL SSDSC2KW256G8", icon: "iconify:mdi:database" },
   ]);
 });
 
 test("parseStorageDevices は MMC の name 由来の値もそのまま使う", () => {
   // device/model が無い MMC/SD はリモート側で device/name に倒してある
   assert.deepEqual(parseStorageDevices("mmcblk0|USD00\n"), [
-    { device: "mmcblk0", model: "USD00" },
+    { device: "mmcblk0", model: "USD00", icon: "iconify:mdi:sd-card" },
+  ]);
+});
+
+test("formatStorageCapacity は GB 整数と TB 小数（末尾ゼロ落とし）で整形する", () => {
+  assert.equal(formatStorageCapacity(512e9), "512GB");
+  assert.equal(formatStorageCapacity(256e9), "256GB");
+  assert.equal(formatStorageCapacity(999e9), "999GB"); // 1000GB 未満は GB
+  assert.equal(formatStorageCapacity(1000e9), "1TB"); // 境界: 1000GB から TB
+  assert.equal(formatStorageCapacity(1.5e12), "1.5TB");
+  assert.equal(formatStorageCapacity(2e12), "2TB");
+  assert.equal(formatStorageCapacity(1.25e12), "1.25TB");
+  assert.equal(formatStorageCapacity(0), undefined);
+  assert.equal(formatStorageCapacity(-1), undefined);
+  assert.equal(formatStorageCapacity(NaN), undefined);
+  assert.equal(formatStorageCapacity(undefined), undefined);
+});
+
+test("parseStorageDevices はセクタ数から容量を型番の後ろに併記する", () => {
+  // セクタ数 × 512 バイト。1000000000 セクタ = 512GB、
+  // 1953125000 セクタ = 1TB、2929687500 セクタ = 1.5TB
+  const text = [
+    "nvme0n1|YMTC YMSS1ED02B21MC|1000000000",
+    "sda|RTL9210 NVME|1953125000",
+    "sdb|SOME SSD|2929687500",
+  ].join("\n");
+  assert.deepEqual(parseStorageDevices(text), [
+    { device: "nvme0n1", model: "YMTC YMSS1ED02B21MC 512GB", icon: "iconify:bi:nvme-fill" },
+    { device: "sda", model: "RTL9210 NVME 1TB", icon: "iconify:mdi:database" },
+    { device: "sdb", model: "SOME SSD 1.5TB", icon: "iconify:mdi:database" },
+  ]);
+});
+
+test("parseStorageDevices はセクタ数が読めなければ型番のみにする", () => {
+  const text = [
+    "sda|WDC WD10EZEX-08WN4A0", // セクタ数のフィールド自体が無い
+    "sdb|INTEL SSDSC2KW256G8|", // 空
+    "sdc|CRUCIAL CT500MX500SSD1|not-a-number", // 数値でない
+    "sdd|SAMSUNG MZVLB512|0", // 0 は容量として意味を持たない
+  ].join("\n");
+  assert.deepEqual(parseStorageDevices(text), [
+    { device: "sda", model: "WDC WD10EZEX-08WN4A0", icon: "iconify:mdi:database" },
+    { device: "sdb", model: "INTEL SSDSC2KW256G8", icon: "iconify:mdi:database" },
+    { device: "sdc", model: "CRUCIAL CT500MX500SSD1", icon: "iconify:mdi:database" },
+    { device: "sdd", model: "SAMSUNG MZVLB512", icon: "iconify:mdi:database" },
+  ]);
+});
+
+test("parseStorageDevices は name フォールバックのデバイスにも容量を併記する", () => {
+  // 62500000 セクタ = 32GB
+  assert.deepEqual(parseStorageDevices("mmcblk0|USD00|62500000\n"), [
+    { device: "mmcblk0", model: "USD00 32GB", icon: "iconify:mdi:sd-card" },
   ]);
 });
 
@@ -262,10 +581,50 @@ test("parseStorageDevices は名前が無いデバイスと疑似デバイスを
     "sda|ST2000DM008-2FR102",
   ].join("\n");
   assert.deepEqual(parseStorageDevices(text), [
-    { device: "sda", model: "ST2000DM008-2FR102" },
+    { device: "sda", model: "ST2000DM008-2FR102", icon: "iconify:mdi:database" },
   ]);
   assert.deepEqual(parseStorageDevices(""), []);
   assert.deepEqual(parseStorageDevices(undefined), []);
+});
+
+test("storageIconFor は種類判定の優先順どおりにアイコンを決める", () => {
+  // 1. 光学: sr* は名前で、type = 5 は名前が sr でなくても光学。
+  //    rotational の値より先に判定する（rotational = 0 でも SSD にしない）
+  assert.equal(storageIconFor("sr0", "5", "0"), "iconify:mdi:disc");
+  assert.equal(storageIconFor("sr1", "", "1"), "iconify:mdi:disc");
+  assert.equal(storageIconFor("sda", "5", "1"), "iconify:mdi:disc");
+  // 2. NVMe は名前で判定し、rotational より先
+  assert.equal(storageIconFor("nvme0n1", "0", "0"), "iconify:bi:nvme-fill");
+  // 3. SD / MMC も名前で判定し、rotational = 0 でも SSD にしない
+  assert.equal(storageIconFor("mmcblk0", "", "0"), "iconify:mdi:sd-card");
+  // 4. HDD は rotational = 1
+  assert.equal(storageIconFor("sda", "0", "1"), "iconify:mdi:harddisk");
+  // 5. SSD は rotational = 0
+  assert.equal(storageIconFor("sdb", "0", "0"), "iconify:clarity:ssd-solid");
+  // 6. 判定できない場合は汎用
+  assert.equal(storageIconFor("vda", "", ""), "iconify:mdi:database");
+  assert.equal(storageIconFor("sda", undefined, undefined), "iconify:mdi:database");
+  assert.equal(storageIconFor("sda", "0", "unknown"), "iconify:mdi:database");
+});
+
+test("parseStorageDevices はデバイス種別と rotational から種類アイコンを付ける", () => {
+  // 新形式: デバイス名|型番|セクタ数|デバイス種別|rotational
+  const text = [
+    "sr0|HL-DT-ST DVDRAM GH24NSD1|0|5|0", // 光学（rotational = 0 でも光学が先）
+    "sda|ST2000DM008-2FR102|3907029168|0|1", // HDD
+    "sdb|INTEL SSDSC2KW256G8|500118192|0|0", // SSD
+    "nvme0n1|Samsung SSD 970 EVO Plus 500GB|976773168||0", // NVMe（名前が先）
+    "mmcblk0|USD00|62500000||0", // SD（名前が先）
+    "vda|SOME DISK|209715200||", // 判定材料なし → 汎用
+  ].join("\n");
+  assert.deepEqual(parseStorageDevices(text), [
+    { device: "sr0", model: "HL-DT-ST DVDRAM GH24NSD1", icon: "iconify:mdi:disc" },
+    { device: "sda", model: "ST2000DM008-2FR102 2TB", icon: "iconify:mdi:harddisk" },
+    { device: "sdb", model: "INTEL SSDSC2KW256G8 256GB", icon: "iconify:clarity:ssd-solid" },
+    { device: "nvme0n1", model: "Samsung SSD 970 EVO Plus 500GB 500GB", icon: "iconify:bi:nvme-fill" },
+    { device: "mmcblk0", model: "USD00 32GB", icon: "iconify:mdi:sd-card" },
+    { device: "vda", model: "SOME DISK 107GB", icon: "iconify:mdi:database" },
+  ]);
 });
 
 // Storage セクション付きのサンプル（USB の後ろに Storage が並ぶことも見る）
@@ -293,8 +652,8 @@ test("buildSshReport は Storage を map で USB の後ろに付ける", () => {
   assert.deepEqual(properties.Storage, {
     type: "map",
     items: {
-      sda: { type: "long-string", value: "WDC WD10EZEX-08WN4A0" },
-      nvme0n1: { type: "long-string", value: "Samsung SSD 970 EVO Plus 500GB" },
+      sda: { type: "long-string", value: "WDC WD10EZEX-08WN4A0", icon: "iconify:mdi:database" },
+      nvme0n1: { type: "long-string", value: "Samsung SSD 970 EVO Plus 500GB", icon: "iconify:bi:nvme-fill" },
     },
   });
   const keys = Object.keys(properties);
@@ -304,6 +663,67 @@ test("buildSshReport は Storage を map で USB の後ろに付ける", () => {
 test("buildSshReport は型番が1つも取れなければ Storage を省く", () => {
   const { properties } = buildSshReport(SAMPLE);
   assert.equal(properties.Storage, undefined);
+});
+
+// セクタ数付きの Storage サンプル（1000000000 セクタ = 512GB、
+// 1953125000 セクタ = 1TB）
+const STORAGE_SIZE_SAMPLE = [
+  "__STAT1__",
+  "cpu  100 0 100 800 20 0 10 0 0 0",
+  "__STAT2__",
+  "cpu  150 0 150 900 20 0 10 0 0 0",
+  "__MEM__",
+  "MemTotal:        1000000 kB",
+  "MemAvailable:     500000 kB",
+  "__STORAGE__",
+  "nvme0n1|YMTC YMSS1ED02B21MC|1000000000",
+  "sda|RTL9210 NVME|1953125000",
+  "sdb|WDC WD10EZEX-08WN4A0|",
+  "__DF__",
+  "Filesystem     Type   1B-blocks        Used   Available Use% Mounted on",
+  "/dev/sda1      ext4  10737418240 5368709120  5368709120  50% /",
+].join("\n");
+
+test("buildSshReport は Storage の型番に容量を併記する", () => {
+  const { properties } = buildSshReport(STORAGE_SIZE_SAMPLE, {});
+  assert.deepEqual(properties.Storage, {
+    type: "map",
+    items: {
+      nvme0n1: { type: "long-string", value: "YMTC YMSS1ED02B21MC 512GB", icon: "iconify:bi:nvme-fill" },
+      sda: { type: "long-string", value: "RTL9210 NVME 1TB", icon: "iconify:mdi:database" },
+      sdb: { type: "long-string", value: "WDC WD10EZEX-08WN4A0", icon: "iconify:mdi:database" },
+    },
+  });
+});
+
+// 種別・rotational 付きの Storage サンプル（新形式の行）
+const STORAGE_KIND_SAMPLE = [
+  "__STAT1__",
+  "cpu  100 0 100 800 20 0 10 0 0 0",
+  "__STAT2__",
+  "cpu  150 0 150 900 20 0 10 0 0 0",
+  "__MEM__",
+  "MemTotal:        1000000 kB",
+  "MemAvailable:     500000 kB",
+  "__STORAGE__",
+  "sr0|HL-DT-ST DVDRAM GH24NSD1|0|5|0",
+  "sda|ST2000DM008-2FR102|3907029168|0|1",
+  "sdb|INTEL SSDSC2KW256G8|500118192|0|0",
+  "__DF__",
+  "Filesystem     Type   1B-blocks        Used   Available Use% Mounted on",
+  "/dev/sda1      ext4  10737418240 5368709120  5368709120  50% /",
+].join("\n");
+
+test("buildSshReport は Storage に種類アイコンを付ける", () => {
+  const { properties } = buildSshReport(STORAGE_KIND_SAMPLE, {});
+  assert.deepEqual(properties.Storage, {
+    type: "map",
+    items: {
+      sr0: { type: "long-string", value: "HL-DT-ST DVDRAM GH24NSD1", icon: "iconify:mdi:disc" },
+      sda: { type: "long-string", value: "ST2000DM008-2FR102 2TB", icon: "iconify:mdi:harddisk" },
+      sdb: { type: "long-string", value: "INTEL SSDSC2KW256G8 256GB", icon: "iconify:clarity:ssd-solid" },
+    },
+  });
 });
 
 test("parseNproc は整数を取る", () => {
@@ -337,6 +757,82 @@ const EXTENDED_SAMPLE = [
   "/dev/sda1      ext4  10737418240 5368709120  5368709120  50% /",
 ].join("\n");
 
+test("parseDmiProductName は機種名を取り、前後の空白を除く", () => {
+  assert.equal(parseDmiProductName("Standard PC (i440FX + PIIX, 1996)\n"), "Standard PC (i440FX + PIIX, 1996)");
+  assert.equal(parseDmiProductName("  ThinkPad X1 Carbon  \n"), "ThinkPad X1 Carbon");
+  assert.equal(parseDmiProductName(""), undefined);
+  assert.equal(parseDmiProductName("\n"), undefined);
+  assert.equal(parseDmiProductName(undefined), undefined);
+});
+
+test("parseDmiProductName はプレースホルダ定型値を名前でないものとして省く", () => {
+  for (const placeholder of [
+    "To be filled by O.E.M.",
+    "To Be Filled By O.E.M.",
+    "To be determined by O.E.M.",
+    "None",
+    "Not Specified",
+    "Not Applicable",
+    "N/A",
+    "Default string",
+    "System Product Name",
+    "O.E.M.",
+    "Unknown",
+  ]) {
+    assert.equal(parseDmiProductName(`${placeholder}\n`), undefined, placeholder);
+  }
+  // 部分一致では落とさない（定型値を含む実名はそのまま残す）
+  assert.equal(parseDmiProductName("NoneSuch Workstation\n"), "NoneSuch Workstation");
+});
+
+test("parseHostname は FQDN をそのまま使い、取れなければ短い名前に倒す", () => {
+  // FQDN 優先（分離せず1つの値で出す）
+  assert.equal(parseHostname("localhost.localdomain\n", "localhost\n"), "localhost.localdomain");
+  assert.equal(parseHostname("host.sub.example.jp\n", "host\n"), "host.sub.example.jp");
+  // FQDN が取れなければ短いホスト名
+  assert.equal(parseHostname("", "myhost\n"), "myhost");
+  assert.equal(parseHostname(undefined, "myhost\n"), "myhost");
+  // どちらも無ければ undefined
+  assert.equal(parseHostname("", ""), undefined);
+  assert.equal(parseHostname(undefined, undefined), undefined);
+});
+
+// DMI / ホスト名セクション付きのサンプル（キー順も見る）
+const MACHINE_SAMPLE = EXTENDED_SAMPLE.replace(
+  "__CPUINFO__",
+  [
+    "__MACHINE__",
+    "Standard PC (i440FX + PIIX, 1996)",
+    "__HOSTNAME__",
+    "localhost",
+    "__FQDN__",
+    "localhost.localdomain",
+    "__CPUINFO__",
+  ].join("\n"),
+);
+
+test("buildSshReport は Machine / Hostname を Kernel と CPU model の間に入れる", () => {
+  const { properties } = buildSshReport(MACHINE_SAMPLE, {});
+  assert.deepEqual(properties.Machine, {
+    type: "long-string",
+    value: "Standard PC (i440FX + PIIX, 1996)",
+  });
+  // Hostname は FQDN を分離せず1つの値で出す。Domain キーは作らない
+  assert.deepEqual(properties.Hostname, { type: "string", value: "localhost.localdomain" });
+  assert.equal(properties.Domain, undefined);
+  const keys = Object.keys(properties);
+  assert.ok(keys.indexOf("Kernel") < keys.indexOf("Machine"));
+  assert.ok(keys.indexOf("Machine") < keys.indexOf("Hostname"));
+  assert.ok(keys.indexOf("Hostname") < keys.indexOf("CPU model"));
+});
+
+test("buildSshReport はプレースホルダの機種名を省く", () => {
+  const text = MACHINE_SAMPLE.replace("Standard PC (i440FX + PIIX, 1996)", "To be filled by O.E.M.");
+  const { properties } = buildSshReport(text, {});
+  assert.equal(properties.Machine, undefined);
+  assert.deepEqual(properties.Hostname, { type: "string", value: "localhost.localdomain" });
+});
+
 test("buildSshReport は OS / Kernel / CPU model / Threads も構造化する", () => {
   const { properties } = buildSshReport(EXTENDED_SAMPLE, {
     debian: "iconify:simple-icons:debian",
@@ -356,4 +852,441 @@ test("buildSshReport は OS / Kernel / CPU model / Threads も構造化する", 
   assert.equal(properties.Cores, undefined);
   // device-tree が無い環境（x86 等）では Board を省く
   assert.equal(properties.Board, undefined);
+});
+
+test("parseHwmon はラベルをそのまま使い、ミリ℃を℃の整数へ換算する", () => {
+  const { temps, fans } = parseHwmon(
+    [
+      "temp|coretemp|1|Core 0|45000",
+      "temp|coretemp|2|Core 1|47500",
+      "temp|nvme|1|Composite|39850",
+      "fan|nct6775|1|CPU Fan|1200",
+    ].join("\n"),
+  );
+  // 47500 ミリ℃ = 47.5℃ → 48 に丸める。39850 → 40。
+  assert.deepEqual(temps, [
+    { label: "Core 0", celsius: 45 },
+    { label: "Core 1", celsius: 48 },
+    { label: "Composite", celsius: 40 },
+  ]);
+  assert.deepEqual(fans, [{ label: "CPU Fan", rpm: 1200 }]);
+});
+
+test("parseHwmon はラベルが空ならチップ名と種別・番号から作る", () => {
+  const { temps, fans } = parseHwmon(
+    ["temp|k10temp|1||52000", "fan|nct6775|2||0"].join("\n"),
+  );
+  assert.deepEqual(temps, [{ label: "k10temp temp1", celsius: 52 }]);
+  // 0 RPM（停止中）も有効な値として含める
+  assert.deepEqual(fans, [{ label: "nct6775 fan2", rpm: 0 }]);
+});
+
+test("parseHwmon は同一ラベルが重なったらチップ名を前置して区別する", () => {
+  const { temps } = parseHwmon(
+    ["temp|other|1|Core 0|45000", "temp|coretemp|1|Core 0|46000"].join("\n"),
+  );
+  assert.deepEqual(temps, [
+    { label: "Core 0", celsius: 45 },
+    { label: "coretemp Core 0", celsius: 46 },
+  ]);
+});
+
+test("parseHwmon は数値でない値を読み捨て、16件で打ち切る", () => {
+  const lines = [
+    "temp|coretemp|1|Core 0|",
+    "temp|coretemp|2|Core 1|abc",
+    "fan|nct6775|1||",
+    "unknown|x|1|label|100",
+  ];
+  for (let i = 0; i < 20; i += 1) lines.push(`temp|chip${i}|1||${40000 + i * 1000}`);
+  const { temps, fans } = parseHwmon(lines.join("\n"));
+  assert.equal(temps.length, 16);
+  assert.equal(temps[0].label, "chip0 temp1");
+  assert.equal(temps[15].celsius, 55);
+  assert.deepEqual(fans, []);
+  assert.deepEqual(parseHwmon(""), { temps: [], fans: [] });
+  assert.deepEqual(parseHwmon(undefined), { temps: [], fans: [] });
+});
+
+const HWMON_SAMPLE = [
+  "__STAT1__",
+  "cpu  100 0 100 800 20 0 10 0 0 0",
+  "__STAT2__",
+  "cpu  150 0 150 900 20 0 10 0 0 0",
+  "__MEM__",
+  "MemTotal:        1000000 kB",
+  "MemAvailable:     500000 kB",
+  "__HWMON__",
+  "temp|coretemp|1|Core 0|92000",
+  "temp|coretemp|2|Core 1|88000",
+  "fan|nct6775|1||1350",
+  "__DF__",
+  "Filesystem     Type   1B-blocks        Used   Available Use% Mounted on",
+  "/dev/sda1      ext4  10737418240 5368709120  5368709120  50% /",
+].join("\n");
+
+test("buildSshReport は Temp / Fans を map で付け、tempMax を percents に入れる", () => {
+  const { properties, percents } = buildSshReport(HWMON_SAMPLE, {});
+  assert.deepEqual(properties.Temp, {
+    type: "map",
+    items: {
+      "Core 0": { type: "range-int", current: 92, max: 100, unit: "℃", icon: "iconify:mdi:thermometer" },
+      "Core 1": { type: "range-int", current: 88, max: 100, unit: "℃", icon: "iconify:mdi:thermometer" },
+    },
+  });
+  assert.deepEqual(properties.Fans, {
+    type: "map",
+    items: {
+      "nct6775 fan1": { type: "int", value: 1350, icon: "iconify:mdi:fan" },
+    },
+  });
+  assert.equal(percents.tempMax, 92);
+});
+
+test("buildSshReport は hwmon が無ければ Temp / Fans を省く", () => {
+  const { properties, percents } = buildSshReport(SAMPLE);
+  assert.equal(properties.Temp, undefined);
+  assert.equal(properties.Fans, undefined);
+  assert.equal(percents.tempMax, undefined);
+});
+
+test("buildRemoteCommand: 省略時は全面コマンドと一致し、無効な項目のセクションは省かれる", () => {
+  assert.equal(buildRemoteCommand(), REMOTE_COMMAND);
+  const all = new Set([
+    "CPU", "Memory", "Disks", "Temp", "Fans", "Top CPU", "Top Memory",
+    "OS", "Kernel", "CPU model",
+    "Cores", "Threads", "Board", "USB", "Storage", "Machine", "Hostname",
+  ]);
+  assert.equal(buildRemoteCommand(all), REMOTE_COMMAND);
+  const noUsb = new Set(all);
+  noUsb.delete("USB");
+  assert.ok(!buildRemoteCommand(noUsb).includes("__USB__"));
+  assert.ok(buildRemoteCommand(noUsb).includes("__STORAGE__"));
+  // /proc/stat の全体行は Top CPU の正規化にも要るので、CPU だけ
+  // 切っても残り、両方切ると落ちる
+  const noCpu = new Set(all);
+  noCpu.delete("CPU");
+  assert.ok(buildRemoteCommand(noCpu).includes("__STAT1__"));
+  noCpu.delete("Top CPU");
+  assert.ok(!buildRemoteCommand(noCpu).includes("__STAT1__"));
+  // CPU model が有効なら cpuinfo は残り、Threads だけ切ると nproc が落ちる
+  const noThreads = new Set(all);
+  noThreads.delete("Threads");
+  const command = buildRemoteCommand(noThreads);
+  assert.ok(command.includes("__CPUINFO__"));
+  assert.ok(!command.includes("__NPROC__"));
+});
+
+test("buildRemoteCommand: IOWait だけでも /proc/stat の全体行は残る", () => {
+  // IOWait は全体行の iowait 内訳から出すので、CPU と Top CPU が
+  // 無効でも全体行の2回読みは残る（専用の読み取りは増えない）
+  const command = buildRemoteCommand(new Set(["IOWait"]));
+  assert.ok(command.includes("__STAT1__"));
+  assert.ok(command.includes("__STAT2__"));
+});
+
+test("buildSshReport: OS だけの出力でも例外にせず OS を返す（項目の無効化でセクションが欠けるため）", () => {
+  const text = [
+    "__OS__",
+    'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"',
+    "ID=debian",
+  ].join("\n");
+  const { properties } = buildSshReport(text, {}, new Set(["OS"]));
+  assert.equal(properties.OS.value, "Debian GNU/Linux 12 (bookworm)");
+  assert.equal(properties.Memory, undefined);
+});
+
+test("buildSshReport: enabled で無効な項目は結果に含めない", () => {
+  const { properties, percents } = buildSshReport(SAMPLE, {}, new Set(["Memory", "Disks"]));
+  assert.equal(properties.CPU, undefined);
+  assert.equal(percents.cpu, undefined);
+  assert.ok(properties.Memory);
+  assert.ok(properties.Disks);
+});
+
+// /proc/<pid>/stat の行を組み立てる（フィールド3以降を並べる）。
+// rest の [6] が flags（9番）、[11] が utime（14番）、[12] が
+// stime（15番）になる並び。
+function procStatLine(pid, comm, { flags = 0, utime = 0, stime = 0 } = {}) {
+  const rest = ["S", 1, pid, pid, 0, -1, flags, 0, 0, 0, 0, utime, stime, 0, 0, 20, 0, 1, 0];
+  return `${pid} (${comm}) ${rest.join(" ")}`;
+}
+
+test("parseProcessStatLine は comm・jiffies・カーネルスレッドを取り出す", () => {
+  const parsed = parseProcessStatLine(procStatLine(100, "node", { utime: 30, stime: 12 }));
+  assert.deepEqual(parsed, { pid: 100, comm: "node", ticks: 42, kernel: false });
+  // comm に空白や括弧が含まれても、最後の ")" で割るので崩れない
+  const weird = parseProcessStatLine(procStatLine(7, "we)ird (proc", { utime: 1, stime: 2 }));
+  assert.equal(weird.comm, "we)ird (proc");
+  assert.equal(weird.ticks, 3);
+  // PF_KTHREAD（0x200000）が立つものはカーネルスレッド
+  const kernel = parseProcessStatLine(procStatLine(2, "kthreadd", { flags: 0x200000 }));
+  assert.equal(kernel.kernel, true);
+  assert.equal(parseProcessStatLine("garbage"), null);
+  assert.equal(parseProcessStatLine(""), null);
+});
+
+test("topProcesses は名前で合算し、降順 Top3 を返し、カーネルスレッドと消えたプロセスを除く", () => {
+  const first = parseProcessSection(
+    [
+      `S|${procStatLine(100, "node", { utime: 1000 })}`,
+      `S|${procStatLine(101, "node", { utime: 500 })}`,
+      `S|${procStatLine(102, "kworker/0:1", { flags: 0x200000, utime: 9000 })}`,
+      `S|${procStatLine(103, "gone", { utime: 100 })}`,
+    ].join("\n"),
+  );
+  const second = parseProcessSection(
+    [
+      `S|${procStatLine(100, "node", { utime: 1100 })}`,
+      "R|100|102400",
+      `S|${procStatLine(101, "node", { utime: 700 })}`,
+      "R|101|51200",
+      `S|${procStatLine(102, "kworker/0:1", { flags: 0x200000, utime: 19000 })}`,
+      // 1回目に居ないプロセスは CPU の基準が無い（メモリには載る）
+      `S|${procStatLine(104, "new", { utime: 5000 })}`,
+      "R|104|204800",
+    ].join("\n"),
+  );
+  const memTotalBytes = 1024 * 1024 * 1024; // 1 GiB
+  const { topCpu, topMemory } = topProcesses(first, second, {
+    totalDelta: 1000,
+    memTotalBytes,
+  });
+  // node は Δ100 + Δ200 = 300 / 1000 = 30%。カーネルスレッドと
+  // 消えたプロセスと新規プロセスは CPU に載らない
+  assert.equal(topCpu.length, 1);
+  assert.equal(topCpu[0].name, "node");
+  assert.ok(Math.abs(topCpu[0].percent - 30) < 1e-9);
+  // メモリは RSS 合計: new = 200 MiB（19.53%）、node = 150 MiB（14.65%）
+  assert.deepEqual(
+    topMemory.map((entry) => entry.name),
+    ["new", "node"],
+  );
+  assert.ok(Math.abs(topMemory[0].percent - (200 / 1024) * 100) < 1e-9);
+  assert.ok(Math.abs(topMemory[1].percent - (150 / 1024) * 100) < 1e-9);
+});
+
+test("topProcesses は材料が欠けるとその側を空にし、差分ゼロは載せない", () => {
+  const second = parseProcessSection(
+    [`S|${procStatLine(100, "node", { utime: 100 })}`, "R|100|1024"].join("\n"),
+  );
+  // 1回目が無い（または全体差分が無い）と CPU は出ないがメモリは出る
+  const noFirst = topProcesses(new Map(), second, { totalDelta: 1000, memTotalBytes: 1024 * 1024 });
+  assert.deepEqual(noFirst.topCpu, []);
+  assert.equal(noFirst.topMemory.length, 1);
+  const noTotal = topProcesses(second, second, { totalDelta: null, memTotalBytes: null });
+  assert.deepEqual(noTotal.topCpu, []);
+  assert.deepEqual(noTotal.topMemory, []);
+  // 同じ読み取り同士（差分ゼロ）は Top に載らない
+  const zero = topProcesses(second, second, { totalDelta: 1000, memTotalBytes: 1024 * 1024 });
+  assert.deepEqual(zero.topCpu, []);
+});
+
+const PROC_SAMPLE = [
+  "__STAT1__",
+  "cpu  100 0 100 800 20 0 10 0 0 0",
+  "__STAT2__",
+  "cpu  200 0 200 1600 20 0 10 0 0 0",
+  "__PROC1__",
+  `S|${procStatLine(100, "node", { utime: 1000 })}`,
+  `S|${procStatLine(101, "postgres", { utime: 500 })}`,
+  "__PROC2__",
+  `S|${procStatLine(100, "node", { utime: 1300 })}`,
+  "R|100|204800",
+  `S|${procStatLine(101, "postgres", { utime: 600 })}`,
+  "R|101|102400",
+  "__MEM__",
+  "MemTotal:        1048576 kB",
+  "MemAvailable:     524288 kB",
+].join("\n");
+
+test("buildSshReport はプロセス Top3 を map で付け、警報の材料にはしない", () => {
+  const { properties, percents } = buildSshReport(PROC_SAMPLE, {});
+  // 全体差分 1000 に対して node Δ300 = 30%、postgres Δ100 = 10%
+  assert.deepEqual(properties["Top CPU"], {
+    type: "map",
+    items: {
+      node: { type: "range-double", current: 30, max: 100, unit: "%" },
+      postgres: { type: "range-double", current: 10, max: 100, unit: "%" },
+    },
+  });
+  assert.deepEqual(Object.keys(properties["Top CPU"].items), ["node", "postgres"]);
+  // RSS は MemTotal 1 GiB に対して node 200 MiB = 19.5%、postgres 100 MiB = 9.8%
+  assert.deepEqual(properties["Top Memory"], {
+    type: "map",
+    items: {
+      node: { type: "range-double", current: 19.5, max: 100, unit: "%" },
+      postgres: { type: "range-double", current: 9.8, max: 100, unit: "%" },
+    },
+  });
+  // Top3 は percents（警報判定の材料）には入らない
+  assert.deepEqual(Object.keys(percents).sort(), ["cpu", "memory"]);
+});
+
+test("buildSshReport: Top CPU / Top Memory が無効ならキーごと省く", () => {
+  const onlyCpu = buildSshReport(PROC_SAMPLE, {}, new Set(["Top CPU"]));
+  assert.ok(onlyCpu.properties["Top CPU"]);
+  assert.equal(onlyCpu.properties["Top Memory"], undefined);
+  const none = buildSshReport(PROC_SAMPLE, {}, new Set(["Memory"]));
+  assert.equal(none.properties["Top CPU"], undefined);
+  assert.equal(none.properties["Top Memory"], undefined);
+});
+
+test("buildRemoteCommand: Top CPU を切ると2回読みが落ち、Top Memory だけなら1回読みになる", () => {
+  const all = new Set([
+    "CPU", "Memory", "Disks", "Temp", "Fans", "Top CPU", "Top Memory",
+    "OS", "Kernel", "CPU model",
+    "Cores", "Threads", "Board", "USB", "Storage", "Machine", "Hostname",
+  ]);
+  // Top CPU オフ: PROC セクション自体が無く、プロセス用の sleep も無い
+  const noTopCpu = new Set(all);
+  noTopCpu.delete("Top CPU");
+  const memOnly = buildRemoteCommand(noTopCpu);
+  assert.ok(!memOnly.includes("__PROC1__"));
+  assert.ok(memOnly.includes("__PROC2__"));
+  assert.ok(memOnly.includes("VmRSS"));
+  assert.equal(memOnly.match(/sleep 1/g).length, 1); // 全体 CPU 用の1回だけ
+  // Top Memory もオフなら PROC は丸ごと落ちる
+  const noTop = new Set(noTopCpu);
+  noTop.delete("Top Memory");
+  const none = buildRemoteCommand(noTop);
+  assert.ok(!none.includes("__PROC2__"));
+  assert.ok(!none.includes("VmRSS"));
+  // Top CPU オンなら __PROC1__ → sleep → __PROC2__ の順で2回読む
+  const full = buildRemoteCommand(all);
+  const proc1At = full.indexOf("__PROC1__");
+  const proc2At = full.indexOf("__PROC2__");
+  assert.ok(proc1At >= 0 && proc2At > proc1At);
+  assert.ok(full.slice(proc1At, proc2At).includes("sleep 1"));
+});
+
+// collectViaSsh の引数組み立てを、exec を差し替えて検証する。
+// stdout は buildSshReport が解釈できる最小限（__MEM__ のみ）にする。
+function capturingExec(captured) {
+  return (cmd, args, _options, callback) => {
+    captured.cmd = cmd;
+    captured.args = args;
+    callback(null, "__MEM__\nMemTotal:       16384000 kB\nMemAvailable:  8192000 kB\n", "");
+  };
+}
+
+test("collectViaSsh: port 指定時は -p が付く", async () => {
+  const captured = {};
+  await collectViaSsh("192.0.2.10", {
+    keyPath: "/tmp/key",
+    port: 2222,
+    exec: capturingExec(captured),
+  });
+  assert.equal(captured.cmd, "ssh");
+  const at = captured.args.indexOf("-p");
+  assert.ok(at >= 0);
+  assert.equal(captured.args[at + 1], "2222");
+  assert.ok(captured.args.includes("ouchi@192.0.2.10"));
+});
+
+test("collectViaSsh: port 未指定時は -p を付けない（ssh の既定 22）", async () => {
+  const captured = {};
+  await collectViaSsh("192.0.2.10", {
+    keyPath: "/tmp/key",
+    exec: capturingExec(captured),
+  });
+  assert.ok(!captured.args.includes("-p"));
+});
+
+test("collectViaSsh: 不正な port は無視して -p を付けない", async () => {
+  for (const port of ["2222", 0, 65536, -1, 22.5, NaN]) {
+    const captured = {};
+    await collectViaSsh("192.0.2.10", {
+      keyPath: "/tmp/key",
+      port,
+      exec: capturingExec(captured),
+    });
+    assert.ok(!captured.args.includes("-p"), `port=${String(port)}`);
+  }
+});
+
+// ---- レジストリ指定ファイルの取得 ----
+
+test("shellQuote: 単一引用符で安全にクォートする", () => {
+  assert.equal(shellQuote("/var/log/messages"), "'/var/log/messages'");
+  assert.equal(shellQuote("/var/log/a'b"), "'/var/log/a'\\''b'");
+  assert.equal(shellQuote("$(rm -rf /)"), "'$(rm -rf /)'");
+});
+
+test("buildFileCommand: 全文は head -c、末尾は tail -n 300 を使い、パスをクォートする", () => {
+  const command = buildFileCommand([
+    { path: "/var/log/messages", mode: "full" },
+    { path: "/var/log/a'b.log", mode: "tail" },
+  ]);
+  assert.ok(command.includes("p='/var/log/messages'"));
+  assert.ok(command.includes("head -c 1048576 < \"$p\" | base64"));
+  assert.ok(command.includes("p='/var/log/a'\\''b.log'"));
+  assert.ok(command.includes("tail -n 300 < \"$p\" | head -c 1048576 | base64"));
+  assert.ok(command.includes("__POCHI_FILE_BEGIN_0__"));
+  assert.ok(command.includes("__POCHI_FILE_END_1__"));
+});
+
+test("parseFileOutput: OK のあるファイルだけを base64 から復元し、読めないファイルは飛ばす", () => {
+  const requests = [
+    { path: "/var/log/messages", mode: "full" },
+    { path: "/var/log/missing", mode: "full" },
+    { path: "/var/log/app.log", mode: "tail" },
+  ];
+  const text = [
+    "__POCHI_FILE_BEGIN_0__",
+    "__POCHI_FILE_OK_0__",
+    Buffer.from("line1\nline2\n").toString("base64"),
+    "__POCHI_FILE_END_0__",
+    "__POCHI_FILE_BEGIN_1__",
+    "__POCHI_FILE_END_1__",
+    "__POCHI_FILE_BEGIN_2__",
+    "__POCHI_FILE_OK_2__",
+    Buffer.from("tail-line").toString("base64"),
+    "__POCHI_FILE_END_2__",
+  ].join("\n");
+  const entries = parseFileOutput(text, requests);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].path, "/var/log/messages");
+  assert.equal(entries[0].mode, "full");
+  assert.equal(entries[0].content.toString("utf8"), "line1\nline2\n");
+  assert.equal(entries[1].path, "/var/log/app.log");
+  assert.equal(entries[1].mode, "tail");
+  assert.equal(entries[1].content.toString("utf8"), "tail-line");
+});
+
+test("collectFilesViaSsh: ssh の引数（-p・ユーザー）とコマンドを組み立て、結果を復元する", async () => {
+  const captured = {};
+  const exec = (cmd, args, options, callback) => {
+    captured.cmd = cmd;
+    captured.args = args;
+    captured.options = options;
+    const text = [
+      "__POCHI_FILE_BEGIN_0__",
+      "__POCHI_FILE_OK_0__",
+      Buffer.from("hello").toString("base64"),
+      "__POCHI_FILE_END_0__",
+    ].join("\n");
+    callback(null, text, "");
+  };
+  const entries = await collectFilesViaSsh(
+    "192.0.2.10",
+    [{ path: "/var/log/messages", mode: "full" }],
+    { keyPath: "/tmp/key", port: 2222, user: "monitor", exec },
+  );
+  assert.equal(captured.cmd, "ssh");
+  const at = captured.args.indexOf("-p");
+  assert.ok(at >= 0);
+  assert.equal(captured.args[at + 1], "2222");
+  assert.ok(captured.args.includes("monitor@192.0.2.10"));
+  assert.ok(captured.args.at(-1).includes("'/var/log/messages'"));
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].content.toString("utf8"), "hello");
+  // リクエストが空なら接続しない
+  const empty = await collectFilesViaSsh("192.0.2.10", [], {
+    keyPath: "/tmp/key",
+    exec: () => {
+      throw new Error("呼ばれてはいけない");
+    },
+  });
+  assert.deepEqual(empty, []);
 });

@@ -27,7 +27,7 @@ async function exists(filePath) {
 /**
  * 鍵ペアを用意する。戻り値:
  * {keyPath, publicKey, fingerprint}。生成・読み取りに失敗した場合は
- * SSH 方式を無効として null を返す（呼び出し側は exporter のみで動く）。
+ * SSH 方式を無効として null を返す（呼び出し側は ping のみで動く）。
  */
 export async function ensureKeypair(dataDir, { exec = execFile } = {}) {
   const keyPath = path.join(dataDir, "id_ed25519");

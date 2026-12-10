@@ -1,8 +1,29 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatStatusProperty,
   statusBubbleKind,
   statusBubbleMaps,
+  statusBubbleStructure,
 } from "../src/portal/statusPresentation";
+
+describe("formatStatusProperty for file-like leaves", () => {
+  it("shows the name for both file and logfile", () => {
+    expect(
+      formatStatusProperty({
+        type: "file",
+        name: "hosts",
+        path: "/file/3/etc/hosts",
+      }).text,
+    ).toBe("hosts");
+    expect(
+      formatStatusProperty({
+        type: "logfile",
+        name: "messages",
+        path: "/log/3/var/log/messages",
+      }).text,
+    ).toBe("messages");
+  });
+});
 
 describe("statusBubbleKind", () => {
   it("shows nothing below warning", () => {
@@ -31,79 +52,242 @@ describe("statusBubbleKind", () => {
 });
 
 describe("statusBubbleMaps", () => {
-  it("keys bubble infos by string id and aggregates services into their device", () => {
-    const maps = statusBubbleMaps({
-      timeoutSeconds: 300,
-      devices: [
-        { id: 1, level: "healthy", effectiveLevel: "healthy" },
-        { id: 2, level: null, effectiveLevel: "err", timedOut: true },
-        { id: 3, level: "healthy", effectiveLevel: "healthy" },
-      ],
-      services: [
-        { id: 5, deviceId: 1, level: "warning", effectiveLevel: "warning", message: "熱い", monitorEnabled: true },
-        { id: 6, deviceId: 3, level: "warning", effectiveLevel: "err", timedOut: true, monitorEnabled: true },
-      ],
+  // Device 1 has interfaces in net-a (11, 14) and net-b (12);
+  // device 2 sits in net-a only. The judgement is device-level
+  // (2026-12-10): every card of a device carries the same bubble.
+  const structure = statusBubbleStructure({
+    interfaces: [
+      { id: 11, deviceId: 1, networkKey: "net-a" },
+      { id: 14, deviceId: 1, networkKey: "net-a" },
+      { id: 12, deviceId: 1, networkKey: "net-b" },
+      { id: 13, deviceId: 2, networkKey: "net-a" },
+    ],
+  });
+  const healthyActive = {
+    active: true,
+    effectiveLevel: "healthy",
+  };
+
+  it("keeps a service's own bubble but never aggregates it into the device", () => {
+    const maps = statusBubbleMaps(
+      {
+        timeoutSeconds: 300,
+        devices: [
+          { id: 1, level: "healthy", effectiveLevel: "healthy", statusExpected: true },
+        ],
+        services: [
+          {
+            id: 5, deviceId: 1, level: "warning", effectiveLevel: "warning", monitorEnabled: true,
+            properties: {
+              CPU: { type: "int", value: 92, alarm: { level: "warning", message: "熱い" } },
+            },
+          },
+        ],
+      },
+      structure,
+    );
+    expect(maps.byService.get("5")).toEqual({
+      kind: "warning",
+      alarms: [{ key: "CPU", level: "warning", message: "熱い" }],
+      level: "warning",
     });
-    // The driving entry's message travels with the device bubble.
-    expect(maps.byDevice.get("1")).toEqual({ kind: "warning", message: "熱い" });
-    expect(maps.byDevice.get("2")).toEqual({ kind: "timeout", message: undefined });
-    // A child's timeout raises the device to timeout (outranks warning).
-    expect(maps.byDevice.get("3")).toEqual({ kind: "timeout", message: undefined });
-    expect(maps.byService.get("5")).toEqual({ kind: "warning", message: "熱い" });
-    expect(maps.byService.get("6")).toEqual({ kind: "timeout", message: undefined });
+    expect(maps.byDeviceNetwork.size).toBe(0);
   });
 
-  it("never shows a timed-out entry's stored message", () => {
-    const maps = statusBubbleMaps({
-      timeoutSeconds: 300,
-      devices: [
-        // Timed out after reporting a warning with a message.
-        {
-          id: 1,
-          level: "warning",
-          effectiveLevel: "err",
-          timedOut: true,
-          message: "ディスク90%",
-        },
-        { id: 2, level: "healthy", effectiveLevel: "healthy" },
-        // Timed out after reporting an err: stays red, text dropped.
-        {
-          id: 3,
-          level: "err",
-          effectiveLevel: "err",
-          timedOut: true,
-          message: "落ちた",
-        },
-      ],
-      services: [
-        // A child's timeout drives device 2's bubble; its stored
-        // message must not travel with it.
-        {
-          id: 5,
-          deviceId: 2,
-          level: "warning",
-          effectiveLevel: "err",
-          timedOut: true,
-          message: "熱い",
-          monitorEnabled: true,
-        },
-      ],
-    });
-    expect(maps.byDevice.get("1")).toEqual({
-      kind: "timeout",
-      message: undefined,
-    });
-    expect(maps.byDevice.get("2")).toEqual({
-      kind: "timeout",
-      message: undefined,
-    });
-    expect(maps.byDevice.get("3")).toEqual({
+  it("ranks the tiers: active timeout, device timeout, active NG, status alarms", () => {
+    const maps = statusBubbleMaps(
+      {
+        timeoutSeconds: 300,
+        devices: [
+          {
+            id: 1, level: "err", effectiveLevel: "err", statusExpected: true,
+            properties: {
+              Disks: { type: "int", value: 98, alarm: { level: "err", message: "ディスク満杯" } },
+            },
+            activeExpected: true,
+            active: { active: false, effectiveLevel: "err", message: "ping 応答なし" },
+          },
+          {
+            id: 2, level: null, effectiveLevel: "err", timedOut: true, statusExpected: false,
+            activeExpected: true,
+            active: { active: null, effectiveLevel: "err", timedOut: true },
+          },
+        ],
+        services: [],
+      },
+      structure,
+    );
+    // Device 1: the active NG (tier 2 — a received unreachable)
+    // outranks the device NG (tier 4) on every card of the
+    // device; the report's message travels with the bubble.
+    expect(maps.byDeviceNetwork.get("1:net-a")).toEqual({
       kind: "alert",
-      message: undefined,
+      message: "ping 応答なし",
+      level: "err",
     });
+    expect(maps.byDeviceNetwork.get("1:net-b")).toEqual({
+      kind: "alert",
+      message: "ping 応答なし",
+      level: "err",
+    });
+    // Device 2: the active timeout (tier 1) with its fixed wording.
+    expect(maps.byDeviceNetwork.get("2:net-a")).toEqual({
+      kind: "timeout",
+      label: "到達ステータス不明",
+    });
+  });
+
+  it("shows the device timeout / NG on every card of the device", () => {
+    const timedOut = statusBubbleMaps(
+      {
+        timeoutSeconds: 300,
+        devices: [
+          {
+            id: 1, level: "warning", effectiveLevel: "err", timedOut: true, statusExpected: true,
+            properties: {
+              CPU: { type: "int", value: 80, alarm: { level: "warning", message: "古い" } },
+            },
+            activeExpected: true, active: healthyActive,
+          },
+        ],
+        services: [],
+      },
+      structure,
+    );
+    expect(timedOut.byDeviceNetwork.get("1:net-a")).toEqual({
+      kind: "timeout",
+      label: "デバイス情報不明",
+    });
+    expect(timedOut.byDeviceNetwork.get("1:net-b")).toEqual({
+      kind: "timeout",
+      label: "デバイス情報不明",
+    });
+
+    const ng = statusBubbleMaps(
+      {
+        timeoutSeconds: 300,
+        devices: [
+          {
+            id: 1, level: "err", effectiveLevel: "err", statusExpected: true,
+            properties: {
+              Disks: {
+                type: "map",
+                items: { sda: { type: "range-int", current: 98, max: 100, unit: "%" } },
+                alarm: { level: "err", message: "Disk 98%" },
+              },
+              CPU: {
+                type: "int",
+                value: 99,
+                unit: "%",
+                alarm: { level: "warning", message: "CPU 99%" },
+              },
+            },
+            activeExpected: true, active: healthyActive,
+          },
+        ],
+        services: [],
+      },
+      structure,
+    );
+    // Every raised alarm rides the bubble (the card cycles
+    // them; the colour follows the worst — the map's err).
+    const expected = {
+      kind: "alert",
+      alarms: [
+        { key: "Disks", level: "err", message: "Disk 98%" },
+        { key: "CPU", level: "warning", message: "CPU 99%" },
+      ],
+      level: "err",
+    };
+    expect(ng.byDeviceNetwork.get("1:net-a")).toEqual(expected);
+    expect(ng.byDeviceNetwork.get("1:net-b")).toEqual(expected);
+  });
+
+  it("a device status timeout outranks an active NG", () => {
+    // Timeouts lead the tiers (2026-12-10 priority): while the
+    // status channel is silent, the fixed unknown display wins
+    // over the reachability error — stale alarms never cycle,
+    // and the fresher-looking active word does not mask the gap.
+    const maps = statusBubbleMaps(
+      {
+        timeoutSeconds: 300,
+        devices: [
+          {
+            id: 1, level: "warning", effectiveLevel: "err", timedOut: true, statusExpected: true,
+            activeExpected: true,
+            active: { active: false, effectiveLevel: "err", message: "到達不可" },
+          },
+        ],
+        services: [],
+      },
+      structure,
+    );
+    expect(maps.byDeviceNetwork.get("1:net-a")).toEqual({
+      kind: "timeout",
+      label: "デバイス情報不明",
+    });
+  });
+
+  it("ignores the active channel when no reachability is expected", () => {
+    const maps = statusBubbleMaps(
+      {
+        timeoutSeconds: 300,
+        devices: [
+          {
+            id: 1, level: "healthy", effectiveLevel: "healthy", statusExpected: false,
+            activeExpected: false,
+            active: { active: null, effectiveLevel: "err", timedOut: true },
+          },
+        ],
+        services: [],
+      },
+      structure,
+    );
+    expect(maps.byDeviceNetwork.size).toBe(0);
+  });
+
+  it("never shows a timed-out entry's alarms", () => {
+    const maps = statusBubbleMaps(
+      {
+        timeoutSeconds: 300,
+        devices: [{ id: 1, level: "healthy", effectiveLevel: "healthy" }],
+        services: [
+          // Timed out after reporting a warning alarm.
+          {
+            id: 5,
+            deviceId: 1,
+            level: "warning",
+            effectiveLevel: "err",
+            timedOut: true,
+            properties: {
+              CPU: { type: "int", value: 92, alarm: { level: "warning", message: "熱い" } },
+            },
+            monitorEnabled: true,
+          },
+          // Timed out after reporting an err alarm: stays red,
+          // text dropped.
+          {
+            id: 6,
+            deviceId: 1,
+            level: "err",
+            effectiveLevel: "err",
+            timedOut: true,
+            properties: {
+              CPU: { type: "int", value: 99, alarm: { level: "err", message: "落ちた" } },
+            },
+            monitorEnabled: true,
+          },
+        ],
+      },
+      structure,
+    );
     expect(maps.byService.get("5")).toEqual({
       kind: "timeout",
-      message: undefined,
+      level: "err",
+    });
+    expect(maps.byService.get("6")).toEqual({
+      kind: "alert",
+      level: "err",
     });
   });
 
@@ -155,6 +339,16 @@ describe("statusBubbleMaps", () => {
       icon: undefined,
       wrap: true,
     });
+    // A file renders as its name alone — the content never
+    // reaches a one-line rendering (it is not in the report
+    // at all: the path is a callback reference).
+    expect(
+      formatStatusProperty({
+        type: "file",
+        name: "messages",
+        path: "/file/1/var/log/messages",
+      }),
+    ).toEqual({ text: "messages" });
     const now = Date.parse("2026-12-05T00:00:00+09:00");
     const stamp = formatStatusProperty(
       { type: "timestamp", value: new Date(now - 3 * 3_600_000).toISOString() },
@@ -165,32 +359,19 @@ describe("statusBubbleMaps", () => {
     expect(formatDuration(3_600)).toBe("1時間");
   });
 
-  it("resolves the display profile: unset shows nothing, * expands in place", async () => {
-    const { resolveStatusCardKeys } = await import(
+  it("picks the card keys from the important flags, in report order", async () => {
+    const { importantPropertyKeys } = await import(
       "../src/portal/statusPresentation"
     );
-    // Unset profile: nothing is shown, never everything.
-    expect(resolveStatusCardKeys([], ["CPU", "OS"])).toEqual([]);
-    // "*" alone: every reported key in report order.
-    expect(resolveStatusCardKeys([{ key: "*" }], ["CPU", "OS"])).toEqual([
-      { key: "CPU" },
-      { key: "OS" },
-    ]);
-    // "*" expands at its position; named keys keep their labels
-    // and are not repeated by the expansion.
+    expect(importantPropertyKeys(undefined)).toEqual([]);
     expect(
-      resolveStatusCardKeys(
-        [{ key: "OS", label: "OS名" }, { key: "*" }],
-        ["CPU", "OS", "Kernel"],
-      ),
-    ).toEqual([
-      { key: "OS", label: "OS名" },
-      { key: "CPU" },
-      { key: "Kernel" },
-    ]);
-    expect(
-      resolveStatusCardKeys([{ key: "*" }, { key: "OS" }], ["CPU", "OS"]),
-    ).toEqual([{ key: "CPU" }, { key: "OS" }]);
+      importantPropertyKeys({
+        CPU: { type: "double", value: 1, important: true },
+        OS: { type: "string", value: "Debian" },
+        Memory: { type: "double", value: 2, important: true },
+        Fans: { type: "map", items: {}, important: false },
+      }),
+    ).toEqual(["CPU", "Memory"]);
   });
 
   it("expands map properties into labelled rows", async () => {
@@ -227,20 +408,23 @@ describe("statusBubbleMaps", () => {
   });
 
   it("skips unmonitored services entirely", () => {
-    const maps = statusBubbleMaps({
-      timeoutSeconds: 300,
-      devices: [{ id: 1, level: "healthy", effectiveLevel: "healthy" }],
-      services: [
-        {
-          id: 5,
-          deviceId: 1,
-          level: "err",
-          effectiveLevel: "err",
-          monitorEnabled: false,
-        },
-      ],
-    });
+    const maps = statusBubbleMaps(
+      {
+        timeoutSeconds: 300,
+        devices: [{ id: 1, level: "healthy", effectiveLevel: "healthy" }],
+        services: [
+          {
+            id: 5,
+            deviceId: 1,
+            level: "err",
+            effectiveLevel: "err",
+            monitorEnabled: false,
+          },
+        ],
+      },
+      structure,
+    );
     expect(maps.byService.has("5")).toBe(false);
-    expect(maps.byDevice.has("1")).toBe(false);
+    expect(maps.byDeviceNetwork.size).toBe(0);
   });
 });

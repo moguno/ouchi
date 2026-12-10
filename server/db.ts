@@ -22,6 +22,8 @@ import type {
 } from "../src/portal/types";
 import { normalizeServiceIconReference } from "../src/portal/iconCatalog";
 import { buildMonitorUrl, buildServiceUrl } from "../src/portal/urls";
+import { normalizeProperties } from "../src/portal/validation";
+import { LedgerValidationError } from "./ledgerTypes";
 import { projectColorFromName } from "../src/portal/colorValue";
 import { applySchemaAndMigrations, type DbOptions } from "./dbSchema";
 import {
@@ -49,6 +51,132 @@ import type {
   RelationRow,
   ServiceRow,
 } from "./dbRows";
+
+/** One parameter of a plugin action (migration 034): the portal
+ * renders a small form from these declarations and sends the
+ * values back with the action event. */
+export interface PluginActionParam {
+  name: string;
+  label: string;
+  type: "string" | "number" | "boolean" | "select";
+  default?: string | number | boolean;
+  options?: string[];
+}
+
+/** What a plugin action applies to. An action may declare
+ * several kinds; the portal offers it on each matching surface
+ * and the invocation carries the picked target as context. An
+ * action without targets applies to the project as a whole. */
+export type PluginActionTarget =
+  | "project"
+  | "device"
+  | "device-management-interface"
+  | "interface"
+  | "service";
+
+/** One action a plugin offers (migration 034), declared in its
+ * join event and rendered by the portal as a button or a menu
+ * entry. ouchi carries invocations without interpreting them. */
+export interface PluginAction {
+  id: string;
+  label: string;
+  icon?: string;
+  presentation: "button" | "menu";
+  params?: PluginActionParam[];
+  targets?: PluginActionTarget[];
+}
+
+export interface PluginRecord {
+  id: number;
+  slotUrl: string;
+  name: string | null;
+  description: string | null;
+  icon: string | null;
+  settingsPort: number | null;
+  settingsPath: string | null;
+  actions: PluginAction[];
+  createdAt: number;
+}
+
+export interface PluginInfoInput {
+  name?: string;
+  description?: string;
+  icon?: string;
+  settingsPort?: number;
+  settingsPath?: string;
+  actions?: PluginAction[];
+}
+
+/** The stored actions JSON is written by updatePluginInfo from
+ * already-sanitized declarations; parsing stays defensive so a
+ * hand-edited database cannot break the registry read. */
+function parsePluginActions(raw: string): PluginAction[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PluginAction[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Guards an ordinary save against the entity's stored plugin
+ * properties (migration 036). The user-memo map and the registry
+ * are independent namespaces — the same key may live in both —
+ * so the only rule left is about the registry itself: a save
+ * that carries a pluginProperties field must match the stored
+ * map exactly, because plugin properties are written only
+ * through the dedicated plugin-property API / MCP tools.
+ * Returns the normalized user-memo map to store.
+ */
+export function assertUserSaveAllowed(
+  current: { pluginProperties: PortalProperties },
+  inputProperties: unknown,
+  inputPluginProperties?: unknown,
+): PortalProperties {
+  const next = normalizeProperties(inputProperties);
+  if (inputPluginProperties !== undefined) {
+    const carried = normalizeProperties(inputPluginProperties);
+    const stored = current.pluginProperties;
+    const same =
+      Object.keys(carried).length === Object.keys(stored).length &&
+      Object.entries(carried).every(
+        ([key, value]) => stored[key] === value,
+      );
+    if (!same) {
+      throw new LedgerValidationError([
+        {
+          path: "pluginProperties",
+          message: "レジストリは通常の保存では変更できません",
+        },
+      ]);
+    }
+  }
+  return next;
+}
+
+/** The instruction layer's serialized form for a save: present
+ * in the input it replaces the stored map wholesale (it is user
+ * data, saved through the ordinary paths); absent it keeps the
+ * stored map, so partial saves that predate the field cannot
+ * wipe it. */
+export function instructionPropertiesForSave(input: object): string | null {
+  const record = input as { instructionProperties?: unknown };
+  return Object.hasOwn(record, "instructionProperties")
+    ? serializeProperties(normalizeProperties(record.instructionProperties))
+    : null;
+}
+
+/** Tables whose rows carry ledger memos (properties + plugin_properties). */
+export const MEMO_TABLES = {
+  projects: "projects",
+  networks: "networks",
+  devices: "devices",
+  interfaces: "interfaces",
+  services: "services",
+  relations: "relations",
+} as const;
+export type MemoEntityType = keyof typeof MEMO_TABLES;
 
 export class PortalDatabase {
   readonly database: DatabaseSync;
@@ -79,35 +207,44 @@ export class PortalDatabase {
   listProjects(): PortalApiProject[] {
     return (
       this.database
-        .prepare(`SELECT id, name, title, color, properties FROM projects ORDER BY id`)
+        .prepare(`SELECT id, name, title, color, properties, plugin_properties, instruction_properties FROM projects ORDER BY id`)
         .all() as ProjectRow[]
     ).map(toApiProject);
   }
 
   getProject(id: number): PortalApiProject | undefined {
     const row = this.database
-      .prepare(`SELECT id, name, title, color, properties FROM projects WHERE id = ?`)
+      .prepare(`SELECT id, name, title, color, properties, plugin_properties, instruction_properties FROM projects WHERE id = ?`)
       .get(id) as ProjectRow | undefined;
     return row ? toApiProject(row) : undefined;
   }
 
   findProject(name: string): PortalApiProject | undefined {
     const row = this.database
-      .prepare(`SELECT id, name, title, color, properties FROM projects WHERE name = ?`)
+      .prepare(`SELECT id, name, title, color, properties, plugin_properties, instruction_properties FROM projects WHERE name = ?`)
       .get(name.trim()) as ProjectRow | undefined;
     return row ? toApiProject(row) : undefined;
   }
 
   createProject(input: PortalProjectInput): PortalApiProject {
+    // A create starts with an empty system map: carrying a
+    // non-empty pluginProperties here is an ordinary-save change
+    // of plugin properties and is rejected like any other.
+    assertUserSaveAllowed(
+      { pluginProperties: {} },
+      input.properties ?? {},
+      (input as { pluginProperties?: unknown }).pluginProperties,
+    );
     const result = this.database
       .prepare(
-        `INSERT INTO projects (name, title, color, properties) VALUES (?, ?, ?, ?)`,
+        `INSERT INTO projects (name, title, color, properties, instruction_properties) VALUES (?, ?, ?, ?, ?)`,
       )
       .run(
         input.name.trim(),
         input.title?.trim() || "あなたのホームラボ",
         input.color?.trim() || projectColorFromName(input.name),
         serializeProperties(input.properties ?? {}),
+        instructionPropertiesForSave(input) ?? serializeProperties({}),
       );
     return this.getProject(asNumber(result.lastInsertRowid))!;
   }
@@ -116,7 +253,8 @@ export class PortalDatabase {
     id: number,
     input: PortalProjectInput,
   ): PortalApiProject | undefined {
-    if (!this.getProject(id)) {
+    const currentProject = this.getProject(id);
+    if (!currentProject) {
       return undefined;
     }
     this.database
@@ -125,7 +263,8 @@ export class PortalDatabase {
          SET name = ?,
              title = COALESCE(?, title),
              color = COALESCE(?, color),
-             properties = COALESCE(?, properties)
+             properties = COALESCE(?, properties),
+             instruction_properties = COALESCE(?, instruction_properties)
          WHERE id = ?`,
       )
       .run(
@@ -137,8 +276,9 @@ export class PortalDatabase {
           ? (input.color?.trim() ?? null)
           : null,
         Object.hasOwn(input, "properties")
-          ? serializeProperties(input.properties)
+          ? serializeProperties(assertUserSaveAllowed(currentProject, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
+        instructionPropertiesForSave(input),
         id,
       );
     return this.getProject(id);
@@ -227,7 +367,7 @@ export class PortalDatabase {
     return (
       this.database
         .prepare(
-          `SELECT id, project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order
+          `SELECT id, project_id, name, cidr, accent, note, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
            FROM networks ORDER BY sort_order, name, id`,
         )
         .all() as NetworkRow[]
@@ -237,7 +377,7 @@ export class PortalDatabase {
   getNetwork(id: number): PortalApiNetwork | undefined {
     const row = this.database
       .prepare(
-        `SELECT id, project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order
+        `SELECT id, project_id, name, cidr, accent, note, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
          FROM networks WHERE id = ?`,
       )
       .get(id) as NetworkRow | undefined;
@@ -245,11 +385,19 @@ export class PortalDatabase {
   }
 
   createNetwork(input: PortalNetworkInput): PortalApiNetwork {
+    // A create starts with an empty system map: carrying a
+    // non-empty pluginProperties here is an ordinary-save change
+    // of plugin properties and is rejected like any other.
+    assertUserSaveAllowed(
+      { pluginProperties: {} },
+      input.properties ?? {},
+      (input as { pluginProperties?: unknown }).pluginProperties,
+    );
     const result = this.database
       .prepare(
-        `INSERT INTO networks (project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order)
+        `INSERT INTO networks (project_id, name, cidr, accent, note, properties, instruction_properties, dhcp_ranges, sort_order)
          VALUES (?, ?, ?, ?, ?,
-                 ?, ?,
+                 ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM networks)))`,
       )
       .run(
@@ -259,6 +407,7 @@ export class PortalDatabase {
         input.accent.trim(),
         nullableText(input.note),
         serializeProperties(input.properties ?? {}),
+        instructionPropertiesForSave(input) ?? serializeProperties({}),
         serializeDhcpRanges(input.dhcpRanges ?? []),
         input.sortOrder ?? null,
       );
@@ -266,7 +415,8 @@ export class PortalDatabase {
   }
 
   updateNetwork(id: number, input: PortalNetworkInput): PortalApiNetwork | undefined {
-    if (!this.getNetwork(id)) {
+    const currentNetwork = this.getNetwork(id);
+    if (!currentNetwork) {
       return undefined;
     }
     this.database
@@ -275,6 +425,7 @@ export class PortalDatabase {
          SET project_id = COALESCE(?, project_id),
              name = ?, cidr = ?, accent = ?, note = ?,
              properties = COALESCE(?, properties),
+             instruction_properties = COALESCE(?, instruction_properties),
              dhcp_ranges = COALESCE(?, dhcp_ranges),
              sort_order = COALESCE(?, sort_order)
          WHERE id = ?`,
@@ -286,8 +437,9 @@ export class PortalDatabase {
         input.accent.trim(),
         nullableText(input.note),
         Object.hasOwn(input, "properties")
-          ? serializeProperties(input.properties)
+          ? serializeProperties(assertUserSaveAllowed(currentNetwork, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
+        instructionPropertiesForSave(input),
         Object.hasOwn(input, "dhcpRanges")
           ? serializeDhcpRanges(input.dhcpRanges ?? [])
           : null,
@@ -397,15 +549,16 @@ export class PortalDatabase {
     const rows = this.database
       .prepare(
         `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
-                meter_enabled, note, properties, sort_order,
-                info_interface_id
+                ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+                meter_enabled, note, properties, plugin_properties, instruction_properties, sort_order,
+                management_interface_id
          FROM devices
          ORDER BY sort_order, COALESCE(NULLIF(petname, ''), hostname), id`,
       )
       .all() as DeviceRow[];
     const interfaceRows = this.database
       .prepare(
-        `SELECT id, project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties
+        `SELECT id, project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties, plugin_properties, instruction_properties
          FROM interfaces ORDER BY id`,
       )
       .all() as InterfaceRow[];
@@ -425,13 +578,22 @@ export class PortalDatabase {
   }
 
   createDevice(input: PortalDeviceInput): PortalApiDevice {
+    // A create starts with an empty system map: carrying a
+    // non-empty pluginProperties here is an ordinary-save change
+    // of plugin properties and is rejected like any other.
+    assertUserSaveAllowed(
+      { pluginProperties: {} },
+      input.properties ?? {},
+      (input as { pluginProperties?: unknown }).pluginProperties,
+    );
     const result = this.database
       .prepare(
         `INSERT INTO devices
           (project_id, hostname, petname, category, ssh_user, ssh_port,
-           meter_enabled, note, properties, sort_order,
-           info_interface_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+           ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+           meter_enabled, note, properties, instruction_properties, sort_order,
+           management_interface_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
                               FROM devices WHERE project_id = ?)),
                  ?)`,
@@ -443,12 +605,19 @@ export class PortalDatabase {
         input.category,
         nullableText(input.sshUser),
         input.sshPort ?? null,
+        input.sshEnabled === false ? 0 : 1,
+        input.sftpEnabled === false ? 0 : 1,
+        input.monitorEnabled === false ? 0 : 1,
+        input.adminWebEnabled ? 1 : 0,
+        input.adminWebScheme ?? null,
+        input.adminWebPort ?? null,
         input.meterEnabled ? 1 : 0,
         nullableText(input.note),
         serializeProperties(input.properties),
+        instructionPropertiesForSave(input) ?? serializeProperties({}),
         input.sortOrder ?? null,
         input.projectId ?? 1,
-        input.infoInterfaceId ?? null,
+        input.managementInterfaceId ?? null,
       );
     return this.getDevice(asNumber(result.lastInsertRowid))!;
   }
@@ -457,7 +626,8 @@ export class PortalDatabase {
     id: number,
     input: PortalDeviceInput,
   ): PortalApiDevice | undefined {
-    if (!this.getDevice(id)) {
+    const currentDevice = this.getDevice(id);
+    if (!currentDevice) {
       return undefined;
     }
     this.database
@@ -465,10 +635,13 @@ export class PortalDatabase {
         `UPDATE devices
          SET project_id = COALESCE(?, project_id),
              hostname = ?, petname = ?, category = ?, ssh_user = ?,
-             ssh_port = ?, meter_enabled = ?, note = ?,
+             ssh_port = ?, ssh_enabled = ?, sftp_enabled = ?, monitor_enabled = ?, admin_web_enabled = ?,
+             admin_web_scheme = ?, admin_web_port = ?,
+             meter_enabled = ?, note = ?,
              properties = COALESCE(?, properties),
+             instruction_properties = COALESCE(?, instruction_properties),
              sort_order = COALESCE(?, sort_order),
-             info_interface_id = ?
+             management_interface_id = ?
          WHERE id = ?`,
       )
       .run(
@@ -478,13 +651,20 @@ export class PortalDatabase {
         input.category,
         nullableText(input.sshUser),
         input.sshPort ?? null,
+        input.sshEnabled === false ? 0 : 1,
+        input.sftpEnabled === false ? 0 : 1,
+        input.monitorEnabled === false ? 0 : 1,
+        input.adminWebEnabled ? 1 : 0,
+        input.adminWebScheme ?? null,
+        input.adminWebPort ?? null,
         input.meterEnabled ? 1 : 0,
         nullableText(input.note),
         Object.hasOwn(input, "properties")
-          ? serializeProperties(input.properties)
+          ? serializeProperties(assertUserSaveAllowed(currentDevice, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
+        instructionPropertiesForSave(input),
         Object.hasOwn(input, "sortOrder") ? (input.sortOrder ?? null) : null,
-        input.infoInterfaceId ?? null,
+        input.managementInterfaceId ?? null,
         id,
       );
     return this.getDevice(id);
@@ -591,7 +771,7 @@ export class PortalDatabase {
     return (
       this.database
         .prepare(
-          `SELECT id, project_id, device_id, name, network_id, ip, mac, properties
+          `SELECT id, project_id, device_id, name, network_id, ip, mac, properties, plugin_properties, instruction_properties
            FROM interfaces ORDER BY id`,
         )
         .all() as InterfaceRow[]
@@ -601,7 +781,7 @@ export class PortalDatabase {
   getInterface(id: number): PortalApiInterface | undefined {
     const row = this.database
       .prepare(
-        `SELECT id, project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties
+        `SELECT id, project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties, plugin_properties, instruction_properties
          FROM interfaces WHERE id = ?`,
       )
       .get(id) as InterfaceRow | undefined;
@@ -609,14 +789,22 @@ export class PortalDatabase {
   }
 
   createInterface(input: PortalInterfaceInput): PortalApiInterface {
+    // A create starts with an empty system map: carrying a
+    // non-empty pluginProperties here is an ordinary-save change
+    // of plugin properties and is rejected like any other.
+    assertUserSaveAllowed(
+      { pluginProperties: {} },
+      input.properties ?? {},
+      (input as { pluginProperties?: unknown }).pluginProperties,
+    );
     // An interface is part of its device: without an explicit
     // projectId it inherits the device's project.
     const projectId =
       input.projectId ?? this.getDevice(input.deviceId)?.projectId ?? 1;
     const result = this.database
       .prepare(
-        `INSERT INTO interfaces (project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO interfaces (project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties, instruction_properties)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         projectId,
@@ -627,6 +815,7 @@ export class PortalDatabase {
         nullableText(input.mac),
         input.monitorEnabled === true ? 1 : 0,
         serializeProperties(input.properties ?? {}),
+        instructionPropertiesForSave(input) ?? serializeProperties({}),
       );
     return this.getInterface(asNumber(result.lastInsertRowid))!;
   }
@@ -635,7 +824,8 @@ export class PortalDatabase {
     id: number,
     input: PortalInterfaceInput,
   ): PortalApiInterface | undefined {
-    if (!this.getInterface(id)) {
+    const currentInterface = this.getInterface(id);
+    if (!currentInterface) {
       return undefined;
     }
     this.database
@@ -644,7 +834,8 @@ export class PortalDatabase {
          SET project_id = COALESCE(?, project_id),
              device_id = ?, name = ?, network_id = ?, ip = ?, mac = ?,
              monitor_enabled = COALESCE(?, monitor_enabled),
-             properties = COALESCE(?, properties)
+             properties = COALESCE(?, properties),
+             instruction_properties = COALESCE(?, instruction_properties)
          WHERE id = ?`,
       )
       .run(
@@ -660,8 +851,9 @@ export class PortalDatabase {
             : 1
           : null,
         Object.hasOwn(input, "properties")
-          ? serializeProperties(input.properties)
+          ? serializeProperties(assertUserSaveAllowed(currentInterface, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
+        instructionPropertiesForSave(input),
         id,
       );
     return this.getInterface(id);
@@ -703,7 +895,7 @@ export class PortalDatabase {
           `SELECT s.id, s.project_id, s.interface_id, s.petname,
                   s.description, s.port, s.protocol, s.scheme, s.top_path,
                   s.monitor_path, s.service_url, s.username, s.icon_key, s.favicon_url,
-                  s.properties, s.sort_order, s.monitor_enabled,
+                  s.properties, s.plugin_properties, s.instruction_properties, s.sort_order, s.monitor_enabled,
                   i.ip
            FROM services s
            JOIN interfaces i ON i.id = s.interface_id
@@ -718,13 +910,21 @@ export class PortalDatabase {
   }
 
   createService(input: PortalServiceInput): PortalApiService {
+    // A create starts with an empty system map: carrying a
+    // non-empty pluginProperties here is an ordinary-save change
+    // of plugin properties and is rejected like any other.
+    assertUserSaveAllowed(
+      { pluginProperties: {} },
+      input.properties ?? {},
+      (input as { pluginProperties?: unknown }).pluginProperties,
+    );
     const result = this.database
       .prepare(
         `INSERT INTO services
           (project_id, interface_id, petname, description, port, protocol,
            scheme, top_path, monitor_path, service_url, username, icon_key,
-           favicon_url, monitor_enabled, properties, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           favicon_url, monitor_enabled, properties, instruction_properties, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
                               FROM services WHERE project_id = ?)))`,
       )
@@ -744,6 +944,7 @@ export class PortalDatabase {
         null,
         input.monitorEnabled === true ? 1 : 0,
         serializeProperties(input.properties),
+        instructionPropertiesForSave(input) ?? serializeProperties({}),
         input.sortOrder ?? null,
         input.projectId ?? 1,
       );
@@ -754,7 +955,8 @@ export class PortalDatabase {
     id: number,
     input: PortalServiceInput,
   ): PortalApiService | undefined {
-    if (!this.getService(id)) {
+    const currentService = this.getService(id);
+    if (!currentService) {
       return undefined;
     }
     this.database
@@ -767,6 +969,7 @@ export class PortalDatabase {
              favicon_url = ?,
              monitor_enabled = COALESCE(?, monitor_enabled),
              properties = COALESCE(?, properties),
+             instruction_properties = COALESCE(?, instruction_properties),
              sort_order = COALESCE(?, sort_order)
          WHERE id = ?`,
       )
@@ -790,8 +993,9 @@ export class PortalDatabase {
             : 1
           : null,
         Object.hasOwn(input, "properties")
-          ? serializeProperties(input.properties)
+          ? serializeProperties(assertUserSaveAllowed(currentService, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
+        instructionPropertiesForSave(input),
         Object.hasOwn(input, "sortOrder") ? (input.sortOrder ?? null) : null,
         id,
       );
@@ -947,6 +1151,14 @@ export class PortalDatabase {
   }
 
   createRelation(input: PortalRelationInput): PortalApiRelation {
+    // A create starts with an empty system map: carrying a
+    // non-empty pluginProperties here is an ordinary-save change
+    // of plugin properties and is rejected like any other.
+    assertUserSaveAllowed(
+      { pluginProperties: {} },
+      input.properties ?? {},
+      (input as { pluginProperties?: unknown }).pluginProperties,
+    );
     const relationName = this.findRelationName(input.relationName);
     if (!relationName) {
       throw new Error(`relation name not found: ${input.relationName}`);
@@ -956,8 +1168,8 @@ export class PortalDatabase {
         `INSERT INTO relations
           (project_id, relation_name_id, from_interface_id, from_service_id,
            to_interface_id, to_service_id,
-           from_label, to_label, port, protocol, properties)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           from_label, to_label, port, protocol, properties, instruction_properties)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.projectId ?? 1,
@@ -971,6 +1183,7 @@ export class PortalDatabase {
         input.port ?? null,
         input.protocol ?? null,
         serializeProperties(input.properties),
+        instructionPropertiesForSave(input) ?? serializeProperties({}),
       );
     return this.getRelation(asNumber(result.lastInsertRowid))!;
   }
@@ -979,7 +1192,8 @@ export class PortalDatabase {
     id: number,
     input: PortalRelationInput,
   ): PortalApiRelation | undefined {
-    if (!this.getRelation(id)) {
+    const currentRelation = this.getRelation(id);
+    if (!currentRelation) {
       return undefined;
     }
     const relationName = this.findRelationName(input.relationName);
@@ -994,7 +1208,8 @@ export class PortalDatabase {
              to_interface_id = ?, to_service_id = ?,
              from_label = ?, to_label = ?,
              port = ?, protocol = ?,
-             properties = COALESCE(?, properties)
+             properties = COALESCE(?, properties),
+             instruction_properties = COALESCE(?, instruction_properties)
          WHERE id = ?`,
       )
       .run(
@@ -1009,8 +1224,9 @@ export class PortalDatabase {
         input.port ?? null,
         input.protocol ?? null,
         Object.hasOwn(input, "properties")
-          ? serializeProperties(input.properties)
+          ? serializeProperties(assertUserSaveAllowed(currentRelation, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
+        instructionPropertiesForSave(input),
         id,
       );
     return this.getRelation(id);
@@ -1064,6 +1280,178 @@ export class PortalDatabase {
     ) > 0;
   }
 
+  /**
+   * Reads one memo-bearing entity's raw memo state, or undefined
+   * when the entity does not exist.
+   */
+  getMemoState(
+    type: MemoEntityType,
+    id: number,
+  ):
+    | {
+        properties: PortalProperties;
+        pluginProperties: PortalProperties;
+        instructionProperties: PortalProperties;
+      }
+    | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT properties, plugin_properties, instruction_properties FROM ${MEMO_TABLES[type]} WHERE id = ?`,
+      )
+      .get(id) as
+      | {
+          properties: string;
+          plugin_properties: string | null;
+          instruction_properties: string | null;
+        }
+      | undefined;
+    if (!row) {
+      return undefined;
+    }
+    return {
+      properties: parseProperties(row.properties),
+      pluginProperties: parseProperties(row.plugin_properties),
+      instructionProperties: parseProperties(row.instruction_properties),
+    };
+  }
+
+  private writeMemoState(
+    type: MemoEntityType,
+    id: number,
+    properties: PortalProperties,
+    pluginProperties: PortalProperties,
+    instructionProperties: PortalProperties,
+  ): void {
+    this.database
+      .prepare(
+        `UPDATE ${MEMO_TABLES[type]} SET properties = ?, plugin_properties = ?, instruction_properties = ? WHERE id = ?`,
+      )
+      .run(
+        serializeProperties(properties),
+        serializeProperties(pluginProperties),
+        serializeProperties(instructionProperties),
+        id,
+      );
+  }
+
+  /**
+   * Creates or replaces one plugin property (the dedicated write path
+   * used by the plugin-property API and MCP tools). The registry and
+   * the user-memo map are independent namespaces: a user memo with
+   * the same key is left untouched. Returns the new memo state, or
+   * undefined when the entity does not exist.
+   */
+  setPluginProperty(
+    type: MemoEntityType,
+    id: number,
+    key: string,
+    value: string,
+  ):
+    | { properties: PortalProperties; pluginProperties: PortalProperties }
+    | undefined {
+    const current = this.getMemoState(type, id);
+    if (!current) {
+      return undefined;
+    }
+    const properties: PortalProperties = { ...current.properties };
+    const pluginProperties: PortalProperties = {
+      ...current.pluginProperties,
+      [key]: value,
+    };
+    this.writeMemoState(
+      type,
+      id,
+      properties,
+      pluginProperties,
+      current.instructionProperties,
+    );
+    return { properties, pluginProperties };
+  }
+
+  /**
+   * Removes one plugin property — the cleanup path for the writer
+   * (a plugin or automation); the portal never calls this, it only
+   * displays the registry. Returns "deleted", "not-system" (the
+   * key is absent from the registry), or undefined when the
+   * entity does not exist.
+   */
+  deletePluginProperty(
+    type: MemoEntityType,
+    id: number,
+    key: string,
+  ): "deleted" | "not-system" | undefined {
+    const current = this.getMemoState(type, id);
+    if (!current) {
+      return undefined;
+    }
+    if (!Object.hasOwn(current.pluginProperties, key)) {
+      return "not-system";
+    }
+    const pluginProperties = { ...current.pluginProperties };
+    delete pluginProperties[key];
+    this.writeMemoState(
+      type,
+      id,
+      current.properties,
+      pluginProperties,
+      current.instructionProperties,
+    );
+    return "deleted";
+  }
+
+  /**
+   * Resets one plugin's registry entries on one entity: every key
+   * whose first dot-segment is the plugin name is removed from
+   * both registry layers (the plugin-written pluginProperties and
+   * the user-written instructionProperties). The user memo is not
+   * part of the registry and is never touched. Idempotent: no
+   * matching key is a successful no-op. Returns the distinct
+   * deleted keys (sorted), or undefined when the entity does not
+   * exist.
+   */
+  resetPluginProperties(
+    type: MemoEntityType,
+    id: number,
+    pluginName: string,
+  ): { deleted: number; keys: string[] } | undefined {
+    const current = this.getMemoState(type, id);
+    if (!current) {
+      return undefined;
+    }
+    const matches = (key: string) =>
+      key === pluginName || key.startsWith(`${pluginName}.`);
+    const pluginProperties: PortalProperties = {
+      ...current.pluginProperties,
+    };
+    const instructionProperties: PortalProperties = {
+      ...current.instructionProperties,
+    };
+    const keys = new Set<string>();
+    for (const key of Object.keys(pluginProperties)) {
+      if (matches(key)) {
+        delete pluginProperties[key];
+        keys.add(key);
+      }
+    }
+    for (const key of Object.keys(instructionProperties)) {
+      if (matches(key)) {
+        delete instructionProperties[key];
+        keys.add(key);
+      }
+    }
+    if (keys.size > 0) {
+      this.writeMemoState(
+        type,
+        id,
+        current.properties,
+        pluginProperties,
+        instructionProperties,
+      );
+    }
+    const sorted = [...keys].sort();
+    return { deleted: sorted.length, keys: sorted };
+  }
+
   traverseRelations(deviceId: number, depth: number) {
     const device = this.getDevice(deviceId);
     if (!device) {
@@ -1111,52 +1499,22 @@ export class PortalDatabase {
   getSettings(): PortalApiData["settings"] {
     const row = this.database
       .prepare(
-        "SELECT domain, status_timeout_seconds, status_card_keys FROM settings WHERE id = 1",
+        "SELECT domain, status_timeout_seconds FROM settings WHERE id = 1",
       )
       .get() as
       | {
           domain: string;
           status_timeout_seconds: number | null;
-          status_card_keys: string | null;
         }
       | undefined;
     const project = this.firstProject();
-    let statusCardKeys: PortalApiData["settings"]["statusCardKeys"] = [];
-    if (row?.status_card_keys) {
-      try {
-        const parsed: unknown = JSON.parse(row.status_card_keys);
-        if (Array.isArray(parsed)) {
-          // Entries are {key, label?}; bare strings from the first
-          // version of the setting are read as key-only entries.
-          statusCardKeys = parsed.flatMap((entry) => {
-            if (typeof entry === "string") {
-              return [{ key: entry }];
-            }
-            if (
-              typeof entry === "object" &&
-              entry !== null &&
-              typeof (entry as { key?: unknown }).key === "string"
-            ) {
-              const record = entry as { key: string; label?: unknown };
-              return [
-                typeof record.label === "string" && record.label !== ""
-                  ? { key: record.key, label: record.label }
-                  : { key: record.key },
-              ];
-            }
-            return [];
-          });
-        }
-      } catch {
-        statusCardKeys = [];
-      }
-    }
     return {
       domain: row?.domain ?? "ouchi.local",
       title: project?.title ?? "あなたのホームラボ",
       properties: project?.properties ?? {},
+      pluginProperties: project?.pluginProperties ?? {},
+      instructionProperties: project?.instructionProperties ?? {},
       statusTimeoutSeconds: row?.status_timeout_seconds ?? 300,
-      statusCardKeys,
     };
   }
 
@@ -1164,20 +1522,41 @@ export class PortalDatabase {
     title: string,
     properties?: PortalProperties,
     statusTimeoutSeconds?: number,
-    statusCardKeys?: PortalApiData["settings"]["statusCardKeys"],
+    pluginProperties?: unknown,
+    instructionProperties?: unknown,
   ): PortalApiData["settings"] {
     const project = this.firstProject();
     if (project) {
+      const instructions = instructionPropertiesForSave({
+        ...(instructionProperties !== undefined
+          ? { instructionProperties }
+          : {}),
+      });
       if (properties === undefined) {
         this.database
-          .prepare(`UPDATE projects SET title = ? WHERE id = ?`)
-          .run(title.trim(), project.id);
+          .prepare(
+            `UPDATE projects SET title = ?, instruction_properties = COALESCE(?, instruction_properties) WHERE id = ?`,
+          )
+          .run(title.trim(), instructions, project.id);
       } else {
+        // Settings saves are ordinary saves too: the project's
+        // plugin properties live in their own map and cannot be
+        // rewritten here.
+        const merged = assertUserSaveAllowed(
+          project,
+          properties,
+          pluginProperties,
+        );
         this.database
           .prepare(
-            `UPDATE projects SET title = ?, properties = ? WHERE id = ?`,
+            `UPDATE projects SET title = ?, properties = ?, instruction_properties = COALESCE(?, instruction_properties) WHERE id = ?`,
           )
-          .run(title.trim(), serializeProperties(properties), project.id);
+          .run(
+            title.trim(),
+            serializeProperties(merged),
+            instructions,
+            project.id,
+          );
       }
     }
     if (statusTimeoutSeconds !== undefined) {
@@ -1190,15 +1569,75 @@ export class PortalDatabase {
         )
         .run(statusTimeoutSeconds);
     }
-    if (statusCardKeys !== undefined) {
-      this.database
-        .prepare(
-          `INSERT INTO settings (id, status_card_keys) VALUES (1, ?)
-           ON CONFLICT(id) DO UPDATE SET status_card_keys = excluded.status_card_keys`,
-        )
-        .run(JSON.stringify(statusCardKeys));
-    }
     return this.getSettings();
+  }
+
+  // Registered plugins (migration 033): deployment-wide, managed in
+  // the management screen. The plugin's own information is written by
+  // updatePluginInfo when its join event arrives.
+  listPlugins(): PluginRecord[] {
+    const rows = this.database
+      .prepare(
+        "SELECT id, slot_url, name, description, icon, settings_port, settings_path, actions, created_at FROM plugins ORDER BY id",
+      )
+      .all() as Array<{
+      id: number;
+      slot_url: string;
+      name: string | null;
+      description: string | null;
+      icon: string | null;
+      settings_port: number | null;
+      settings_path: string | null;
+      actions: string;
+      created_at: number;
+    }>;
+    return rows.map((row) => ({
+      id: row.id,
+      slotUrl: row.slot_url,
+      name: row.name,
+      description: row.description,
+      icon: row.icon,
+      settingsPort: row.settings_port,
+      settingsPath: row.settings_path,
+      actions: parsePluginActions(row.actions),
+      createdAt: row.created_at,
+    }));
+  }
+
+  getPlugin(id: number): PluginRecord | null {
+    return this.listPlugins().find((plugin) => plugin.id === id) ?? null;
+  }
+
+  createPlugin(slotUrl: string): PluginRecord {
+    const result = this.database
+      .prepare("INSERT INTO plugins (slot_url, created_at) VALUES (?, ?)")
+      .run(slotUrl, Date.now());
+    return this.getPlugin(Number(result.lastInsertRowid))!;
+  }
+
+  deletePlugin(id: number): boolean {
+    const result = this.database
+      .prepare("DELETE FROM plugins WHERE id = ?")
+      .run(id);
+    return result.changes > 0;
+  }
+
+  updatePluginInfo(id: number, info: PluginInfoInput): PluginRecord | null {
+    this.database
+      .prepare(
+        `UPDATE plugins SET name = ?, description = ?, icon = ?,
+         settings_port = ?, settings_path = ?, actions = ? WHERE id = ?`,
+      )
+      .run(
+        info.name ?? null,
+        info.description ?? null,
+        info.icon ?? null,
+        info.settingsPort ?? null,
+        info.settingsPath ?? null,
+        JSON.stringify(info.actions ?? []),
+        id,
+      );
+    return this.getPlugin(id);
   }
 
   getPortalData(): PortalApiData {

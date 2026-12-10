@@ -1,0 +1,173 @@
+.ouchi-plugins {
+  max-width: 760px;
+}
+
+.ouchi-plugins-lead {
+  color: var(--ouchi-muted, #5a6076);
+  font-size: 13.5px;
+  line-height: 1.8;
+  margin: 0 0 18px;
+}
+
+.ouchi-plugins-form {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+  flex-wrap: wrap;
+  margin-bottom: 26px;
+}
+
+.ouchi-plugins-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  flex: 1;
+  min-width: 280px;
+}
+
+.ouchi-plugins-form input {
+  font: inherit;
+  font-weight: 400;
+  padding: 9px 12px;
+  border: 1.5px solid #c9cede;
+  border-radius: 10px;
+}
+
+.ouchi-plugins-error {
+  color: #b03a3a;
+  font-size: 13px;
+  width: 100%;
+  margin: 4px 0 0;
+}
+
+.ouchi-plugins-empty {
+  color: var(--ouchi-muted, #5a6076);
+  font-size: 13.5px;
+}
+
+.ouchi-plugin-card {
+  border: 1px solid #e6e9f0;
+  border-radius: 16px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  background: #fff;
+}
+
+.ouchi-plugin-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+}
+
+.ouchi-plugin-chip {
+  font-size: 12px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #eef0f7;
+  color: #5a6076;
+}
+
+.ouchi-plugin-chip.is-ok {
+  background: #e3f0e0;
+  color: #3c6b34;
+}
+
+.ouchi-plugin-chip.is-stale {
+  background: #f3e3c2;
+  color: #7a5410;
+}
+
+.ouchi-plugin-card p {
+  color: #5a6076;
+  font-size: 13.5px;
+  margin: 6px 0 0;
+}
+
+.ouchi-plugin-meta {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  row-gap: 4px;
+  font-size: 13px;
+  margin: 12px 0 0;
+}
+
+.ouchi-plugin-meta dt {
+  color: #7a8099;
+}
+
+.ouchi-plugin-meta dd {
+  margin: 0;
+  word-break: break-all;
+}
+
+.ouchi-plugin-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.ouchi-plugin-actions button,
+.ouchi-plugin-button {
+  font: inherit;
+  font-size: 13.5px;
+  border-radius: 10px;
+  padding: 8px 16px;
+  border: 1.5px solid #c9cede;
+  background: #fff;
+  color: #3c435e;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+
+.ouchi-plugin-button.is-primary {
+  background: #6259d8;
+  border-color: #6259d8;
+  color: #fff;
+  font-weight: 600;
+}
+
+.ouchi-plugin-danger {
+  color: #b03a3a !important;
+  border-color: #e3c2c2 !important;
+}
+
+
+.ouchi-plugin-menu-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.ouchi-plugin-menu {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  background: #fff;
+  border: 1px solid #e6e9f0;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(35, 40, 59, 0.18);
+  padding: 6px;
+}
+
+.ouchi-plugin-menu button {
+  border: none;
+  background: none;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: #3c435e;
+  cursor: pointer;
+}
+
+.ouchi-plugin-menu button:hover {
+  background: #eef1f7;
+}

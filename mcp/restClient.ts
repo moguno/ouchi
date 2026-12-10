@@ -307,6 +307,37 @@ export class LedgerRestClient {
     );
   }
 
+  setPluginProperty(
+    entityType: string,
+    entityId: number,
+    key: string,
+    value: string,
+  ): Promise<{
+    entityType: string;
+    id: number;
+    key: string;
+    value: string;
+    properties: Record<string, string>;
+    pluginProperties: Record<string, string>;
+  }> {
+    return this.write(
+      "PUT",
+      `/api/plugin-properties/${entityType}/${entityId}`,
+      { key, value },
+    );
+  }
+
+  deletePluginProperty(
+    entityType: string,
+    entityId: number,
+    key: string,
+  ): Promise<{ ok: true }> {
+    return this.request(
+      `/api/plugin-properties/${entityType}/${entityId}/${encodeURIComponent(key)}`,
+      { method: "DELETE" },
+    );
+  }
+
   importYaml(yaml: string): Promise<{
     ok: true;
     imported: Record<string, number>;

@@ -111,6 +111,30 @@ describe("DeviceCard service tiles", () => {
   });
 });
 
+describe("DeviceCard connect button", () => {
+  it("picking SSH from the menu does not select the card", () => {
+    const onSelect = vi.fn();
+    render(
+      <DeviceCard
+        allowRemoteIcons
+        demoMode={false}
+        device={device}
+        iconBaseUrl=""
+        iface={iface}
+        onDemoServiceClick={() => undefined}
+        onSelect={onSelect}
+        onSelectService={() => undefined}
+        sameDevice={false}
+        services={[sshService]}
+        visual={{ mode: "neutral" }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "門番のメニュー" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "SSH" }));
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
 describe("StatusBubble", () => {
   it("truncates card bubble text at 20 characters, keeping the full message in the label", () => {
     const message = "外部APIへの接続がタイムアウトしました（再試行中）";

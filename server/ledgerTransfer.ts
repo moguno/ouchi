@@ -15,7 +15,7 @@ import type {
   LedgerRelationEndpoint,
 } from "./ledgerTypes";
 import { parseStoredProperties, parseYamlRoot } from "./ledgerValues";
-import { parseDhcpRanges, serializeDhcpRanges } from "./dbRows";
+import { parseDhcpRanges, parseProperties, serializeDhcpRanges, serializeProperties } from "./dbRows";
 import {
   upgradeLegacyLedgerDocument,
   upgradeV10LedgerDocument,
@@ -26,6 +26,9 @@ import {
   splitV15LedgerDocuments,
   upgradeV16LedgerDocument,
   upgradeV17LedgerDocument,
+  upgradeV18LedgerDocument,
+  upgradeV19LedgerDocument,
+  upgradeV20LedgerDocument,
   upgradeV2LedgerDocument,
   upgradeV3LedgerDocument,
   upgradeV4LedgerDocument,
@@ -46,6 +49,8 @@ type ProjectRow = {
   title: string;
   color: string;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
 };
 
 type NetworkRow = {
@@ -56,6 +61,8 @@ type NetworkRow = {
   accent: string | null;
   note: string | null;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
   dhcp_ranges: string;
   sort_order: number;
 };
@@ -68,10 +75,18 @@ type DeviceRow = {
   category: PortalDeviceInput["category"];
   ssh_user: string | null;
   ssh_port: number | null;
+  ssh_enabled: number;
+  sftp_enabled: number;
+  monitor_enabled: number;
+  admin_web_enabled: number;
+  admin_web_scheme: string | null;
+  admin_web_port: number | null;
   meter_enabled: number;
   note: string | null;
   properties: string;
-  info_interface_id: number | null;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
+  management_interface_id: number | null;
 };
 
 type InterfaceRow = {
@@ -83,6 +98,8 @@ type InterfaceRow = {
   mac: string | null;
   monitor_enabled: number;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
 };
 
 type RelationNameRow = {
@@ -106,6 +123,8 @@ type RelationRow = {
   port: number | null;
   protocol: PortalServiceInput["protocol"] | null;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
 };
 
 type ServiceRow = {
@@ -125,6 +144,8 @@ type ServiceRow = {
   favicon_url: string | null;
   monitor_enabled: number;
   properties: string;
+  plugin_properties: string | null;
+  instruction_properties: string | null;
 };
 
 type SshKeyRow = {
@@ -179,8 +200,35 @@ export function parseLedgerYaml(input: string): LedgerDocument[] {
   // project; /16 is one document per project. Splitting keeps each
   // project independently importable.
   return splitV15LedgerDocuments(root).map((doc) =>
-    validateDocument(upgradeV17LedgerDocument(upgradeV16LedgerDocument(doc))),
+    validateDocument(
+      upgradeV20LedgerDocument(
+        upgradeV19LedgerDocument(
+          upgradeV18LedgerDocument(
+            upgradeV17LedgerDocument(upgradeV16LedgerDocument(doc)),
+          ),
+        ),
+      ),
+    ),
   );
+}
+
+/** pluginProperties emission for one entity: the stored
+ * plugin-property map, only when non-empty (ledger/20). */
+function emittedPluginProperties(
+  pluginPropertiesColumn: string | null,
+): { pluginProperties?: PortalProperties } {
+  const map = parseProperties(pluginPropertiesColumn);
+  return Object.keys(map).length > 0 ? { pluginProperties: map } : {};
+}
+
+/** instructionProperties emission for one entity: the stored
+ * instruction map (the registry's user-written layer), only
+ * when non-empty (ledger/20). */
+function emittedInstructionProperties(
+  instructionPropertiesColumn: string | null,
+): { instructionProperties?: PortalProperties } {
+  const map = parseProperties(instructionPropertiesColumn);
+  return Object.keys(map).length > 0 ? { instructionProperties: map } : {};
 }
 
 export function createLedgerDocument(
@@ -195,12 +243,12 @@ export function createLedgerDocument(
     projectId === undefined
       ? database
           .prepare(
-            `SELECT id, name, title, color, properties FROM projects ORDER BY id LIMIT 1`,
+            `SELECT id, name, title, color, properties, plugin_properties, instruction_properties FROM projects ORDER BY id LIMIT 1`,
           )
           .get()
       : database
           .prepare(
-            `SELECT id, name, title, color, properties FROM projects WHERE id = ?`,
+            `SELECT id, name, title, color, properties, plugin_properties, instruction_properties FROM projects WHERE id = ?`,
           )
           .get(projectId)
   ) as ProjectRow | undefined;
@@ -210,22 +258,23 @@ export function createLedgerDocument(
   const pid = projectRow.id;
   const networks = database
     .prepare(
-      `SELECT id, project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order
+      `SELECT id, project_id, name, cidr, accent, note, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
        FROM networks WHERE project_id = ? ORDER BY sort_order, name, id`,
     )
     .all(pid) as NetworkRow[];
   const devices = database
     .prepare(
       `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
-              meter_enabled, note, properties, sort_order,
-              info_interface_id
+              ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+              meter_enabled, note, properties, plugin_properties, instruction_properties, sort_order,
+              management_interface_id
        FROM devices WHERE project_id = ?
        ORDER BY sort_order, COALESCE(NULLIF(petname, ''), hostname), id`,
     )
     .all(pid) as DeviceRow[];
   const interfaces = database
     .prepare(
-      `SELECT i.id, i.device_id, i.name, i.network_id, i.ip, i.mac, i.monitor_enabled, i.properties
+      `SELECT i.id, i.device_id, i.name, i.network_id, i.ip, i.mac, i.monitor_enabled, i.properties, i.plugin_properties, i.instruction_properties
        FROM interfaces i
        JOIN devices d ON d.id = i.device_id
        WHERE d.project_id = ?
@@ -245,7 +294,7 @@ export function createLedgerDocument(
               r.from_interface_id, r.from_service_id,
               r.to_interface_id, r.to_service_id,
               r.relation_name_id,
-              r.from_label, r.to_label, r.port, r.protocol, r.properties
+              r.from_label, r.to_label, r.port, r.protocol, r.properties, r.plugin_properties, r.instruction_properties
        FROM relations r
        WHERE r.project_id = ?
        ORDER BY r.id`,
@@ -256,7 +305,7 @@ export function createLedgerDocument(
       `SELECT s.id, s.project_id, s.interface_id,
               s.petname, s.description, s.port, s.protocol, s.scheme,
               s.top_path, s.monitor_path, s.service_url, s.username, s.icon_key,
-              s.favicon_url, s.monitor_enabled, s.properties, s.sort_order
+              s.favicon_url, s.monitor_enabled, s.properties, s.plugin_properties, s.instruction_properties, s.sort_order
        FROM services s
        WHERE s.project_id = ?
        ORDER BY s.sort_order, s.petname, s.id`,
@@ -300,6 +349,8 @@ export function createLedgerDocument(
       // omitted from the YAML instead of adding a properties: {} line
       // to every interface (top-level entities always carry theirs).
       ...(Object.keys(properties).length > 0 ? { properties } : {}),
+      ...emittedPluginProperties(iface.plugin_properties),
+      ...emittedInstructionProperties(iface.instruction_properties),
     } as LedgerInterface);
     interfacesByDevice.set(iface.device_id, list);
   }
@@ -313,6 +364,8 @@ export function createLedgerDocument(
       title: projectRow.title,
       color: projectRow.color,
       properties: parseStoredProperties(projectRow.properties),
+      ...emittedPluginProperties(projectRow.plugin_properties),
+      ...emittedInstructionProperties(projectRow.instruction_properties),
     },
     networks: networks.map((network) => ({
       id: network.id,
@@ -321,6 +374,8 @@ export function createLedgerDocument(
       accent: network.accent ?? "",
       note: network.note,
       properties: parseStoredProperties(network.properties),
+      ...emittedPluginProperties(network.plugin_properties),
+      ...emittedInstructionProperties(network.instruction_properties),
       dhcpRanges: parseDhcpRanges(network.dhcp_ranges),
     })),
     devices: devices.map((device) => ({
@@ -330,14 +385,31 @@ export function createLedgerDocument(
       category: device.category,
       sshUser: device.ssh_user,
       sshPort: device.ssh_port,
+      // Connect-menu switches (ledger/19): emitted only when they
+      // differ from the defaults (SSH on, admin web off), like
+      // managementInterface below.
+      ...(device.ssh_enabled ? {} : { sshEnabled: false }),
+      ...(device.sftp_enabled ? {} : { sftpEnabled: false }),
+      ...(device.monitor_enabled ? {} : { monitorEnabled: false }),
+      ...(device.admin_web_enabled ? { adminWebEnabled: true } : {}),
+      ...(device.admin_web_scheme === "http" ||
+      device.admin_web_scheme === "https"
+        ? { adminWebScheme: device.admin_web_scheme }
+        : {}),
+      ...(device.admin_web_port !== null &&
+      device.admin_web_port !== undefined
+        ? { adminWebPort: device.admin_web_port }
+        : {}),
       meterEnabled: Boolean(device.meter_enabled),
       note: device.note,
       properties: parseStoredProperties(device.properties),
-      // The information-retrieval interface is emitted only when
+      ...emittedPluginProperties(device.plugin_properties),
+      ...emittedInstructionProperties(device.instruction_properties),
+      // The management interface is emitted only when
       // configured, to keep everyday exports free of empty fields.
-      ...(device.info_interface_id !== null &&
-      device.info_interface_id !== undefined
-        ? { infoInterface: device.info_interface_id }
+      ...(device.management_interface_id !== null &&
+      device.management_interface_id !== undefined
+        ? { managementInterface: device.management_interface_id }
         : {}),
       interfaces: interfacesByDevice.get(device.id) ?? [],
     })),
@@ -376,6 +448,8 @@ export function createLedgerDocument(
         ? { port: relation.port, protocol: relation.protocol! }
         : {}),
       properties: parseStoredProperties(relation.properties),
+      ...emittedPluginProperties(relation.plugin_properties),
+      ...emittedInstructionProperties(relation.instruction_properties),
     })),
     services: services.map((service) => ({
       id: service.id,
@@ -396,6 +470,8 @@ export function createLedgerDocument(
       ),
       monitorEnabled: Boolean(service.monitor_enabled),
       properties: parseStoredProperties(service.properties),
+      ...emittedPluginProperties(service.plugin_properties),
+      ...emittedInstructionProperties(service.instruction_properties),
     })),
     sshKeys: sshKeys.map((key) => ({
       id: key.id,
@@ -501,24 +577,28 @@ function importProjectDocument(
     projectId = asNumber(existingProject.id);
     database
       .prepare(
-        "UPDATE projects SET title = ?, color = ?, properties = ? WHERE id = ?",
+        "UPDATE projects SET title = ?, color = ?, properties = ?, plugin_properties = ?, instruction_properties = ? WHERE id = ?",
       )
       .run(
         document.settings.title,
         document.settings.color,
         JSON.stringify(document.settings.properties),
+        serializeProperties(document.settings.pluginProperties ?? {}),
+        serializeProperties(document.settings.instructionProperties ?? {}),
         projectId,
       );
   } else {
     const result = database
       .prepare(
-        "INSERT INTO projects (name, title, color, properties) VALUES (?, ?, ?, ?)",
+        "INSERT INTO projects (name, title, color, properties, plugin_properties, instruction_properties) VALUES (?, ?, ?, ?, ?, ?)",
       )
       .run(
         document.project,
         document.settings.title,
         document.settings.color,
         JSON.stringify(document.settings.properties),
+        serializeProperties(document.settings.pluginProperties ?? {}),
+        serializeProperties(document.settings.instructionProperties ?? {}),
       );
     projectId = asNumber(result.lastInsertRowid);
   }
@@ -566,8 +646,8 @@ function importProjectDocument(
 
   const networkIds = new Map<number, number>();
   const insertNetwork = database.prepare(
-    `INSERT INTO networks (project_id, name, cidr, accent, note, properties, dhcp_ranges, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO networks (project_id, name, cidr, accent, note, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   document.networks.forEach((network, index) => {
     const result = insertNetwork.run(
@@ -577,6 +657,8 @@ function importProjectDocument(
       network.accent,
       network.note,
       JSON.stringify(network.properties),
+      serializeProperties(network.pluginProperties ?? {}),
+      serializeProperties(network.instructionProperties ?? {}),
       serializeDhcpRanges(network.dhcpRanges ?? []),
       (index + 1) * 10,
     );
@@ -587,8 +669,9 @@ function importProjectDocument(
   const insertDevice = database.prepare(
     `INSERT INTO devices
       (project_id, hostname, petname, category, ssh_user, ssh_port,
-       meter_enabled, note, properties, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+       meter_enabled, note, properties, plugin_properties, instruction_properties, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   document.devices.forEach((device, index) => {
     const result = insertDevice.run(
@@ -598,9 +681,17 @@ function importProjectDocument(
       device.category,
       device.sshUser,
       device.sshPort,
+      device.sshEnabled === false ? 0 : 1,
+      device.sftpEnabled === false ? 0 : 1,
+      device.monitorEnabled === false ? 0 : 1,
+      device.adminWebEnabled ? 1 : 0,
+      device.adminWebScheme ?? null,
+      device.adminWebPort ?? null,
       device.meterEnabled ? 1 : 0,
       device.note,
       JSON.stringify(device.properties),
+      serializeProperties(device.pluginProperties ?? {}),
+      serializeProperties(device.instructionProperties ?? {}),
       (index + 1) * 10,
     );
     deviceIds.set(device.id, asNumber(result.lastInsertRowid));
@@ -608,8 +699,8 @@ function importProjectDocument(
 
   const interfaceIds = new Map<number, number>();
   const insertInterface = database.prepare(
-    `INSERT INTO interfaces (project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO interfaces (project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties, plugin_properties, instruction_properties)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const device of document.devices) {
     for (const iface of device.interfaces) {
@@ -622,6 +713,8 @@ function importProjectDocument(
         iface.mac,
         iface.monitorEnabled === true ? 1 : 0,
         JSON.stringify(iface.properties ?? {}),
+        serializeProperties(iface.pluginProperties ?? {}),
+        serializeProperties(iface.instructionProperties ?? {}),
       );
       interfaceIds.set(iface.id, asNumber(result.lastInsertRowid));
     }
@@ -630,13 +723,13 @@ function importProjectDocument(
   // Information-retrieval references point at interfaces, so they
   // are applied only now that the interface ids have been remapped.
   const updateDeviceInfo = database.prepare(
-    `UPDATE devices SET info_interface_id = ? WHERE id = ?`,
+    `UPDATE devices SET management_interface_id = ? WHERE id = ?`,
   );
   for (const device of document.devices) {
-    if (device.infoInterface === undefined) {
+    if (device.managementInterface === undefined) {
       continue;
     }
-    const mapped = interfaceIds.get(device.infoInterface);
+    const mapped = interfaceIds.get(device.managementInterface);
     if (mapped === undefined) {
       continue;
     }
@@ -664,8 +757,8 @@ function importProjectDocument(
     `INSERT INTO services
       (project_id, interface_id, petname, description, port, protocol,
        scheme, top_path, monitor_path, service_url, username, icon_key, favicon_url,
-       monitor_enabled, properties, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       monitor_enabled, properties, plugin_properties, instruction_properties, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const serviceIds = new Map<number, number>();
   document.services.forEach((service, index) => {
@@ -685,6 +778,8 @@ function importProjectDocument(
       null,
       service.monitorEnabled === true ? 1 : 0,
       JSON.stringify(service.properties),
+      serializeProperties(service.pluginProperties ?? {}),
+      serializeProperties(service.instructionProperties ?? {}),
       (index + 1) * 10,
     );
     serviceIds.set(service.id, asNumber(result.lastInsertRowid));
@@ -694,8 +789,8 @@ function importProjectDocument(
     `INSERT INTO relations
       (project_id, relation_name_id, from_interface_id, from_service_id,
        to_interface_id, to_service_id,
-       from_label, to_label, port, protocol, properties)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       from_label, to_label, port, protocol, properties, plugin_properties, instruction_properties)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const endpointIds = (endpoint: LedgerRelationEndpoint) =>
     "service" in endpoint
@@ -722,6 +817,8 @@ function importProjectDocument(
       relation.port ?? null,
       relation.protocol ?? null,
       JSON.stringify(relation.properties),
+      serializeProperties(relation.pluginProperties ?? {}),
+      serializeProperties(relation.instructionProperties ?? {}),
     );
   }
 

@@ -2,8 +2,11 @@ import { useState, type FormEvent } from "react";
 import {
   FormActions,
   PropertiesEditor,
+  RegistryPane,
   propertiesFromDrafts,
   propertyDraftsFrom,
+  instructionDraftsFrom,
+  pluginPropertyEntriesFrom,
 } from "./EntityFormParts";
 import { ManageDialog } from "./ManageDialog";
 import { SettingsPane, SettingsTabs } from "./SettingsTabs";
@@ -75,6 +78,9 @@ export function RelationDialog({
   const [propertyDrafts, setPropertyDrafts] = useState<PropertyDraft[]>(
     () => propertyDraftsFrom(editing?.properties),
   );
+  const pluginPropertyEntries = pluginPropertyEntriesFrom(editing);
+  const [instructionDrafts, setInstructionDrafts] =
+    useState<PropertyDraft[]>(() => instructionDraftsFrom(editing));
 
   function updateRelation(field: RelationEditableField, value: string) {
     const definition = data.relationNames.find(
@@ -155,6 +161,9 @@ export function RelationDialog({
       properties: normalizeProperties(
         propertiesFromDrafts(propertyDrafts),
       ),
+      instructionProperties: normalizeProperties(
+        propertiesFromDrafts(instructionDrafts),
+      ),
     };
     const nextIssues = validateRelationInput(
       normalized,
@@ -207,6 +216,7 @@ export function RelationDialog({
           tabs={[
             { id: "base", label: "基本" },
             { id: "memo", label: "メモ" },
+            ...(editing ? [{ id: "registry", label: "レジストリ" }] : []),
           ]}
         />
         <div className="ouchi-settings-panes">
@@ -229,6 +239,15 @@ export function RelationDialog({
             drafts={propertyDrafts}
             setDrafts={setPropertyDrafts}
           />
+        </SettingsPane>
+        <SettingsPane active={activeTab === "registry"}>
+          <RegistryPane
+          entityId={editing?.id}
+          entityType="relations"
+          instructionDrafts={instructionDrafts}
+          pluginEntries={pluginPropertyEntries}
+          setInstructionDrafts={setInstructionDrafts}
+        />
         </SettingsPane>
         </div>
         <FormActions

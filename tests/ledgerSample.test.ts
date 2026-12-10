@@ -13,7 +13,7 @@ describe("Pages sample ledger", () => {
     expect(documents).toHaveLength(1);
     const ledger = documents[0];
 
-    expect(ledger.format).toBe("ouchi-ledger/18");
+    expect(ledger.format).toBe("ouchi-ledger/21");
     expect(ledger.settings.color).toBe("#c0a359");
     expect(ledger.project).toBe("デフォルト");
     expect(ledger.settings.title).toBe("あなたのおうち環境");
@@ -662,7 +662,7 @@ describe("ouchi-ledger/17 compatibility", () => {
     const documents = parseLedgerYaml(legacy);
     expect(documents).toHaveLength(1);
     const ledger = documents[0];
-    expect(ledger.format).toBe("ouchi-ledger/18");
+    expect(ledger.format).toBe("ouchi-ledger/21");
     expect(ledger.networks[0].id).toBe(1);
     expect(ledger.devices[0].id).toBe(1);
     expect(ledger.devices[0].interfaces[0].id).toBe(1);

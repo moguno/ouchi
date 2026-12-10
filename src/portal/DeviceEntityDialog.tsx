@@ -25,9 +25,12 @@ import {
   FormActions,
   FormNotice,
   PropertiesEditor,
+  RegistryPane,
   propertiesFromDrafts,
   propertyDraftsFrom,
   setIssues,
+  instructionDraftsFrom,
+  pluginPropertyEntriesFrom,
 } from "./EntityFormParts";
 import { SettingsPane, SettingsTabs } from "./SettingsTabs";
 import type {
@@ -86,8 +89,32 @@ export function DeviceEntityDialog({
       ),
     ];
   });
-  const [infoInterfaceId, setInfoInterfaceId] = useState<string>(
-    editing?.infoInterfaceId ?? "",
+  const [managementInterfaceId, setInfoInterfaceId] = useState<string>(
+    editing?.managementInterfaceId ?? "",
+  );
+  const [sshUser, setSshUser] = useState(editing?.ssh?.user ?? "");
+  const [sshPort, setSshPort] = useState(
+    editing?.ssh?.port !== undefined ? String(editing.ssh.port) : "",
+  );
+  const [sshEnabled, setSshEnabled] = useState(
+    editing?.sshEnabled ?? true,
+  );
+  const [sftpEnabled, setSftpEnabled] = useState(
+    editing?.sftpEnabled ?? true,
+  );
+  const [monitorEnabled, setMonitorEnabled] = useState(
+    editing?.monitorEnabled ?? true,
+  );
+  const [adminWebEnabled, setAdminWebEnabled] = useState(
+    editing?.adminWebEnabled ?? false,
+  );
+  const [adminWebScheme, setAdminWebScheme] = useState<"http" | "https">(
+    editing?.adminWebScheme ?? "https",
+  );
+  const [adminWebPort, setAdminWebPort] = useState(
+    editing?.adminWebPort !== undefined && editing?.adminWebPort !== null
+      ? String(editing.adminWebPort)
+      : "",
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formIssues, setFormIssues] = useState<ValidationIssue[]>([]);
@@ -95,6 +122,9 @@ export function DeviceEntityDialog({
   const [propertyDrafts, setPropertyDrafts] = useState<PropertyDraft[]>(
     () => propertyDraftsFrom(editing?.properties),
   );
+  const pluginPropertyEntries = pluginPropertyEntriesFrom(editing);
+  const [instructionDrafts, setInstructionDrafts] =
+    useState<PropertyDraft[]>(() => instructionDraftsFrom(editing));
 
   function updateInterface(
     id: string,
@@ -111,14 +141,6 @@ export function DeviceEntityDialog({
         }
         return { ...iface, [field]: value };
       }),
-    );
-  }
-
-  function updateInterfaceMonitor(id: string, value: boolean) {
-    setInterfaces((current) =>
-      current.map((iface) =>
-        iface.id === id ? { ...iface, monitorEnabled: value } : iface,
-      ),
     );
   }
 
@@ -146,16 +168,43 @@ export function DeviceEntityDialog({
       properties: normalizeProperties(
         propertiesFromDrafts(propertyDrafts),
       ),
+      instructionProperties: normalizeProperties(
+        propertiesFromDrafts(instructionDrafts),
+      ),
       category,
       meterEnabled:
         category === "service"
           ? false
           : editing?.meterEnabled ?? false,
-      // SSH接続情報は将来機能のためUIを持たない。保存時は既存値を保持する。
-      ssh: editing?.ssh,
+      // SSH connection info (editable since 2026-12-09): the port
+      // is shared by monitoring (checkers read it from targets)
+      // and the connect button; the user is the login user for
+      // the connect button. Both blank means no SSH info.
+      ssh:
+        sshUser.trim() === "" && sshPort.trim() === ""
+          ? undefined
+          : {
+              user: sshUser.trim(),
+              port: sshPort.trim() === "" ? 22 : Number(sshPort),
+            },
+      // Connect-menu switches (2026-12-09): unchecked entries
+      // leave the menu; the admin web scheme/port are retained
+      // while disabled once they have been set.
+      sshEnabled,
+      sftpEnabled,
+      monitorEnabled,
+      adminWebEnabled,
+      adminWebScheme:
+        adminWebEnabled ||
+        adminWebPort.trim() !== "" ||
+        editing?.adminWebScheme
+          ? adminWebScheme
+          : null,
+      adminWebPort:
+        adminWebPort.trim() === "" ? null : Number(adminWebPort),
       sortOrder:
         sortOrder.trim() === "" ? undefined : Number(sortOrder),
-      infoInterfaceId: infoInterfaceId === "" ? null : infoInterfaceId,
+      managementInterfaceId: managementInterfaceId === "" ? null : managementInterfaceId,
     };
 
     const issues = validateDeviceInput(
@@ -219,12 +268,12 @@ export function DeviceEntityDialog({
     });
 
     if (
-      infoInterfaceId !== "" &&
-      !normalizedInterfaces.some((iface) => iface.id === infoInterfaceId)
+      managementInterfaceId !== "" &&
+      !normalizedInterfaces.some((iface) => iface.id === managementInterfaceId)
     ) {
       issues.push({
-        path: "infoInterfaceId",
-        message: "情報取得インターフェースが存在しません",
+        path: "managementInterfaceId",
+        message: "管理インターフェースが存在しません",
       });
     }
 
@@ -261,7 +310,9 @@ export function DeviceEntityDialog({
         onChange={setActiveTab}
         tabs={[
           { id: "base", label: "基本" },
+          { id: "monitor", label: "監視・管理" },
           { id: "memo", label: "メモ" },
+          ...(editing ? [{ id: "registry", label: "レジストリ" }] : []),
         ]}
       />
       <div className="ouchi-settings-panes">
@@ -428,19 +479,6 @@ export function DeviceEntityDialog({
                 </label>
               </div>
               <div className="ouchi-editor-row-foot">
-                <label className="ouchi-checkbox-field">
-                  <input
-                    aria-label={`監視 ${index + 1}`}
-                    checked={iface.monitorEnabled === true}
-                    onChange={(event) =>
-                      updateInterfaceMonitor(iface.id, event.target.checked)
-                    }
-                    type="checkbox"
-                  />
-                  <span>
-                    <strong>監視する</strong>
-                  </span>
-                </label>
                 <button
                   aria-label={`インターフェース ${index + 1}を削除`}
                   className="ouchi-manage-danger"
@@ -449,7 +487,7 @@ export function DeviceEntityDialog({
                     setInterfaces((current) =>
                       current.filter((item) => item.id !== iface.id),
                     );
-                    if (infoInterfaceId === iface.id) {
+                    if (managementInterfaceId === iface.id) {
                       setInfoInterfaceId("");
                     }
                   }}
@@ -463,23 +501,23 @@ export function DeviceEntityDialog({
         </div>
       </section>
 
+        </>
+      </SettingsPane>
+      <SettingsPane active={activeTab === "monitor"}>
+        <>
       <section className="ouchi-form-section">
         <header>
           <div>
-            <strong>情報取得インターフェース</strong>
-            <small>
-              外部チェッカーがこのデバイスの情報を取りに行く先です。ouchi
-              が持つのは対象インターフェース（そのIPアドレス）だけで、取りに行き方はチェッカー側の仕事です。
-            </small>
+            <strong>管理用情報</strong>
           </div>
         </header>
         <div className="ouchi-form-grid">
-          <label className="ouchi-field">
-            <span>対象インターフェース</span>
+          <label className="ouchi-field ouchi-field-wide">
+            <span>管理インターフェース</span>
             <select
-              aria-label="情報取得インターフェース"
+              aria-label="管理インターフェース"
               onChange={(event) => setInfoInterfaceId(event.target.value)}
-              value={infoInterfaceId}
+              value={managementInterfaceId}
             >
               <option value="">（なし）</option>
               {interfaces.map((iface, index) => (
@@ -490,6 +528,101 @@ export function DeviceEntityDialog({
               ))}
             </select>
           </label>
+          <label className="ouchi-field">
+            <span>SSHポート</span>
+            <input
+              aria-label="SSHポート"
+              inputMode="numeric"
+              onChange={(event) => setSshPort(event.target.value)}
+              placeholder="22"
+              value={sshPort}
+            />
+          </label>
+          <label className="ouchi-field">
+            <span>SSHユーザー</span>
+            <input
+              aria-label="SSHユーザー"
+              onChange={(event) => setSshUser(event.target.value)}
+              placeholder="（なし）"
+              value={sshUser}
+            />
+          </label>
+          <label className="ouchi-field ouchi-field-wide">
+            <span>管理画面URL</span>
+            <div className="ouchi-field-pair">
+              <select
+                aria-label="管理画面のスキーム"
+                onChange={(event) =>
+                  setAdminWebScheme(event.target.value as "http" | "https")
+                }
+                value={adminWebScheme}
+              >
+                <option value="http">http</option>
+                <option value="https">https</option>
+              </select>
+              <input
+                aria-label="管理画面のポート"
+                inputMode="numeric"
+                onChange={(event) => setAdminWebPort(event.target.value)}
+                placeholder={adminWebScheme === "https" ? "443" : "80"}
+                value={adminWebPort}
+              />
+            </div>
+          </label>
+        </div>
+      </section>
+
+      <section className="ouchi-form-section">
+        <label className="ouchi-checkbox-field">
+          <input
+            aria-label="監視を有効にする"
+            checked={monitorEnabled}
+            onChange={(event) => setMonitorEnabled(event.target.checked)}
+            type="checkbox"
+          />
+          <span>
+            <strong>監視を有効にする</strong>
+          </span>
+        </label>
+        <div className="ouchi-connect-group">
+          <strong className="ouchi-connect-group-title">接続メニュー</strong>
+          <div className="ouchi-connect-checks">
+            <label className="ouchi-checkbox-field">
+              <input
+                aria-label="SSHを接続メニューに出す"
+                checked={sshEnabled}
+                onChange={(event) => setSshEnabled(event.target.checked)}
+                type="checkbox"
+              />
+              <span>
+                <strong>SSH</strong>
+              </span>
+            </label>
+            <label className="ouchi-checkbox-field">
+              <input
+                aria-label="SFTPを接続メニューに出す"
+                checked={sftpEnabled}
+                onChange={(event) => setSftpEnabled(event.target.checked)}
+                type="checkbox"
+              />
+              <span>
+                <strong>SFTP</strong>
+              </span>
+            </label>
+            <label className="ouchi-checkbox-field">
+              <input
+                aria-label="管理画面を接続メニューに出す"
+                checked={adminWebEnabled}
+                onChange={(event) =>
+                  setAdminWebEnabled(event.target.checked)
+                }
+                type="checkbox"
+              />
+              <span>
+                <strong>管理画面</strong>
+              </span>
+            </label>
+          </div>
         </div>
       </section>
         </>
@@ -498,6 +631,15 @@ export function DeviceEntityDialog({
         <PropertiesEditor
           drafts={propertyDrafts}
           setDrafts={setPropertyDrafts}
+        />
+      </SettingsPane>
+      <SettingsPane active={activeTab === "registry"}>
+        <RegistryPane
+          entityId={editing?.id}
+          entityType="devices"
+          instructionDrafts={instructionDrafts}
+          pluginEntries={pluginPropertyEntries}
+          setInstructionDrafts={setInstructionDrafts}
         />
       </SettingsPane>
       </div>

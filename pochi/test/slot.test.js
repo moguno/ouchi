@@ -1,0 +1,233 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MailSlot, buildJoinEvent } from "../src/slot.js";
+import { createPochi } from "../src/main.js";
+import { createWebServer } from "../src/web.js";
+
+const JOIN = {
+  type: "join",
+  name: "pochi",
+  description: "デバイスの死活監視と情報収集を行うプラグイン",
+  settings: { port: 8091, path: "/" },
+};
+
+test("buildJoinEvent は完全な参入情報を返す", () => {
+  assert.deepEqual(buildJoinEvent(8091), JOIN);
+});
+
+test("connect でベース URL が切り替わる（onConnect が apiBaseUrl で呼ばれる）", () => {
+  const seen = [];
+  const slot = new MailSlot({ onConnect: (url) => seen.push(url) });
+  const result = slot.handleEvent({
+    type: "connect",
+    apiBaseUrl: "http://ouchi-portal:3000",
+    bootId: "boot-1",
+  });
+  assert.deepEqual(seen, ["http://ouchi-portal:3000"]);
+  // connect への応答ボディは読まれないので空でよい
+  assert.deepEqual(result, { response: {}, cycleDue: false });
+});
+
+test("connect の pluginId を保持し onPluginId で伝える", () => {
+  const seen = [];
+  const slot = new MailSlot({ onPluginId: (id) => seen.push(id) });
+  slot.handleEvent({
+    type: "connect",
+    apiBaseUrl: "http://ouchi-portal:3000",
+    bootId: "boot-1",
+    pluginId: 2,
+  });
+  assert.equal(slot.pluginId, 2);
+  assert.deepEqual(seen, [2]);
+  // 不正な pluginId は無視する
+  const slot2 = new MailSlot({});
+  slot2.handleEvent({ type: "connect", apiBaseUrl: "http://x", bootId: "b", pluginId: "2" });
+  assert.equal(slot2.pluginId, null);
+});
+
+test("tick の pluginId でも自分の ID を知り直せる", () => {
+  const seen = [];
+  const slot = new MailSlot({ onPluginId: (id) => seen.push(id) });
+  slot.handleEvent({
+    type: "tick",
+    tick: 1,
+    bootId: "boot-1",
+    at: "2026-12-10T00:00:00.000Z",
+    pluginId: 3,
+  });
+  assert.equal(slot.pluginId, 3);
+  assert.deepEqual(seen, [3]);
+  // 同じ ID の再送ではコールバックを繰り返さない
+  slot.handleEvent({
+    type: "tick",
+    tick: 2,
+    bootId: "boot-1",
+    at: "2026-12-10T00:00:05.000Z",
+    pluginId: 3,
+  });
+  assert.deepEqual(seen, [3]);
+});
+
+test("connect の直後の tick で join が返り、サイクルが回る", () => {
+  const slot = new MailSlot({});
+  slot.handleEvent({ type: "connect", apiBaseUrl: "http://ouchi:3000", bootId: "boot-1" });
+  const result = slot.handleEvent({ type: "tick", tick: 1, bootId: "boot-1", at: "2026-12-08T00:00:00.000Z" });
+  assert.deepEqual(result.response, { events: [JOIN] });
+  assert.equal(result.cycleDue, true);
+  // join は出し直し指定がない限り1回だけ
+  const next = slot.handleEvent({ type: "tick", tick: 2, bootId: "boot-1", at: "2026-12-08T00:00:05.000Z" });
+  assert.deepEqual(next.response, {});
+});
+
+test("tick 12回でサイクルが回る（60秒周期 = 12 tick）", () => {
+  const slot = new MailSlot({ ticksPerCycle: 12 });
+  let cycles = 0;
+  for (let tick = 1; tick <= 25; tick += 1) {
+    const result = slot.handleEvent({ type: "tick", tick, bootId: "boot-1", at: "2026-12-08T00:00:00.000Z" });
+    if (result.cycleDue) cycles += 1;
+  }
+  // 1回目（初回 bootId で即サイクル）+ 12回目 + 24回目
+  assert.equal(cycles, 3);
+});
+
+test("bootId 変化で join が返りサイクルが回る", () => {
+  const slot = new MailSlot({ ticksPerCycle: 12 });
+  slot.handleEvent({ type: "tick", tick: 1, bootId: "boot-1", at: "2026-12-08T00:00:00.000Z" });
+  const steady = slot.handleEvent({ type: "tick", tick: 2, bootId: "boot-1", at: "2026-12-08T00:00:05.000Z" });
+  assert.deepEqual(steady.response, {});
+  assert.equal(steady.cycleDue, false);
+  const changed = slot.handleEvent({ type: "tick", tick: 3, bootId: "boot-2", at: "2026-12-08T00:00:10.000Z" });
+  assert.deepEqual(changed.response, { events: [JOIN] });
+  assert.equal(changed.cycleDue, true);
+});
+
+test("tick の連番が飛んだらサイクルを回して自己回復する", () => {
+  const slot = new MailSlot({ ticksPerCycle: 12 });
+  slot.handleEvent({ type: "tick", tick: 1, bootId: "boot-1", at: "2026-12-08T00:00:00.000Z" });
+  const gap = slot.handleEvent({ type: "tick", tick: 5, bootId: "boot-1", at: "2026-12-08T00:00:20.000Z" });
+  assert.equal(gap.cycleDue, true);
+  // join は出さない（bootId は変わっていない）
+  assert.deepEqual(gap.response, {});
+});
+
+test("targets-changed は次の tick で収集を早める", () => {
+  const slot = new MailSlot({ ticksPerCycle: 12 });
+  slot.handleEvent({ type: "tick", tick: 1, bootId: "boot-1", at: "2026-12-08T00:00:00.000Z" });
+  const ack = slot.handleEvent({ type: "targets-changed" });
+  assert.deepEqual(ack, { response: {}, cycleDue: false });
+  const next = slot.handleEvent({ type: "tick", tick: 2, bootId: "boot-1", at: "2026-12-08T00:00:05.000Z" });
+  assert.equal(next.cycleDue, true);
+});
+
+test("commit-request と未知の type は無視する", () => {
+  const slot = new MailSlot({});
+  assert.deepEqual(slot.handleEvent({ type: "commit-request", requestId: "r1" }), {
+    response: {},
+    cycleDue: false,
+  });
+  assert.deepEqual(slot.handleEvent({ type: "something-new" }), { response: {}, cycleDue: false });
+  assert.deepEqual(slot.handleEvent({}), { response: {}, cycleDue: false });
+  assert.deepEqual(slot.handleEvent(null), { response: {}, cycleDue: false });
+});
+
+test("tick 応答の形式: イベントが無ければ {}、あれば {events:[...]}", () => {
+  const slot = new MailSlot({ ticksPerCycle: 100 });
+  const first = slot.handleEvent({ type: "tick", tick: 1, bootId: "b", at: "2026-12-08T00:00:00.000Z" });
+  assert.deepEqual(Object.keys(first.response), ["events"]);
+  assert.equal(first.response.events[0].type, "join");
+  const second = slot.handleEvent({ type: "tick", tick: 2, bootId: "b", at: "2026-12-08T00:00:05.000Z" });
+  assert.deepEqual(second.response, {});
+});
+
+test("createPochi: connect を受けるとクライアントのベース URL が切り替わる", async () => {
+  const baseUrls = [];
+  let fetchTargetsCalls = 0;
+  const client = {
+    baseUrl: "http://ouchi:3000",
+    setBaseUrl(url) {
+      baseUrls.push(url);
+      this.baseUrl = url;
+    },
+    async fetchTargets() {
+      fetchTargetsCalls += 1;
+      return { reachability: [], info: [], timeoutSeconds: 300, reportTemplates: {} };
+    },
+    async reportDeviceStatus() {
+      return { ok: true, status: 200 };
+    },
+    async reportDeviceReport() {
+      return { ok: true, status: 200 };
+    },
+    async reportInterfaceMonitoring() {
+      return { ok: true, status: 200 };
+    },
+  };
+  const pochi = createPochi(
+    {
+      ouchiUrl: "http://ouchi:3000",
+      intervalSeconds: 60,
+      pingCount: 3,
+      thresholds: { warn: 85, err: 95 },
+      concurrency: 5,
+      dataDir: "data",
+      sshUser: "ouchi",
+      sshTimeoutMs: 15000,
+      webPort: 0,
+      slotSettingsPort: 8091,
+    },
+    {
+      client,
+      ping: async () => ({ kind: "result", lossPercent: 0 }),
+      keypair: null,
+      loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+    },
+  );
+  // 純粋な tick 駆動: tick が来るまでは、connect や targets-changed を
+  // 受けてもサイクルは回らない（cycleDue は立たず、targets も取りに
+  // 行かない）。サイクルの実行は cycleDue を受けた呼び出し側の仕事。
+  const connectResult = pochi.handleSlotEvent({ type: "connect", apiBaseUrl: "http://other:3000/", bootId: "b1" });
+  assert.deepEqual(baseUrls, ["http://other:3000/"]);
+  assert.equal(connectResult.cycleDue, false);
+  assert.deepEqual(pochi.handleSlotEvent({ type: "targets-changed" }), {
+    response: {},
+    cycleDue: false,
+  });
+  assert.equal(fetchTargetsCalls, 0);
+  // 初回 tick（bootId の記録なし→変化扱い）で初めてサイクルが起点になる
+  const tickResult = pochi.handleSlotEvent({ type: "tick", tick: 1, bootId: "b1", at: "2026-12-08T00:00:00.000Z" });
+  assert.equal(tickResult.cycleDue, true);
+  assert.deepEqual(tickResult.response, { events: [JOIN] });
+});
+
+test("POST /events は tick 応答 JSON を返し、cycleDue を応答後に通知する", async () => {
+  const slot = new MailSlot({ ticksPerCycle: 12 });
+  let cycleDueCount = 0;
+  const server = createWebServer({
+    publicKey: "ssh-ed25519 AAAA test",
+    fingerprint: "SHA256:xyz",
+    slotHandler: (body) => slot.handleEvent(body),
+    onCycleDue: () => {
+      cycleDueCount += 1;
+    },
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const response = await fetch(`${base}/events`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "tick", tick: 1, bootId: "b1", at: "2026-12-08T00:00:00.000Z" }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { events: [JOIN] });
+    assert.equal(cycleDueCount, 1);
+    // 不正な JSON は 400
+    const bad = await fetch(`${base}/events`, { method: "POST", body: "not-json" });
+    assert.equal(bad.status, 400);
+    // 静的ページは従来どおり
+    const page = await fetch(`${base}/`);
+    assert.equal(page.status, 200);
+  } finally {
+    server.close();
+  }
+});

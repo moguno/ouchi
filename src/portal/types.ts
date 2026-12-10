@@ -70,6 +70,8 @@ export interface PortalNetwork {
   accent: string;
   note?: string;
   properties?: PortalProperties;
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
   dhcpRanges?: PortalDhcpRange[];
   sortOrder?: number;
 }
@@ -90,14 +92,24 @@ export interface PortalDevice {
   name: string;
   petname?: string;
   properties?: PortalProperties;
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
   sortOrder?: number;
   category: PortalDeviceCategory;
   meterEnabled?: boolean;
   note?: string;
   ssh?: PortalSshInfo;
+  /** Connect-menu switches (absent = SSH/SFTP on, admin web off). */
+  sshEnabled?: boolean;
+  sftpEnabled?: boolean;
+  /** Device-level monitoring switch (absent = on). */
+  monitorEnabled?: boolean;
+  adminWebEnabled?: boolean;
+  adminWebScheme?: "http" | "https" | null;
+  adminWebPort?: number | null;
   resources?: PortalDeviceResources;
   /** Information-retrieval interface (client-side string id). */
-  infoInterfaceId?: string | null;
+  managementInterfaceId?: string | null;
 }
 
 export interface PortalInterface {
@@ -110,6 +122,8 @@ export interface PortalInterface {
   mac?: string;
   monitorEnabled?: boolean;
   properties?: PortalProperties;
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
 }
 
 export type PortalLineEndpointShape =
@@ -146,6 +160,8 @@ export interface PortalRelation {
   port: number | null;
   protocol: PortalServiceProtocol | null;
   properties?: PortalProperties;
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
   color: string;
   lineStart: PortalLineEndpointShape;
   lineEnd: PortalLineEndpointShape;
@@ -158,6 +174,8 @@ export interface PortalService {
   petname: string;
   description?: string;
   properties?: PortalProperties;
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
   sortOrder?: number;
   scheme: PortalServiceScheme;
   port: number;
@@ -177,23 +195,13 @@ export interface PortalSettings {
   domain: string;
   title: string;
   properties?: PortalProperties;
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
   /** Seconds without a status update before a device or service is
    * judged stale (err). Deployment-wide, not part of the ledger.
    * Always present in API responses; optional here because demo and
    * YAML data sources do not carry it. */
   statusTimeoutSeconds?: number;
-  /** Display profile for the status view: the ordered property keys
-   * shown as metric rows on each device card. Empty or absent means
-   * every reported key in report order. Deployment-wide setting. */
-  statusCardKeys?: StatusCardKey[];
-}
-
-/** One entry of the status card display profile: a property key
- * plus an optional display label (the key itself is shown when no
- * label is set). */
-export interface StatusCardKey {
-  key: string;
-  label?: string;
 }
 
 export interface PortalProject {
@@ -202,6 +210,8 @@ export interface PortalProject {
   title: string;
   color: string;
   properties: PortalProperties;
+  pluginProperties?: PortalProperties;
+  instructionProperties?: PortalProperties;
 }
 
 export interface PortalDataV2 {
@@ -259,6 +269,8 @@ export interface PortalApiProject {
   title: string;
   color: string;
   properties: PortalProperties;
+  pluginProperties: PortalProperties;
+  instructionProperties: PortalProperties;
 }
 
 /** One DHCP pool range on a network, as IPv4 address strings. */
@@ -275,6 +287,8 @@ export interface PortalApiNetwork {
   accent: string;
   note: string | null;
   properties: PortalProperties;
+  pluginProperties: PortalProperties;
+  instructionProperties: PortalProperties;
   dhcpRanges: PortalDhcpRange[];
   sortOrder: number;
 }
@@ -289,6 +303,8 @@ export interface PortalApiInterface {
   mac: string | null;
   monitorEnabled: boolean;
   properties: PortalProperties;
+  pluginProperties: PortalProperties;
+  instructionProperties: PortalProperties;
 }
 
 export interface PortalApiDevice {
@@ -297,9 +313,26 @@ export interface PortalApiDevice {
   hostname: string;
   petname: string | null;
   properties: PortalProperties;
+  pluginProperties: PortalProperties;
+  instructionProperties: PortalProperties;
   category: PortalDeviceCategory;
   sshUser: string | null;
   sshPort: number | null;
+  /** Whether the connect menu offers SSH for this device. */
+  sshEnabled: boolean;
+  /** Whether the connect menu offers SFTP for this device
+   * (split out of sshEnabled in ledger/20; before that the SSH
+   * flag governed both). */
+  sftpEnabled: boolean;
+  /** Whether this device takes part in monitoring at all:
+   * targets and the status judgement skip it when false. */
+  monitorEnabled: boolean;
+  /** The admin web UI offered next to SSH/SFTP in the connect
+   * menu: enabled flag plus its scheme and port (port null =
+   * the scheme's default). */
+  adminWebEnabled: boolean;
+  adminWebScheme: "http" | "https" | null;
+  adminWebPort: number | null;
   meterEnabled: boolean;
   note: string | null;
   sortOrder: number;
@@ -307,7 +340,7 @@ export interface PortalApiDevice {
    * IP address an external checker pulls this device's metrics
    * from. How it fetches them is the checker's business; ouchi
    * holds only the reference. Null when not configured. */
-  infoInterfaceId: number | null;
+  managementInterfaceId: number | null;
   interfaces: PortalApiInterface[];
 }
 
@@ -342,6 +375,8 @@ export interface PortalApiRelation {
   port: number | null;
   protocol: PortalServiceProtocol | null;
   properties: PortalProperties;
+  pluginProperties: PortalProperties;
+  instructionProperties: PortalProperties;
   color: string;
   lineStart: PortalLineEndpointShape;
   lineEnd: PortalLineEndpointShape;
@@ -354,6 +389,8 @@ export interface PortalApiService {
   petname: string;
   description: string | null;
   properties: PortalProperties;
+  pluginProperties: PortalProperties;
+  instructionProperties: PortalProperties;
   port: number;
   protocol: PortalServiceProtocol;
   scheme: PortalServiceScheme;
@@ -384,7 +421,6 @@ export interface PortalSettingsInput {
   title: string;
   properties?: PortalProperties;
   statusTimeoutSeconds?: number;
-  statusCardKeys?: StatusCardKey[];
 }
 
 export interface PortalProjectInput {
@@ -392,6 +428,7 @@ export interface PortalProjectInput {
   title?: string;
   color?: string;
   properties?: PortalProperties;
+  instructionProperties?: PortalProperties;
 }
 
 export interface PortalNetworkInput {
@@ -401,6 +438,7 @@ export interface PortalNetworkInput {
   accent: string;
   note?: string | null;
   properties?: PortalProperties;
+  instructionProperties?: PortalProperties;
   dhcpRanges?: PortalDhcpRange[];
   sortOrder?: number;
 }
@@ -410,13 +448,20 @@ export interface PortalDeviceInput {
   hostname: string;
   petname?: string | null;
   properties?: PortalProperties;
+  instructionProperties?: PortalProperties;
   category: PortalDeviceCategory;
   sshUser?: string | null;
   sshPort?: number | null;
+  sshEnabled?: boolean;
+  sftpEnabled?: boolean;
+  monitorEnabled?: boolean;
+  adminWebEnabled?: boolean;
+  adminWebScheme?: "http" | "https" | null;
+  adminWebPort?: number | null;
   meterEnabled: boolean;
   note?: string | null;
   sortOrder?: number;
-  infoInterfaceId?: number | null;
+  managementInterfaceId?: number | null;
 }
 
 export interface PortalInterfaceInput {
@@ -428,6 +473,7 @@ export interface PortalInterfaceInput {
   mac?: string | null;
   monitorEnabled?: boolean;
   properties?: PortalProperties;
+  instructionProperties?: PortalProperties;
 }
 
 export interface PortalRelationInput {
@@ -442,6 +488,7 @@ export interface PortalRelationInput {
   port?: number | null;
   protocol?: PortalServiceProtocol | null;
   properties?: PortalProperties;
+  instructionProperties?: PortalProperties;
 }
 
 export interface PortalRelationNameInput {
@@ -459,6 +506,7 @@ export interface PortalServiceInput {
   petname: string;
   description?: string | null;
   properties?: PortalProperties;
+  instructionProperties?: PortalProperties;
   port: number;
   protocol: PortalServiceProtocol;
   scheme: PortalServiceScheme;

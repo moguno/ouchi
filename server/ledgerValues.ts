@@ -28,6 +28,34 @@ export function nullablePetname(value: unknown): string | null {
   return normalized || null;
 }
 
+/**
+ * The pluginProperties field of one ledger entity (ledger/20):
+ * the entity's plugin-property map, kept apart from the user-memo
+ * map (properties). Normalized like properties — keys are
+ * trimmed, non-string values dropped — and an empty result
+ * omits the field entirely.
+ */
+export function pluginPropertiesField(
+  value: unknown,
+): { pluginProperties?: PortalProperties } {
+  const map = normalizeProperties(value);
+  return Object.keys(map).length > 0 ? { pluginProperties: map } : {};
+}
+
+/**
+ * The instructionProperties field of one ledger entity
+ * (ledger/20): the user-written layer of the registry, kept
+ * apart from both the user-memo map and the plugin layer.
+ * Normalized and omitted-when-empty exactly like the plugin
+ * layer's field above.
+ */
+export function instructionPropertiesField(
+  value: unknown,
+): { instructionProperties?: PortalProperties } {
+  const map = normalizeProperties(value);
+  return Object.keys(map).length > 0 ? { instructionProperties: map } : {};
+}
+
 export function parseStoredProperties(value: string | null): PortalProperties {
   if (!value) {
     return {};

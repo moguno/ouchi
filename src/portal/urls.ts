@@ -1,4 +1,5 @@
 import type {
+  PortalDevice,
   PortalInterface,
   PortalService,
 } from "./types";
@@ -69,6 +70,99 @@ export function buildSftpUrl(
   const user = service.username?.trim();
   const authority = user ? `${user}@${ip}` : ip;
   return `sftp://${authority}:${service.port}`;
+}
+
+export interface DeviceConnectTargets {
+  sshUrl: string | null;
+  sftpUrl: string | null;
+  webUrl: string | null;
+}
+
+/**
+ * The connect-menu targets for a device itself (the status
+ * cards, the detail popup, the map cards, 2026-12-09), as
+ * opposed to one of its service tiles: SSH/SFTP and the admin
+ * web UI, each gated by the device's own switches.
+ *
+ * SSH/SFTP: an SSH service of the device wins — built against
+ * the given interface, the way the map tiles build theirs.
+ * Otherwise the target is the interface itself: the device's
+ * own SSH info (user / port) refines it when present, and a
+ * bare ssh://<ip>:22 is the floor, so any device with a
+ * reachable interface offers SSH (user decision 2026-12-09:
+ * usable whether or not an SSH service exists) — unless the
+ * device's SSH switch is off.
+ *
+ * Admin web: the registered scheme against the same interface,
+ * on the registered port or the scheme's default.
+ *
+ * Null when every entry is switched off or there is no
+ * interface to aim at, in which case no button is shown.
+ */
+export function buildDeviceConnectUrls(
+  device: Pick<
+    PortalDevice,
+    | "ssh"
+    | "sshEnabled"
+    | "sftpEnabled"
+    | "adminWebEnabled"
+    | "adminWebScheme"
+    | "adminWebPort"
+  >,
+  sshServices: Array<
+    Pick<
+      PortalService,
+      "scheme" | "port" | "topPath" | "serviceUrl" | "username"
+    >
+  >,
+  iface: Pick<PortalInterface, "ip"> | undefined,
+): DeviceConnectTargets | null {
+  if (!iface || !iface.ip.trim()) {
+    return null;
+  }
+  let sshUrl: string | null = null;
+  let sftpUrl: string | null = null;
+  const sshOffered = device.sshEnabled !== false;
+  const sftpOffered = device.sftpEnabled !== false;
+  if (sshOffered || sftpOffered) {
+    for (const service of sshServices) {
+      if (sshOffered && !sshUrl) {
+        sshUrl = buildServiceUrl(service, iface);
+      }
+      if (sftpOffered && !sftpUrl) {
+        sftpUrl = buildSftpUrl(service, iface);
+      }
+      if ((!sshOffered || sshUrl) && (!sftpOffered || sftpUrl)) {
+        break;
+      }
+    }
+    if ((sshOffered && !sshUrl) || (sftpOffered && !sftpUrl)) {
+      const synthesized = {
+        scheme: "ssh" as const,
+        port: device.ssh?.port || 22,
+        topPath: "/",
+        serviceUrl: undefined,
+        username: device.ssh?.user || undefined,
+      };
+      if (sshOffered && !sshUrl) {
+        sshUrl = buildServiceUrl(synthesized, iface);
+      }
+      if (sftpOffered && !sftpUrl) {
+        sftpUrl = buildSftpUrl(synthesized, iface);
+      }
+    }
+  }
+  let webUrl: string | null = null;
+  if (device.adminWebEnabled && device.adminWebScheme) {
+    const port =
+      device.adminWebPort ??
+      (device.adminWebScheme === "https" ? 443 : 80);
+    webUrl = `${device.adminWebScheme}://${iface.ip.trim()}:${port}/`;
+  }
+  if (!sshUrl && !sftpUrl && !webUrl) {
+    return null;
+  }
+  return { sshUrl, sftpUrl, webUrl };
 }
 
 export function buildMonitorUrl(

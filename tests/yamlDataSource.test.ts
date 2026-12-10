@@ -182,6 +182,7 @@ describe("YAML data source", () => {
         運用方針: "架空のサンプル台帳。実在の機器・アドレスは含まれない",
         バックアップ: "週1回、台帳YAMLをエクスポートして保管",
       },
+      pluginProperties: {}, instructionProperties: {},
     });
     expect(data.networks).toHaveLength(6);
     expect(data.devices).toHaveLength(25);
@@ -778,10 +779,10 @@ describe("YAML data source", () => {
     expect(() =>
       ledgerYamlToPortalData(
         sampleYaml.replace(
-          "format: ouchi-ledger/18",
+          "format: ouchi-ledger/21",
           "format: ouchi-ledger/99",
         ),
       ),
-    ).toThrow(/formatは「ouchi-ledger\/18」/);
+    ).toThrow(/formatは「ouchi-ledger\/21」/);
   });
 });

@@ -1,1 +1,1 @@
-{"description":"pochi.local — ouchi.local に同梱する簡易監視プログラム（Exporter→SSH→ping の順序フォールバック収集と静的ページ）","engines":{"node":">=22"},"license":"Apache-2.0","name":"pochi-local","private":true,"scripts":{"start":"node src/main.js","test":"node --test"},"type":"module","version":"0.2.0"}
+{"description":"pochi.local — ouchi.local に同梱する簡易監視プログラム（SSH→ping の順序フォールバック収集と静的ページ）","engines":{"node":">=22"},"license":"Apache-2.0","name":"pochi-local","private":true,"scripts":{"start":"node src/main.js","test":"node --test"},"type":"module","version":"0.2.0"}

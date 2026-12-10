@@ -5,6 +5,7 @@ import { sortNetworksForDisplay } from "./networkOrder";
 import { deviceName, serviceName } from "./portalPresentation";
 import { buildRdpFile, buildSftpUrl, downloadRdpFile } from "./urls";
 import { SshConnectMenuButton } from "./SshConnectMenu";
+import { PluginActionMenuButton } from "./PluginActionMenu";
 import type { PortalDataV2, PortalService } from "./types";
 
 interface LauncherViewProps {
@@ -154,60 +155,70 @@ export function LauncherView({
                       <span className="ouchi-launcher-url">{targetLabel}</span>
                     </>
                   );
+                  // SSH tiles open the SSH/SFTP chooser; SFTP
+                  // shares the same connection.
+                  const sftpUrl =
+                    service.scheme === "ssh" && iface
+                      ? buildSftpUrl(service, iface)
+                      : null;
+                  let tileNode;
                   if (demoMode) {
-                    return (
+                    tileNode = (
                       <button
                         className="ouchi-launcher-tile"
-                        key={service.id}
                         onClick={onDemoServiceClick}
                         type="button"
                       >
                         {content}
                       </button>
                     );
-                  }
-                  if (rdpFile) {
-                    return (
+                  } else if (rdpFile) {
+                    tileNode = (
                       <button
                         className="ouchi-launcher-tile"
-                        key={service.id}
                         onClick={() => downloadRdpFile(rdpFile)}
                         type="button"
                       >
                         {content}
                       </button>
                     );
-                  }
-                  if (service.scheme === "ssh") {
-                    // SSH tiles open the SSH/SFTP chooser; SFTP
-                    // shares the same connection.
-                    const sftpUrl = iface
-                      ? buildSftpUrl(service, iface)
-                      : null;
-                    if (sftpUrl) {
-                      return (
-                        <SshConnectMenuButton
-                          key={service.id}
-                          menuAlign="left"
-                          sftpUrl={sftpUrl}
-                          sshUrl={url}
-                          triggerClassName="ouchi-launcher-tile"
-                        >
-                          {content}
-                        </SshConnectMenuButton>
-                      );
-                    }
+                  } else if (service.scheme === "ssh" && sftpUrl) {
+                    tileNode = (
+                      <SshConnectMenuButton
+                        menuAlign="left"
+                        sftpUrl={sftpUrl}
+                        sshUrl={url}
+                        triggerClassName="ouchi-launcher-tile"
+                      >
+                        {content}
+                      </SshConnectMenuButton>
+                    );
+                  } else {
+                    tileNode = (
+                      <a
+                        className="ouchi-launcher-tile"
+                        href={url}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        {content}
+                      </a>
+                    );
                   }
                   return (
-                    <a
-                      className="ouchi-launcher-tile"
-                      href={url}
+                    <span
+                      className="ouchi-launcher-tile-wrap"
                       key={service.id}
-                      rel="noreferrer"
-                      target="_blank"
                     >
-                      {content}
-                    </a>
+                      {tileNode}
+                      <PluginActionMenuButton
+                        label={`${name}へのプラグインアクション`}
+                        target={{
+                          type: "service",
+                          serviceId: Number(service.id),
+                        }}
+                      />
+                    </span>
                   );
                 })}
               </div>

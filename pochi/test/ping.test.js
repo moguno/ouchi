@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parsePingLoss, levelForPingLoss, runPing } from "../src/ping.js";
+import { parsePingLoss, runPing } from "../src/ping.js";
 
 test("parsePingLoss: iputils 形式からロス率を取る", () => {
   assert.equal(
@@ -12,12 +12,6 @@ test("parsePingLoss: iputils 形式からロス率を取る", () => {
     100,
   );
   assert.equal(parsePingLoss("関係ない出力"), null);
-});
-
-test("levelForPingLoss: 全損 err、一部 warning、無損 healthy", () => {
-  assert.equal(levelForPingLoss(0), "healthy");
-  assert.equal(levelForPingLoss(33.3), "warning");
-  assert.equal(levelForPingLoss(100), "err");
 });
 
 test("runPing: 権限エラーは unavailable（対象のせいにしない）", async () => {

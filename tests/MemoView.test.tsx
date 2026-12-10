@@ -339,4 +339,54 @@ describe("MemoView project scoping", () => {
     expect(titles).not.toContain("実家のおうち");
     expect(titles).not.toContain("実家LAN");
   });
+
+  describe("レジストリ", () => {
+    const systemData: PortalDataV2 = {
+      version: 2,
+      networks: [],
+      devices: [
+        {
+          id: "d1",
+          name: "basalt-db",
+          petname: "DB1",
+          category: "physical",
+          properties: { 役割: "プライマリ" },
+          pluginProperties: { owner_plugin: "docker-dock" },
+        },
+      ],
+      interfaces: [],
+      relationNames: [],
+      relations: [],
+      services: [],
+      settings: { domain: "ouchi.local", title: "テスト" },
+    };
+
+    it("レジストリは印付き・読み取り専用で、削除ボタンも出ない", () => {
+      const { container } = render(
+        <MemoView data={systemData} onSaveMemo={async () => true} />,
+      );
+      const keyRow = keyItem(container, "owner_plugin");
+      expect(keyRow.querySelector(".ouchi-memo-regdot")).toBeTruthy();
+      fireEvent.click(keyRow);
+      const textarea = screen.getByLabelText(
+        "owner_pluginの値",
+      ) as HTMLTextAreaElement;
+      expect(textarea.value).toBe("docker-dock");
+      expect(textarea.readOnly).toBe(true);
+      expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "このキーを削除" }),
+      ).toBeNull();
+    });
+
+    it("ユーザーメモには削除ボタンが出る", () => {
+      const { container } = render(
+        <MemoView data={systemData} onSaveMemo={async () => true} />,
+      );
+      fireEvent.click(keyItem(container, "役割"));
+      expect(
+        screen.getByRole("button", { name: "このキーを削除" }),
+      ).toBeTruthy();
+    });
+  });
 });

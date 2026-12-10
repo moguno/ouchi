@@ -1,0 +1,109 @@
+/* The plugin action menu (v2 grouped form): opened from device,
+   interface and service surfaces, it lists the applicable actions
+   grouped under their plugin's name — the name is a heading, not
+   a clickable item. Rendered in a portal with fixed positioning
+   like the connect menu (cards clip overflow, and the z-index
+   must clear the modal backdrops). */
+.ouchi-plugin-action-menu {
+  position: fixed;
+  z-index: 1300;
+  min-width: 168px;
+  max-width: 280px;
+  background: #fff;
+  border: 1px solid #e2e7ec;
+  border-radius: 11px;
+  box-shadow: 0 14px 34px rgba(31, 48, 62, 0.2);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+}
+
+.ouchi-plugin-action-heading {
+  padding: 7px 10px 3px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #7a8794;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ouchi-plugin-action-group + .ouchi-plugin-action-group {
+  border-top: 1px solid #eef1f4;
+  margin-top: 4px;
+  padding-top: 2px;
+}
+
+.ouchi-plugin-action-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: none;
+  background: none;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #20252c;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ouchi-plugin-action-menu button:hover {
+  background: #eef4fb;
+}
+
+/* The service tile's menu trigger: a small hamburger pinned to
+   the tile's top-left corner, clear of the centered icon. */
+.ouchi-plugin-action-trigger--hamburger {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 4;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+}
+
+/* The compact trigger, matching the connect button's footprint. */
+.ouchi-plugin-action-trigger {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  border: 1px solid #d5dce3;
+  border-radius: 7px;
+  color: #55606a;
+  cursor: pointer;
+}
+
+.ouchi-plugin-action-trigger:hover {
+  background: #eef4fb;
+}
+
+/* The management-interface trigger carries its name instead of
+   the bolt, so it cannot be mistaken for the interface trigger
+   beside it. */
+.ouchi-plugin-action-trigger--text {
+  width: auto;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* A health-check line in the status detail popup, with its
+   interface action triggers at the right edge. */
+.ouchi-status-reach-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ouchi-status-reach-row .ouchi-status-reach-line {
+  flex: 1;
+}

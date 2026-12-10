@@ -251,6 +251,16 @@
   font-weight: normal;
 }
 
+.ouchi-memo-regdot {
+  flex: none;
+  font-size: 9px;
+  background: #555;
+  color: #fff;
+  border-radius: 3px;
+  padding: 0 4px;
+  font-weight: normal;
+}
+
 .ouchi-memo-keys-empty {
   color: #999;
   font-size: 12px;

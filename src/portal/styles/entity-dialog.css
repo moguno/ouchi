@@ -95,6 +95,19 @@
   cursor: pointer;
 }
 
+/* Connect-menu groups in the device dialog (2026-12-09): the
+   checkbox is the group's heading and its settings nest under
+   it, disabled while the entry is switched off. */
+.ouchi-connect-group {
+  border-top: 1px solid #eef1f6;
+  padding: 12px 0 2px;
+  margin-top: 12px;
+}
+
+.ouchi-connect-group-fields {
+  margin: 10px 0 4px 24px;
+}
+
 .ouchi-checkbox-field input {
   width: 17px;
   height: 17px;
@@ -124,6 +137,49 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.ouchi-field-wide {
+  grid-column: 1 / -1;
+}
+
+/* The add button in a form section's header: compact, and it
+   keeps its width (and its single line) however long the
+   section's hint text runs. */
+.ouchi-form-section > header .ouchi-secondary-button--compact {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* Scheme + port as one grouped attribute (admin web URL). */
+.ouchi-field-pair {
+  display: flex;
+  gap: 8px;
+}
+
+.ouchi-field-pair select {
+  flex: 0 0 104px;
+}
+
+.ouchi-field-pair input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ouchi-connect-group-title {
+  display: block;
+  color: #34434e;
+  font-size: 11px;
+  margin-bottom: 8px;
+}
+
+.ouchi-connect-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
 }
 
 .ouchi-form-note {
