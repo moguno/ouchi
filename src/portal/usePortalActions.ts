@@ -269,7 +269,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
             name: network.name,
             cidr: network.cidr || null,
             accent: network.accent,
-            note: network.note || null,
+            description: network.description || null,
             properties: network.properties ?? {},
             instructionProperties: network.instructionProperties ?? {},
             dhcpRanges: network.dhcpRanges ?? [],
@@ -481,7 +481,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
             name: network.name,
             cidr: network.cidr || null,
             accent: network.accent,
-            note: network.note || null,
+            description: network.description || null,
             properties,
           });
         } else if (kind === "project" && id !== "settings") {

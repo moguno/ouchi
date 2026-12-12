@@ -1,0 +1,478 @@
+// 3-pane management screen (2026-12-11): pick in the
+// middle, edit on the right, add/delete in the middle,
+// immediate save with revert on validation errors.
+
+import {
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { PortalDataV2 } from "../src/portal/types";
+
+const api = vi.hoisted(() => ({
+  createDevice: vi.fn(),
+  createInterface: vi.fn(),
+  createNetwork: vi.fn(),
+  createRelation: vi.fn(),
+  createRelationName: vi.fn(),
+  createService: vi.fn(),
+  deleteDevice: vi.fn(),
+  deleteInterface: vi.fn(),
+  deleteNetwork: vi.fn(),
+  deleteRelation: vi.fn(),
+  deleteRelationName: vi.fn(),
+  deleteService: vi.fn(),
+  connectPlugin: vi.fn(),
+  fetchPlugins: vi.fn(),
+  firePluginAction: vi.fn(),
+  registerPlugin: vi.fn(),
+  unregisterPlugin: vi.fn(),
+  updateDevice: vi.fn(),
+  updateInterface: vi.fn(),
+  updateNetwork: vi.fn(),
+  updateRelation: vi.fn(),
+  updateRelationName: vi.fn(),
+  updateService: vi.fn(),
+}));
+
+vi.mock("../src/portal/apiClient", async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import("../src/portal/apiClient")>();
+  return { ...original, ...api };
+});
+
+import { Manage3Pane } from "../src/portal/manage3/Manage3Pane";
+
+const data: PortalDataV2 = {
+  version: 2,
+  networks: [
+    {
+      id: "1",
+      name: "おうちLAN",
+      cidr: "192.168.0.0/24",
+      accent: "#6259d8",
+      dhcpRanges: [{ start: "192.168.0.100", end: "192.168.0.200" }],
+    },
+  ],
+  devices: [
+    {
+      id: "1",
+      name: "nanopi-r2s",
+      petname: "NanoPi-R2S",
+      category: "physical",
+      sortOrder: 10,
+      managementInterfaceId: "1",
+      instructionProperties: { "pochi.log.files": "/var/log/messages" },
+    },
+    { id: "2", name: "sandbox", category: "vm", sortOrder: 20 },
+  ],
+  interfaces: [
+    {
+      id: "1",
+      deviceId: "1",
+      name: "eth0",
+      networkId: "1",
+      ip: "192.168.0.19",
+    },
+    { id: "2", deviceId: "2", name: "eth0", networkId: "1", ip: "192.168.0.32" },
+  ],
+  relationNames: [
+    {
+      id: "1",
+      name: "接続",
+      color: "#6259d8",
+      lineStart: "none",
+      lineEnd: "arrow",
+      relationCount: 0,
+    },
+  ],
+  relations: [],
+  services: [
+    {
+      id: "1",
+      interfaceId: "1",
+      petname: "Gitea",
+      scheme: "http",
+      port: 3000,
+      protocol: "tcp",
+      topPath: "/",
+      monitorPath: "/",
+      iconKey: null,
+    },
+  ],
+};
+
+function renderPane(
+  reload = vi.fn().mockResolvedValue(undefined),
+  extra: Partial<React.ComponentProps<typeof Manage3Pane>> = {},
+) {
+  render(
+    <Manage3Pane
+      activeProjectId={1}
+      apiBaseUrl=""
+      data={data}
+      onReloadData={reload}
+      {...extra}
+    />,
+  );
+  return reload;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.fetchPlugins.mockResolvedValue([
+    {
+      id: 2,
+      port: 8091,
+      name: "pochi.local",
+      description: "収集役",
+      icon: null,
+      settingsPort: 8091,
+      settingsPath: "/",
+      actions: [],
+      createdAt: 0,
+      lastOkAt: null,
+      lastAttemptAt: null,
+    },
+  ]);
+});
+
+describe("Manage3Pane", () => {
+  it("applies an external interface selection and expands its device", async () => {
+    renderPane(vi.fn().mockResolvedValue(undefined), {
+      externalSelection: { kind: "interface", id: "2" },
+    });
+    // sandbox is expanded without a click, eth0 selected: the
+    // right pane shows the interface properties.
+    expect(await screen.findByText("192.168.0.32")).toBeTruthy();
+    const name = screen.getByLabelText("名前") as HTMLInputElement;
+    expect(name.value).toBe("eth0");
+  });
+
+  it("expands a device to its interfaces and edits properties on the right", async () => {
+    const reload = renderPane();
+    fireEvent.click(screen.getAllByLabelText("展開する")[0]);
+    expect(screen.getByText("192.168.0.19")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    const hostname = screen.getByLabelText("ホスト名") as HTMLInputElement;
+    expect(hostname.value).toBe("nanopi-r2s");
+    // The pochi category renders the instruction key typed.
+    expect(screen.getByText("pochi")).toBeTruthy();
+    expect(screen.getByText("ログファイル指定")).toBeTruthy();
+
+    api.updateDevice.mockResolvedValue({});
+    fireEvent.change(hostname, { target: { value: "nanopi2" } });
+    fireEvent.blur(hostname);
+    await waitFor(() => expect(api.updateDevice).toHaveBeenCalled());
+    const input = api.updateDevice.mock.calls[0][2];
+    expect(input.hostname).toBe("nanopi2");
+    // Untouched registry keys ride along.
+    expect(input.instructionProperties).toEqual({
+      "pochi.log.files": "/var/log/messages",
+    });
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it("reverts the editor and shows the reason on a validation error", async () => {
+    renderPane();
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    const hostname = screen.getByLabelText("ホスト名") as HTMLInputElement;
+    const { PortalApiError } = await import("../src/portal/apiClient");
+    api.updateDevice.mockRejectedValue(
+      new PortalApiError("入力内容を確認してください", 400, [
+        { path: "hostname", message: "ホスト名が重複しています" },
+      ]),
+    );
+    fireEvent.change(hostname, { target: { value: "sandbox" } });
+    fireEvent.blur(hostname);
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain(
+        "ホスト名が重複しています",
+      ),
+    );
+    expect(hostname.value).toBe("nanopi-r2s");
+  });
+
+  it("creates a device with defaults, selects it, and focuses Hostname", async () => {
+    renderPane();
+    api.createDevice.mockResolvedValue({ id: 3 });
+    fireEvent.click(screen.getByText("＋ 新規デバイス"));
+    await waitFor(() => expect(api.createDevice).toHaveBeenCalled());
+    expect(api.createDevice.mock.calls[0][1]).toMatchObject({
+      hostname: "new-device",
+      category: "physical",
+      projectId: 1,
+    });
+  });
+
+  it("deletes through the confirm message box", async () => {
+    renderPane();
+    api.deleteService.mockResolvedValue({});
+    fireEvent.click(screen.getByRole("tab", { name: "サービス" }));
+    fireEvent.click(screen.getByLabelText("Giteaを削除"));
+    fireEvent.click(screen.getByText("削除する"));
+    await waitFor(() =>
+      expect(api.deleteService).toHaveBeenCalledWith("", "1"),
+    );
+  });
+
+  it("shows interface properties with a network dropdown", () => {
+    renderPane();
+    fireEvent.click(screen.getAllByLabelText("展開する")[0]);
+    fireEvent.click(screen.getByText("eth0"));
+    expect(
+      (screen.getByLabelText("IPアドレス") as HTMLInputElement).value,
+    ).toBe("192.168.0.19");
+    const network = screen.getByLabelText("ネットワーク") as HTMLSelectElement;
+    expect(network.value).toBe("1");
+  });
+
+  it("shows the plugin own UI on the plugin tab", async () => {
+    api.connectPlugin.mockResolvedValue(undefined);
+    renderPane();
+    fireEvent.click(screen.getByRole("tab", { name: "プラグイン" }));
+    await waitFor(() =>
+      expect(screen.getByText("pochi.local")).toBeTruthy(),
+    );
+    expect(screen.getByText("設定画面を開く")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "接続イベントを送る" }),
+    );
+    await waitFor(() =>
+      expect(api.connectPlugin).toHaveBeenCalledWith(2),
+    );
+  });
+
+  it("nests relations under their relation name and adds under it", async () => {
+    renderPane();
+    api.createRelation.mockResolvedValue({ id: 9 });
+    fireEvent.click(screen.getByRole("tab", { name: "関係" }));
+    // The relation name is the parent row; expand it.
+    fireEvent.click(screen.getByLabelText("展開する"));
+    fireEvent.click(screen.getByText("＋ 関係を追加"));
+    await waitFor(() => expect(api.createRelation).toHaveBeenCalled());
+    expect(api.createRelation.mock.calls[0][1]).toMatchObject({
+      relationName: "接続",
+      fromInterfaceId: 1,
+      toInterfaceId: 2,
+    });
+  });
+
+  it("reorders devices with Alt+arrow keys", async () => {
+    renderPane();
+    api.updateDevice.mockResolvedValue({});
+    const row = screen.getByText("NanoPi-R2S");
+    fireEvent.click(row);
+    fireEvent.keyDown(row, { key: "ArrowDown", altKey: true });
+    await waitFor(() =>
+      expect(api.updateDevice).toHaveBeenCalledTimes(2),
+    );
+    const calls = api.updateDevice.mock.calls.map(
+      (call) => [call[1], call[2].sortOrder] as const,
+    );
+    expect(calls).toContainEqual(["2", 10]);
+    expect(calls).toContainEqual(["1", 20]);
+  });
+
+  it("reorders devices by drag and drop", async () => {
+    renderPane();
+    api.updateDevice.mockResolvedValue({});
+    const source = screen
+      .getByText("sandbox")
+      .closest(".ouchi-m3-item") as HTMLElement;
+    const dataTransfer = {
+      effectAllowed: "",
+      setData: vi.fn(),
+    };
+    fireEvent.dragStart(source, { dataTransfer });
+    expect(dataTransfer.setData).toHaveBeenCalled();
+    const target = screen
+      .getByText("NanoPi-R2S")
+      .closest(".ouchi-m3-item") as HTMLElement;
+    // clientY above the (zero-height) row midpoint = drop before.
+    fireEvent.dragOver(target, { dataTransfer, clientY: -1 });
+    const freshTarget = screen
+      .getByText("NanoPi-R2S")
+      .closest(".ouchi-m3-item") as HTMLElement;
+    const dropEvent = createEvent.drop(freshTarget, { dataTransfer });
+    Object.defineProperty(dropEvent, "clientY", { value: -1 });
+    fireEvent(freshTarget, dropEvent);
+    await waitFor(() =>
+      expect(api.updateDevice).toHaveBeenCalledTimes(2),
+    );
+    const calls = api.updateDevice.mock.calls.map(
+      (call) => [call[1], call[2].sortOrder] as const,
+    );
+    expect(calls).toContainEqual(["2", 10]);
+    expect(calls).toContainEqual(["1", 20]);
+  });
+
+  it("edits the service icon from the property grid", async () => {
+    api.updateService.mockResolvedValue(undefined);
+    renderPane();
+    fireEvent.click(screen.getByRole("tab", { name: "サービス" }));
+    fireEvent.click(screen.getByText("Gitea"));
+    fireEvent.click(screen.getByRole("button", { name: "Icon" }));
+    const iconInput = await screen.findByPlaceholderText(/mdi:server/);
+    fireEvent.change(iconInput, { target: { value: "mdi:git" } });
+    fireEvent.click(screen.getByRole("button", { name: "決定" }));
+    await waitFor(
+      () =>
+        expect(api.updateService).toHaveBeenCalledWith(
+          "",
+          "1",
+          expect.objectContaining({ iconKey: "iconify:mdi:git" }),
+        ),
+      { timeout: 3000 },
+    );
+  });
+
+  it("edits title and status timeout on the settings tab", async () => {
+    const onSavePortalTitle = vi.fn().mockResolvedValue(undefined);
+    const onSaveStatusTimeout = vi.fn().mockResolvedValue(undefined);
+    renderPane(vi.fn().mockResolvedValue(undefined), {
+      portalTitle: "おうちラボ",
+      onSavePortalTitle,
+      onSaveStatusTimeout,
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "共通設定" }));
+    const title = screen.getByDisplayValue("おうちラボ");
+    fireEvent.change(title, { target: { value: "新しいタイトル" } });
+    fireEvent.blur(title);
+    await waitFor(() =>
+      expect(onSavePortalTitle).toHaveBeenCalledWith("新しいタイトル"),
+    );
+    const timeout = screen.getByDisplayValue("300");
+    fireEvent.change(timeout, { target: { value: "600" } });
+    fireEvent.blur(timeout);
+    await waitFor(() =>
+      expect(onSaveStatusTimeout).toHaveBeenCalledWith(600),
+    );
+  });
+
+  it("shows deletion impact and blocks dependent interfaces", async () => {
+    renderPane();
+    fireEvent.click(
+      screen.getByLabelText("NanoPi-R2Sを削除"),
+    );
+    expect(screen.getByText("削除できません")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "I/F 1・サービス 1 が紐づくため削除できません",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    fireEvent.click(screen.getAllByLabelText("展開する")[0]);
+    fireEvent.click(screen.getByLabelText("eth0を削除"));
+    expect(
+      screen.getByText("サービス 1 が紐づくため削除できません"),
+    ).toBeTruthy();
+    expect(screen.getByText("削除できません")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "削除する" }),
+    ).toBeNull();
+  });
+
+  it("shows export without renumber on the utility tab", async () => {
+    const onExportLedger = vi.fn();
+    const onRenumberDisplayOrder = vi.fn();
+    renderPane(vi.fn().mockResolvedValue(undefined), {
+      utility: {
+        onApplyImport: vi.fn(),
+        onExportLedger,
+        onRenumberDisplayOrder,
+        onSelectImportFile: vi.fn(),
+        transferBusy: false,
+      },
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "ユーティリティ" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "YAMLをエクスポート" }),
+    );
+    expect(onExportLedger).toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "表示順を振りなおす" }),
+    ).toBeNull();
+    expect(onRenumberDisplayOrder).not.toHaveBeenCalled();
+  });
+
+  it("renders plugin-declared properties and suppresses the legacy rows", async () => {
+    api.fetchPlugins.mockResolvedValue([
+      {
+        id: 2,
+        port: 8091,
+        name: "pochi",
+        displayName: "pochi.local",
+        description: "収集役",
+        icon: null,
+        settingsPort: 8091,
+        settingsPath: "/",
+        actions: [],
+        propertySchema: {
+          devices: [
+            {
+              name: "log.files",
+              displayName: "ログファイル",
+              type: "array",
+              placeholder: "/var/log/...",
+              description: "ログとして宣言するファイル",
+            },
+            {
+              name: "watch.enabled",
+              displayName: "監視する",
+              type: "boolean",
+              default: true,
+            },
+          ],
+        },
+        createdAt: 0,
+        lastOkAt: null,
+        lastAttemptAt: null,
+      },
+    ]);
+    renderPane();
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    await waitFor(() =>
+      expect(screen.getByText("pochi.local")).toBeTruthy(),
+    );
+    expect(screen.getByText("ログファイル")).toBeTruthy();
+    // The declared key suppresses its hardcoded twin; the
+    // undeclared file.files legacy row remains.
+    expect(screen.queryByText("ログファイル指定")).toBeNull();
+    expect(screen.getByText("ファイル指定")).toBeTruthy();
+    // Unset boolean shows the （既定） choice.
+    const watch = screen.getByLabelText("監視する") as HTMLSelectElement;
+    expect(watch.value).toBe("");
+    api.updateDevice.mockResolvedValue({});
+    fireEvent.change(watch, { target: { value: "false" } });
+    await waitFor(() => expect(api.updateDevice).toHaveBeenCalled());
+    expect(api.updateDevice.mock.calls[0][2].instructionProperties).toEqual({
+      "pochi.log.files": "/var/log/messages",
+      "pochi.watch.enabled": "0",
+    });
+  });
+
+  it("edits a relation name on the right", async () => {
+    renderPane();
+    api.updateRelationName.mockResolvedValue({});
+    fireEvent.click(screen.getByRole("tab", { name: "関係" }));
+    fireEvent.click(screen.getByText("接続"));
+    const name = screen.getByLabelText("名前") as HTMLInputElement;
+    expect(name.value).toBe("接続");
+    expect(screen.getByText("終点の形")).toBeTruthy();
+    fireEvent.change(name, { target: { value: "リンク" } });
+    fireEvent.blur(name);
+    await waitFor(() =>
+      expect(api.updateRelationName).toHaveBeenCalled(),
+    );
+    expect(api.updateRelationName.mock.calls[0][2]).toMatchObject({
+      name: "リンク",
+      color: "#6259d8",
+    });
+  });
+});
+

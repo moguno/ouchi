@@ -20,7 +20,7 @@ interface SshConnectMenuButtonProps {
 
 /**
  * The SSH/SFTP chooser for SSH services. SFTP shares the SSH
- * connection (same host, port and username), so an SSH tile does not
+ * connection (same host, port and sshUsername), so an SSH tile does not
  * navigate directly: it opens a small menu with one item per line —
  * SSH and SFTP — and the picked item opens its URL. The menu is
  * portaled to the body with fixed positioning because device cards

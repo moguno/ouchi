@@ -50,7 +50,7 @@ function serviceLine(service: PortalApiService): string {
     );
   }
   if (service.scheme === "rdp") {
-    const user = service.username ? `, username=${service.username}` : "";
+    const user = service.sshUsername ? `, sshUsername=${service.sshUsername}` : "";
     return (
       `${service.petname} (id=${service.id}, ` +
       `rdp:${service.port}${user}, ` +
@@ -95,16 +95,11 @@ function relationLine(
   );
   const fromLabel = relation.fromLabel || relation.relationName;
   const toLabel = relation.toLabel || relation.relationName;
-  const port =
-    relation.port !== null && relation.protocol !== null
-      ? `port=${relation.port}/${relation.protocol}, `
-      : "";
   return (
     `${from} --[${fromLabel}]--> ` +
     `${to} ` +
     `[relationName=${relation.relationName}, color=${relation.color}, ` +
     `fromLabel=${fromLabel}, toLabel=${toLabel}, ` +
-    port +
     `properties=${JSON.stringify(relation.properties ?? {})}, ` +
     `id=${relation.id}]`
   );

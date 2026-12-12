@@ -68,7 +68,7 @@ export interface PortalNetwork {
   name: string;
   cidr?: string;
   accent: string;
-  note?: string;
+  description?: string;
   properties?: PortalProperties;
   pluginProperties?: PortalProperties;
   instructionProperties?: PortalProperties;
@@ -97,7 +97,7 @@ export interface PortalDevice {
   sortOrder?: number;
   category: PortalDeviceCategory;
   meterEnabled?: boolean;
-  note?: string;
+  description?: string;
   ssh?: PortalSshInfo;
   /** Connect-menu switches (absent = SSH/SFTP on, admin web off). */
   sshEnabled?: boolean;
@@ -112,11 +112,36 @@ export interface PortalDevice {
   managementInterfaceId?: string | null;
 }
 
+/** What sort of interface this is (migration 041). */
+export type PortalInterfaceKind =
+  | "physical"
+  | "logical"
+  | "bridge"
+  | "lag"
+  | "wireguard"
+  | "vlan"
+  | "tailscale"
+  | "vpn"
+  | "internet";
+
+export const PORTAL_INTERFACE_KINDS: PortalInterfaceKind[] = [
+  "physical",
+  "logical",
+  "bridge",
+  "lag",
+  "wireguard",
+  "vlan",
+  "tailscale",
+  "vpn",
+  "internet",
+];
+
 export interface PortalInterface {
   projectId?: string;
   id: string;
   deviceId: string;
   name: string;
+  kind?: PortalInterfaceKind;
   networkId: string | null;
   ip: string;
   mac?: string;
@@ -157,8 +182,6 @@ export interface PortalRelation {
   toServiceId: string | null;
   fromLabel: string;
   toLabel: string;
-  port: number | null;
-  protocol: PortalServiceProtocol | null;
   properties?: PortalProperties;
   pluginProperties?: PortalProperties;
   instructionProperties?: PortalProperties;
@@ -183,7 +206,7 @@ export interface PortalService {
   topPath: string;
   monitorPath: string;
   serviceUrl?: string;
-  username?: string;
+  sshUsername?: string;
   monitorEnabled?: boolean;
   iconKey: PortalIconReference | null;
   url?: string | null;
@@ -285,7 +308,7 @@ export interface PortalApiNetwork {
   name: string;
   cidr: string | null;
   accent: string;
-  note: string | null;
+  description: string | null;
   properties: PortalProperties;
   pluginProperties: PortalProperties;
   instructionProperties: PortalProperties;
@@ -298,6 +321,7 @@ export interface PortalApiInterface {
   projectId: number;
   deviceId: number;
   name: string;
+  kind: PortalInterfaceKind;
   networkId: number | null;
   ip: string | null;
   mac: string | null;
@@ -334,7 +358,7 @@ export interface PortalApiDevice {
   adminWebScheme: "http" | "https" | null;
   adminWebPort: number | null;
   meterEnabled: boolean;
-  note: string | null;
+  description: string | null;
   sortOrder: number;
   /** Information-retrieval interface: the device interface whose
    * IP address an external checker pulls this device's metrics
@@ -372,8 +396,6 @@ export interface PortalApiRelation {
   toServiceName: string | null;
   fromLabel: string;
   toLabel: string;
-  port: number | null;
-  protocol: PortalServiceProtocol | null;
   properties: PortalProperties;
   pluginProperties: PortalProperties;
   instructionProperties: PortalProperties;
@@ -397,7 +419,7 @@ export interface PortalApiService {
   topPath: string | null;
   monitorPath: string | null;
   serviceUrl: string | null;
-  username: string | null;
+  sshUsername: string | null;
   iconKey: PortalIconReference | null;
   monitorEnabled: boolean;
   sortOrder: number;
@@ -436,7 +458,7 @@ export interface PortalNetworkInput {
   name: string;
   cidr?: string | null;
   accent: string;
-  note?: string | null;
+  description?: string | null;
   properties?: PortalProperties;
   instructionProperties?: PortalProperties;
   dhcpRanges?: PortalDhcpRange[];
@@ -459,7 +481,7 @@ export interface PortalDeviceInput {
   adminWebScheme?: "http" | "https" | null;
   adminWebPort?: number | null;
   meterEnabled: boolean;
-  note?: string | null;
+  description?: string | null;
   sortOrder?: number;
   managementInterfaceId?: number | null;
 }
@@ -468,6 +490,7 @@ export interface PortalInterfaceInput {
   projectId?: number;
   deviceId: number;
   name: string;
+  kind?: PortalInterfaceKind;
   networkId: number | null;
   ip?: string | null;
   mac?: string | null;
@@ -485,8 +508,6 @@ export interface PortalRelationInput {
   toServiceId?: number | null;
   fromLabel?: string;
   toLabel?: string;
-  port?: number | null;
-  protocol?: PortalServiceProtocol | null;
   properties?: PortalProperties;
   instructionProperties?: PortalProperties;
 }
@@ -513,7 +534,7 @@ export interface PortalServiceInput {
   topPath?: string | null;
   monitorPath?: string | null;
   serviceUrl?: string | null;
-  username?: string | null;
+  sshUsername?: string | null;
   monitorEnabled?: boolean;
   iconKey?: PortalIconReference | null;
   sortOrder?: number;

@@ -17,7 +17,7 @@ INSERT INTO networks (id, name, cidr, accent, sort_order) VALUES
   (3, 'OCIネットワーク', '192.168.253.0/24', '#d69132', 30);
 
 INSERT INTO devices
-  (id, hostname, petname, category, meter_enabled, note, sort_order)
+  (id, hostname, petname, category, meter_enabled, description, sort_order)
 VALUES
   (1,  'nanopi-r2s', '門番',       'physical', 1, 'NanoPi R2S', 10),
   (2,  'acemagic',   '親機壱',     'physical', 1, 'proxmox1', 20),

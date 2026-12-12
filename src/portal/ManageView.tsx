@@ -1,25 +1,14 @@
 import "./styles/manage-simple.css";
-import {
-  useEffect,
-  useState,
-  type ChangeEvent,
-  type FormEvent,
-} from "react";
-import type { PortalDataV2, PortalRelationName } from "./types";
+import { useState, type ChangeEvent } from "react";
+import type { PortalDataV2 } from "./types";
 import { PortalApiError } from "./apiClient";
-import { validateSettingsTitle } from "./validation";
-import type { EntityKind, ManageTab } from "./managementTypes";
-import { CommonSettingsTab } from "./CommonSettingsTab";
-import { MonitoringTab } from "./MonitoringTab";
-import { PluginsTab } from "./PluginsTab";
-import { DevicesTab } from "./DevicesTab";
-import { NetworksTab } from "./NetworksTab";
-import { RelationsTab } from "./RelationsTab";
-import { ServicesTab } from "./ServicesTab";
-import { UtilityTab, type LedgerImportFile } from "./UtilityTab";
+import type { ManageSelection, ManageTab } from "./managementTypes";
+import type { LedgerImportFile } from "./UtilityTab";
+import { Manage3Pane } from "./manage3/Manage3Pane";
 
 interface ManageViewProps {
   activeTab: ManageTab;
+  externalSelection?: ManageSelection;
   activeProjectId?: number | null;
   data: PortalDataV2;
   portalTitle?: string;
@@ -30,31 +19,15 @@ interface ManageViewProps {
   onExportLedger: () => Promise<string>;
   onImportLedger: (yaml: string) => Promise<string>;
   onTabChange: (tab: ManageTab) => void;
-  onAdd: (kind: EntityKind) => void;
-  onEdit: (kind: EntityKind, id: string) => void;
-  onDelete: (kind: EntityKind, id: string) => void;
   onRenumberDisplayOrder: (step: number) => void;
-  onAddRelation: () => void;
-  onEditRelation: (id: string) => void;
-  onDeleteRelation: (id: string) => void;
-  onDeleteRelationName: (id: string) => void;
-  onSaveRelationName: (relationName: PortalRelationName) => Promise<boolean>;
   savingDisabled?: boolean;
+  apiBaseUrl?: string;
+  onReloadData: () => Promise<void>;
 }
-
-const TAB_LABELS: Record<ManageTab, string> = {
-  networks: "ネットワーク",
-  devices: "デバイス",
-  services: "サービス",
-  relations: "関係",
-  settings: "共通設定",
-  monitoring: "監視",
-  plugins: "プラグイン",
-  utility: "ユーティリティ",
-};
 
 export function ManageView({
   activeTab,
+  externalSelection,
   activeProjectId,
   data,
   portalTitle,
@@ -65,87 +38,15 @@ export function ManageView({
   onExportLedger,
   onImportLedger,
   onTabChange,
-  onAdd,
-  onEdit,
-  onDelete,
   onRenumberDisplayOrder,
-  onAddRelation,
-  onEditRelation,
-  onDeleteRelation,
-  onDeleteRelationName,
-  onSaveRelationName,
   savingDisabled = false,
+  apiBaseUrl = "",
+  onReloadData,
 }: ManageViewProps) {
-  const [titleDraft, setTitleDraft] = useState(portalTitle ?? "");
   const [importFile, setImportFile] = useState<LedgerImportFile>();
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferNotice, setTransferNotice] = useState<string>();
   const [transferError, setTransferError] = useState<string>();
-  const [titleSaving, setTitleSaving] = useState(false);
-  const [titleError, setTitleError] = useState<string>();
-  const statusTimeoutSeconds = data.settings?.statusTimeoutSeconds ?? 300;
-  const [statusTimeoutDraft, setStatusTimeoutDraft] = useState(
-    String(statusTimeoutSeconds),
-  );
-  const [statusTimeoutSaving, setStatusTimeoutSaving] = useState(false);
-  const [statusTimeoutError, setStatusTimeoutError] = useState<string>();
-
-  useEffect(() => {
-    setTitleDraft(portalTitle ?? "");
-    setTitleError(undefined);
-  }, [portalTitle]);
-
-  useEffect(() => {
-    setStatusTimeoutDraft(String(statusTimeoutSeconds));
-    setStatusTimeoutError(undefined);
-  }, [statusTimeoutSeconds]);
-
-  const parsedStatusTimeout = Number(statusTimeoutDraft);
-  const statusTimeoutValid =
-    Number.isInteger(parsedStatusTimeout) &&
-    parsedStatusTimeout >= 1 &&
-    parsedStatusTimeout <= 604_800;
-  const statusTimeoutSaveDisabled =
-    savingDisabled ||
-    !statusTimeoutValid ||
-    parsedStatusTimeout === statusTimeoutSeconds ||
-    statusTimeoutSaving;
-
-  async function saveStatusTimeout(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (savingDisabled) {
-      return;
-    }
-    if (!statusTimeoutValid) {
-      setStatusTimeoutError(
-        "タイムアウトは1〜604800秒の整数で指定してください",
-      );
-      return;
-    }
-    setStatusTimeoutSaving(true);
-    setStatusTimeoutError(undefined);
-    try {
-      await onSaveStatusTimeout(parsedStatusTimeout);
-    } catch (cause) {
-      setStatusTimeoutError(transferFailure(cause));
-    } finally {
-      setStatusTimeoutSaving(false);
-    }
-  }
-
-  const entityCounts = {
-    networks: data.networks.length,
-    devices: data.devices.length,
-    services: data.services.length,
-  };
-  const normalizedTitle = titleDraft.trim();
-  const titleSaveDisabled =
-    savingDisabled ||
-    !normalizedTitle ||
-    normalizedTitle === portalTitle ||
-    titleSaving;
-  const relationAddDisabled =
-    data.devices.length < 2 || data.relationNames.length === 0;
 
   function transferFailure(cause: unknown) {
     if (cause instanceof PortalApiError) {
@@ -157,27 +58,6 @@ export function ManageView({
     return cause instanceof Error
       ? cause.message
       : "設定の移行処理に失敗しました";
-  }
-
-  async function savePortalTitle(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (savingDisabled) {
-      return;
-    }
-    const issues = validateSettingsTitle(titleDraft);
-    if (issues.length > 0) {
-      setTitleError(issues.map((issue) => issue.message).join(" / "));
-      return;
-    }
-    setTitleSaving(true);
-    setTitleError(undefined);
-    try {
-      await onSavePortalTitle(normalizedTitle);
-    } catch (cause) {
-      setTitleError(transferFailure(cause));
-    } finally {
-      setTitleSaving(false);
-    }
   }
 
   async function selectImportFile(event: ChangeEvent<HTMLInputElement>) {
@@ -230,12 +110,12 @@ export function ManageView({
 
   return (
     <section
-      aria-label="ポータルを管理"
+      aria-label="ouchiを管理"
       className="ouchi-manage-view"
       role="region"
     >
       <header className="ouchi-manage-view-header">
-        <h1>ポータルを管理</h1>
+        <h1>ouchiを管理</h1>
       </header>
 
       {savingDisabled && (
@@ -253,120 +133,29 @@ export function ManageView({
         </div>
       )}
 
-      <nav aria-label="管理メニュー" className="ouchi-manage-tabs">
-        {(Object.keys(TAB_LABELS) as ManageTab[]).map((tab) => (
-          <button
-            aria-controls={`ouchi-manage-panel-${tab}`}
-            aria-selected={activeTab === tab}
-            className={activeTab === tab ? "is-active" : ""}
-            id={`ouchi-manage-tab-${tab}`}
-            key={tab}
-            onClick={() => onTabChange(tab)}
-            role="tab"
-            type="button"
-          >
-            {TAB_LABELS[tab]}
-            {tab in entityCounts
-              ? ` (${entityCounts[tab as keyof typeof entityCounts]})`
-              : ""}
-          </button>
-        ))}
-      </nav>
-
-      <div
-        aria-labelledby={`ouchi-manage-tab-${activeTab}`}
-        className="ouchi-manage-view-body"
-        id={`ouchi-manage-panel-${activeTab}`}
-        role="tabpanel"
-      >
-        {activeTab === "settings" && (
-          <CommonSettingsTab
-            data={data}
-            onSavePortalTitle={(event) => void savePortalTitle(event)}
-            onTitleDraftChange={setTitleDraft}
-            titleDraft={titleDraft}
-            titleError={titleError}
-            titleSaveDisabled={titleSaveDisabled}
-            titleSaving={titleSaving}
-            saveDisabled={savingDisabled}
-          />
-        )}
-        {activeTab === "monitoring" && (
-          <MonitoringTab
-            onSaveStatusTimeout={(event) => void saveStatusTimeout(event)}
-            onStatusTimeoutDraftChange={setStatusTimeoutDraft}
-            statusTimeoutDraft={statusTimeoutDraft}
-            statusTimeoutError={statusTimeoutError}
-            statusTimeoutSaveDisabled={statusTimeoutSaveDisabled}
-            statusTimeoutSaving={statusTimeoutSaving}
-            saveDisabled={savingDisabled}
-          />
-        )}
-        {activeTab === "plugins" && (
-          <PluginsTab activeProjectId={activeProjectId ?? null} />
-        )}
-        {activeTab === "networks" && (
-          <NetworksTab
-            data={data}
-            onAdd={() => onAdd("network")}
-            onDelete={(id) => onDelete("network", id)}
-            onEdit={(id) => onEdit("network", id)}
-            saveDisabled={savingDisabled}
-          />
-        )}
-        {activeTab === "utility" && (
-          <UtilityTab
-            data={data}
-            importFile={importFile}
-            onApplyImport={() => void applyImport()}
-            onExportLedger={() => void exportLedgerFile()}
-            onRenumberDisplayOrder={onRenumberDisplayOrder}
-            onSelectImportFile={(event) =>
-              void selectImportFile(event)
-            }
-            saveDisabled={savingDisabled}
-            transferBusy={transferBusy}
-            transferError={transferError}
-            transferNotice={transferNotice}
-          />
-        )}
-        {activeTab === "devices" && (
-          <DevicesTab
-            data={data}
-            onAdd={() => onAdd("device")}
-            onDelete={(id) => onDelete("device", id)}
-            onEdit={(id) => onEdit("device", id)}
-            saveDisabled={savingDisabled}
-          />
-        )}
-        {activeTab === "services" && (
-          <ServicesTab
-            data={data}
-            onAdd={() => onAdd("service")}
-            onDelete={(id) => onDelete("service", id)}
-            onEdit={(id) => onEdit("service", id)}
-            saveDisabled={savingDisabled}
-          />
-        )}
-        {activeTab === "relations" && (
-          <RelationsTab
-            addDisabled={relationAddDisabled}
-            data={data}
-            onAdd={onAddRelation}
-            onDelete={onDeleteRelation}
-            onDeleteRelationName={onDeleteRelationName}
-            onEdit={onEditRelation}
-            onSaveRelationName={onSaveRelationName}
-            saveDisabled={savingDisabled}
-          />
-        )}
-      </div>
-
-      <footer className="ouchi-manage-view-footer">
-        {savingDisabled
-          ? "デモモード: 保存無効"
-          : "SQLite台帳（API）へ保存"}
-      </footer>
+      <Manage3Pane
+        activeProjectId={activeProjectId ?? null}
+        activeTab={activeTab}
+        externalSelection={externalSelection}
+        apiBaseUrl={apiBaseUrl}
+        data={data}
+        onReloadData={onReloadData}
+        onSavePortalTitle={onSavePortalTitle}
+        onSaveStatusTimeout={onSaveStatusTimeout}
+        onTabChange={onTabChange}
+        portalTitle={portalTitle}
+        utility={{
+          importFile,
+          onApplyImport: () => void applyImport(),
+          onExportLedger: () => void exportLedgerFile(),
+          onRenumberDisplayOrder,
+          onSelectImportFile: (event) => void selectImportFile(event),
+          transferBusy,
+          transferError,
+          transferNotice,
+        }}
+        savingDisabled={savingDisabled}
+      />
     </section>
   );
 }

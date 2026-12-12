@@ -76,11 +76,11 @@ export function IpamRegisterDialog({
           </label>
         </div>
 
-        {mode === "existing" && (
-          <label className="ouchi-field">
+        <label className="ouchi-field">
             <span>デバイス</span>
             <select
               aria-label="デバイス"
+              disabled={mode !== "existing"}
               onChange={(event) => setDeviceId(event.target.value)}
               value={deviceId}
             >
@@ -89,11 +89,10 @@ export function IpamRegisterDialog({
                   {deviceName(device)}
                 </option>
               ))}
-            </select>
-          </label>
-        )}
+          </select>
+        </label>
 
-        <FormActions onClose={onClose} submitLabel="次へ" />
+        <FormActions onClose={onClose} submitLabel="登録" />
       </form>
     </ManageDialog>
   );

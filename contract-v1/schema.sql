@@ -1,8 +1,7 @@
 -- ouchi.local ledger schema v0.18 (2026-11-26)
--- v0.18 gives relations a structured destination port and protocol
--- (migration 018): port 1-65535 and protocol tcp/udp, always set as
--- a pair or both NULL. Relations are L3-only, so the port leaves the
--- free-text endpoint labels; ICMP has no ports and stays out.
+-- Relations once carried a structured destination port and
+-- protocol (migration 018); both were abolished as unused
+-- (2026-12-12, migration 043 drops them from older databases).
 -- v0.17 lets relation endpoints be services as well as interfaces
 -- (migration 017): each side names exactly one of the two, mixed
 -- freely; the relations table is rebuilt for the new columns.
@@ -114,8 +113,6 @@ CREATE TABLE IF NOT EXISTS relations (
   from_label TEXT NOT NULL DEFAULT '',
   to_label TEXT NOT NULL DEFAULT '',
   properties TEXT NOT NULL DEFAULT '{}',
-  port INTEGER,
-  protocol TEXT,
   CHECK ((from_interface_id IS NULL) <> (from_service_id IS NULL)),
   CHECK ((to_interface_id IS NULL) <> (to_service_id IS NULL)),
   CHECK (
@@ -128,9 +125,6 @@ CREATE TABLE IF NOT EXISTS relations (
     OR to_service_id IS NULL
     OR from_service_id <> to_service_id
   ),
-  CHECK (port IS NULL OR (port >= 1 AND port <= 65535)),
-  CHECK (protocol IS NULL OR protocol IN ('tcp', 'udp')),
-  CHECK ((port IS NULL) = (protocol IS NULL)),
   UNIQUE (
     relation_name_id,
     from_interface_id,
@@ -138,9 +132,7 @@ CREATE TABLE IF NOT EXISTS relations (
     to_interface_id,
     to_service_id,
     from_label,
-    to_label,
-    port,
-    protocol
+    to_label
   )
 );
 CREATE TABLE IF NOT EXISTS services (

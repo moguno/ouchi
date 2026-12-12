@@ -277,8 +277,6 @@ describe("YAML data source", () => {
         serviceById.get(relation.fromServiceId ?? "")?.petname,
       ).toMatch(/^アプリ[12]号機$/);
       expect(relation.toLabel).toBe("");
-      expect(relation.port).toBe(5432);
-      expect(relation.protocol).toBe("tcp");
       expect(
         data.devices.find((device) => device.id === relation.toDeviceId)
           ?.name,
@@ -725,13 +723,12 @@ describe("YAML data source", () => {
     }
   });
 
-  it("upgrades /12 documents and keeps structured relation ports", () => {
+  it("upgrades /12 documents and ignores abolished relation ports", () => {
     const data = ledgerYamlToPortalData(
       stringify(downgradeToV17(parse(sampleYaml), "ouchi-ledger/12")),
     );
     const db = data.relations.find((item) => item.relationName === "DB");
-    expect(db?.port).toBe(5432);
-    expect(db?.protocol).toBe("tcp");
+    expect(db).not.toHaveProperty("port");
     expect(db?.toLabel).toBe("");
     const postgres = data.services.find(
       (item) => item.petname === "玄武岩DB本体",

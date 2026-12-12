@@ -110,30 +110,6 @@ export function isProtocol(value: unknown): value is PortalServiceProtocol {
   return value === "tcp" || value === "udp";
 }
 
-export function relationPortIssues(
-  port: unknown,
-  protocol: unknown,
-  portPath: string,
-  protocolPath: string,
-): ValidationIssue[] {
-  const issues: ValidationIssue[] = [];
-  const hasPort = port !== undefined && port !== null;
-  const hasProtocol = protocol !== undefined && protocol !== null;
-  if (hasPort && !isPort(port)) {
-    issues.push({ path: portPath, message: "ポート番号が不正です" });
-  }
-  if (hasProtocol && !isProtocol(protocol)) {
-    issues.push({ path: protocolPath, message: "プロトコルが不正です" });
-  }
-  if (hasPort !== hasProtocol) {
-    issues.push({
-      path: hasPort ? protocolPath : portPath,
-      message: "ポートとプロトコルはセットで指定してください",
-    });
-  }
-  return issues;
-}
-
 export function issuesToRecord(
   issues: ValidationIssue[],
 ): Record<string, string> {

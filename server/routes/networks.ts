@@ -6,6 +6,7 @@ import {
   saveFailure,
   invalid,
   jsonBody,
+  normalizeLegacyNote,
   parseId,
   projectExistenceIssues,
 } from "../http";
@@ -38,7 +39,7 @@ export function registerNetworksRoutes(
   });
 
   app.post("/api/networks", async (context) => {
-    const input = await jsonBody(context);
+    const input = normalizeLegacyNote(await jsonBody(context));
     const issues = validateNetworkPayload(input);
     issues.push(...projectExistenceIssues(database, input));
     if (issues.length > 0) {
@@ -108,7 +109,7 @@ export function registerNetworksRoutes(
     if (!id) {
       return context.json({ error: "IDが不正です" }, 400);
     }
-    const input = await jsonBody(context);
+    const input = normalizeLegacyNote(await jsonBody(context));
     const issues = validateNetworkPayload(input);
     issues.push(...projectExistenceIssues(database, input));
     if (issues.length > 0) {

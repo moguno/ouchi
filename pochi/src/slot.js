@@ -27,8 +27,28 @@ export function buildJoinEvent(settingsPort) {
   return {
     type: "join",
     name: "pochi",
+    displayName: "pochi.local",
     description: "デバイスの死活監視と情報収集を行うプラグイン",
     settings: { port: settingsPort, path: "/" },
+    propertySchema: {
+      devices: [
+        {
+          name: "log.files",
+          displayName: "ログファイル",
+          type: "array",
+          placeholder: "/var/log/...",
+          description:
+            "ログとして宣言するファイル（末尾300行、テーリング表示）",
+        },
+        {
+          name: "file.files",
+          displayName: "ファイル",
+          type: "array",
+          placeholder: "/etc/...",
+          description: "ファイルとして宣言するファイル（全文）",
+        },
+      ],
+    },
   };
 }
 

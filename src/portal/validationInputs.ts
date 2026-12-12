@@ -14,7 +14,6 @@ import {
   isProtocol,
   isScheme,
   isUsername,
-  relationPortIssues,
   sortOrderIssue,
 } from "./validationCore";
 import {
@@ -194,8 +193,7 @@ export function validateRelationInput(
     | "toServiceId"
     | "fromLabel"
     | "toLabel"
-  > &
-    Partial<Pick<PortalRelation, "port" | "protocol">>,
+  >,
   data: PortalDataV2,
   editingId?: string,
 ): ValidationIssue[] {
@@ -274,9 +272,6 @@ export function validateRelationInput(
     });
   }
   issues.push(...relationLabelIssues(input));
-  issues.push(
-    ...relationPortIssues(input.port, input.protocol, "port", "protocol"),
-  );
   const fromLabel = (input.fromLabel ?? "").trim();
   const toLabel = (input.toLabel ?? "").trim();
   const duplicate = data.relations.find(
@@ -288,15 +283,13 @@ export function validateRelationInput(
       relation.fromServiceId === (input.fromServiceId ?? null) &&
       relation.toServiceId === (input.toServiceId ?? null) &&
       (relation.fromLabel ?? "").trim() === fromLabel &&
-      (relation.toLabel ?? "").trim() === toLabel &&
-      (relation.port ?? null) === (input.port ?? null) &&
-      (relation.protocol ?? null) === (input.protocol ?? null),
+      (relation.toLabel ?? "").trim() === toLabel,
   );
   if (duplicate) {
     issues.push({
       path: "relationName",
       message:
-        "同じ関係名・始点・終点・ラベル・ポートの関係はすでに登録されています",
+        "同じ関係名・始点・終点・ラベルの関係はすでに登録されています",
     });
   }
   return issues;
@@ -353,7 +346,7 @@ export function validateServiceInput(
     | "topPath"
     | "monitorPath"
     | "serviceUrl"
-    | "username"
+    | "sshUsername"
     | "iconKey"
     | "properties"
     | "sortOrder"
@@ -407,12 +400,12 @@ export function validateServiceInput(
     });
   }
   if (
-    input.username &&
-    input.username.trim() !== "" &&
-    !isUsername(input.username.trim())
+    input.sshUsername &&
+    input.sshUsername.trim() !== "" &&
+    !isUsername(input.sshUsername.trim())
   ) {
     issues.push({
-      path: "username",
+      path: "sshUsername",
       message: "ユーザー名は英数字と . _ - @ \\ で入力してください",
     });
   }

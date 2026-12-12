@@ -13,34 +13,34 @@ networks:
     name: 家族用LAN
     cidr: 198.51.100.0/24
     accent: "#5b9bd6"
-    note: RFC 5737 TEST-NET-2。自宅端末用
+    description: RFC 5737 TEST-NET-2。自宅端末用
   - id: 2
     name: ホームラボ
     cidr: 203.0.113.0/24
     accent: "#4ba755"
-    note: RFC 5737 TEST-NET-3。仮想化基盤とサーバー用
+    description: RFC 5737 TEST-NET-3。仮想化基盤とサーバー用
     properties:
       方針: 検証はステージングで先に試してから本番へ
   - id: 3
     name: 個人ネットワーク
     cidr: 198.18.0.0/24
     accent: "#d69132"
-    note: RFC 2544 ベンチマーク用。個人向け端末と検証用ホストの架空ネットワーク
+    description: RFC 2544 ベンチマーク用。個人向け端末と検証用ホストの架空ネットワーク
   - id: 4
     name: データ基盤
     cidr: 198.18.1.0/24
     accent: "#b0483e"
-    note: RFC 2544 ベンチマーク用範囲。DB専用の架空ネットワーク（アプリ基盤からL3スイッチ経由で到達）
+    description: RFC 2544 ベンチマーク用範囲。DB専用の架空ネットワーク（アプリ基盤からL3スイッチ経由で到達）
   - id: 5
     name: アプリ基盤
     cidr: 198.18.2.0/24
     accent: "#00838f"
-    note: RFC 2544 ベンチマーク用範囲。アプリケーションサーバー用の架空ネットワーク
+    description: RFC 2544 ベンチマーク用範囲。アプリケーションサーバー用の架空ネットワーク
   - id: 6
     name: インターネット
     cidr: 192.0.2.0/24
     accent: "#7467a8"
-    note: RFC 5737 TEST-NET-1。WAN と外部サービス用
+    description: RFC 5737 TEST-NET-1。WAN と外部サービス用
 devices:
   - id: 1
     hostname: l3-switch
@@ -49,7 +49,7 @@ devices:
     sshUser: null
     sshPort: null
     meterEnabled: false
-    note: 5つの内部ネットワークを接続する架空のL3スイッチ
+    description: 5つの内部ネットワークを接続する架空のL3スイッチ
     interfaces:
       - id: 1
         name: eth0
@@ -81,7 +81,7 @@ devices:
     sshUser: deploy
     sshPort: 22
     meterEnabled: true
-    note: ホームラボで3台のVMを抱える架空の物理ホスト
+    description: ホームラボで3台のVMを抱える架空の物理ホスト
     interfaces:
       - id: 6
         name: eth0
@@ -94,7 +94,7 @@ devices:
     sshUser: print
     sshPort: 22
     meterEnabled: true
-    note: 架空の家庭向けプリントサーバー
+    description: 架空の家庭向けプリントサーバー
     interfaces:
       - id: 7
         name: eth0
@@ -107,7 +107,7 @@ devices:
     sshUser: archive
     sshPort: 22
     meterEnabled: true
-    note: 架空の家庭用ファイル保管庫
+    description: 架空の家庭用ファイル保管庫
     interfaces:
       - id: 8
         name: eth0
@@ -120,7 +120,7 @@ devices:
     sshUser: sensor
     sshPort: 22
     meterEnabled: true
-    note: 架空の気象センサー集約機
+    description: 架空の気象センサー集約機
     interfaces:
       - id: 9
         name: eth0
@@ -133,7 +133,7 @@ devices:
     sshUser: camera
     sshPort: 22
     meterEnabled: true
-    note: 架空の家庭内カメラ録画機
+    description: 架空の家庭内カメラ録画機
     interfaces:
       - id: 10
         name: eth0
@@ -146,7 +146,7 @@ devices:
     sshUser: backup
     sshPort: 22
     meterEnabled: true
-    note: 架空のオフライン世代バックアップ機
+    description: 架空のオフライン世代バックアップ機
     interfaces:
       - id: 11
         name: eth0
@@ -159,7 +159,7 @@ devices:
     sshUser: postmaster
     sshPort: 22
     meterEnabled: true
-    note: 架空の宅内メールサーバー
+    description: 架空の宅内メールサーバー
     interfaces:
       - id: 12
         name: eth0
@@ -172,7 +172,7 @@ devices:
     sshUser: resolver
     sshPort: 22
     meterEnabled: true
-    note: 架空のプライマリDNSサーバー
+    description: 架空のプライマリDNSサーバー
     interfaces:
       - id: 13
         name: eth0
@@ -185,7 +185,7 @@ devices:
     sshUser: vault
     sshPort: 22
     meterEnabled: true
-    note: 架空の長期アーカイブ保管庫
+    description: 架空の長期アーカイブ保管庫
     interfaces:
       - id: 14
         name: eth0
@@ -198,7 +198,7 @@ devices:
     sshUser: lab
     sshPort: 22
     meterEnabled: true
-    note: 架空のアプリ基盤
+    description: 架空のアプリ基盤
     interfaces:
       - id: 15
         name: eth0
@@ -211,7 +211,7 @@ devices:
     sshUser: lab
     sshPort: 2222
     meterEnabled: true
-    note: 架空の検証環境
+    description: 架空の検証環境
     interfaces:
       - id: 16
         name: eth0
@@ -224,7 +224,7 @@ devices:
     sshUser: runner
     sshPort: 22
     meterEnabled: true
-    note: 架空の継続的インテグレーション環境
+    description: 架空の継続的インテグレーション環境
     interfaces:
       - id: 17
         name: eth0
@@ -237,7 +237,7 @@ devices:
     sshUser: null
     sshPort: null
     meterEnabled: false
-    note: 個人ネットワークを収容する架空のL2スイッチ
+    description: 個人ネットワークを収容する架空のL2スイッチ
     interfaces:
       - id: 18
         name: eth0
@@ -250,7 +250,7 @@ devices:
     sshUser: owner
     sshPort: 22
     meterEnabled: true
-    note: 個人ネットワークで2台のVMを抱える架空の物理ホスト
+    description: 個人ネットワークで2台のVMを抱える架空の物理ホスト
     interfaces:
       - id: 19
         name: eth0
@@ -263,7 +263,7 @@ devices:
     sshUser: owner
     sshPort: 22
     meterEnabled: true
-    note: 架空の個人用ノート環境
+    description: 架空の個人用ノート環境
     interfaces:
       - id: 20
         name: eth0
@@ -276,7 +276,7 @@ devices:
     sshUser: viewer
     sshPort: 22
     meterEnabled: true
-    note: 架空の個人向け写真ギャラリー
+    description: 架空の個人向け写真ギャラリー
     interfaces:
       - id: 21
         name: eth0
@@ -289,7 +289,7 @@ devices:
     sshUser: null
     sshPort: null
     meterEnabled: false
-    note: Google のクラウドストレージを表す架空のサービス端末
+    description: Google のクラウドストレージを表す架空のサービス端末
     interfaces:
       - id: 22
         name: eth0
@@ -302,7 +302,7 @@ devices:
     sshUser: null
     sshPort: null
     meterEnabled: false
-    note: GitHub Pages で公開するこのポータル自身
+    description: GitHub Pages で公開するこのポータル自身
     interfaces:
       - id: 23
         name: eth0
@@ -315,7 +315,7 @@ devices:
     sshUser: dbadmin
     sshPort: 22
     meterEnabled: true
-    note: 架空のプライマリDBサーバー（PostgreSQL）
+    description: 架空のプライマリDBサーバー（PostgreSQL）
     interfaces:
       - id: 24
         name: eth0
@@ -328,7 +328,7 @@ devices:
     sshUser: dbadmin
     sshPort: 22
     meterEnabled: true
-    note: 架空のレプリカDBサーバー（PostgreSQL、ストリーミングレプリケーション）
+    description: 架空のレプリカDBサーバー（PostgreSQL、ストリーミングレプリケーション）
     interfaces:
       - id: 25
         name: eth0
@@ -341,7 +341,7 @@ devices:
     sshUser: app
     sshPort: 22
     meterEnabled: true
-    note: 架空のアプリケーションサーバー1号機（業務Webアプリ）
+    description: 架空のアプリケーションサーバー1号機（業務Webアプリ）
     interfaces:
       - id: 26
         name: eth0
@@ -354,7 +354,7 @@ devices:
     sshUser: app
     sshPort: 22
     meterEnabled: true
-    note: 架空のアプリケーションサーバー2号機（業務Webアプリ）
+    description: 架空のアプリケーションサーバー2号機（業務Webアプリ）
     interfaces:
       - id: 27
         name: eth0
@@ -367,7 +367,7 @@ devices:
     sshUser: app
     sshPort: 22
     meterEnabled: true
-    note: 架空のアプリケーションサーバー3号機（業務Webアプリ、Webhook受信）
+    description: 架空のアプリケーションサーバー3号機（業務Webアプリ、Webhook受信）
     interfaces:
       - id: 28
         name: eth0
@@ -380,7 +380,7 @@ devices:
     sshUser: files
     sshPort: 22
     meterEnabled: true
-    note: 架空のファイルサーバー（アプリ向けNFSエクスポート）
+    description: 架空のファイルサーバー（アプリ向けNFSエクスポート）
     interfaces:
       - id: 29
         name: eth0
@@ -471,16 +471,12 @@ relations:
       device: 20
       interface: 24
     relationName: 3
-    port: 5432
-    protocol: tcp
   - from:
       service: 20
     to:
       device: 20
       interface: 24
     relationName: 3
-    port: 5432
-    protocol: tcp
   - from:
       service: 19
     to:

@@ -7,12 +7,14 @@ export function ConfirmDialog({
   onCancel,
   onConfirm,
   confirmDisabled = false,
+  confirmLabel = "削除する",
 }: {
   title: string;
   description: string;
   onCancel: () => void;
   onConfirm: () => void;
   confirmDisabled?: boolean;
+  confirmLabel?: string;
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
 
@@ -41,7 +43,7 @@ export function ConfirmDialog({
             }
             type="button"
           >
-            削除する
+            {confirmLabel}
           </button>
         </div>
       </div>

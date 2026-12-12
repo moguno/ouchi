@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local API
-  version: 2.0.0-rc6
+  version: 2.0.0-rc7
   description: |
     ouchi.local（自宅サーバ用アプライアンス配布物）の REST API の正となる定義。
     台帳（ネットワーク／デバイス／インターフェース／サービス／関係）の CRUD、
@@ -121,14 +121,14 @@ components:
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
     Network:
       type: object
-      required: [id, projectId, name, cidr, accent, note, properties, dhcpRanges, sortOrder, pluginProperties, instructionProperties]
+      required: [id, projectId, name, cidr, accent, description, properties, dhcpRanges, sortOrder, pluginProperties, instructionProperties]
       properties:
         id: { type: integer }
         projectId: { type: integer }
         name: { type: string, description: 一意 }
         cidr: { type: ["string", "null"] }
         accent: { type: string }
-        note: { type: ["string", "null"] }
+        description: { type: ["string", "null"] }
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
@@ -149,7 +149,7 @@ components:
         name: { type: string }
         cidr: { type: ["string", "null"] }
         accent: { type: string }
-        note: { type: ["string", "null"] }
+        description: { type: ["string", "null"], description: 説明（旧名 note も入力時は一巡受理） }
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
@@ -164,12 +164,13 @@ components:
         sortOrder: { type: integer }
     Interface:
       type: object
-      required: [id, projectId, deviceId, name, networkId, ip, mac, monitorEnabled, properties, pluginProperties, instructionProperties]
+      required: [id, projectId, deviceId, name, kind, networkId, ip, mac, monitorEnabled, properties, pluginProperties, instructionProperties]
       properties:
         id: { type: integer }
         projectId: { type: integer }
         deviceId: { type: integer }
         name: { type: string }
+        kind: { type: string, enum: [physical, logical, bridge, lag, wireguard, vlan, tailscale, vpn, internet], description: インターフェースの種別 }
         networkId: { type: ["integer", "null"] }
         ip: { type: ["string", "null"] }
         mac: { type: ["string", "null"] }
@@ -183,6 +184,7 @@ components:
       properties:
         deviceId: { type: integer }
         name: { type: string }
+        kind: { type: string, enum: [physical, logical, bridge, lag, wireguard, vlan, tailscale, vpn, internet], description: インターフェースの種別（既定 physical） }
         networkId: { type: ["integer", "null"] }
         ip: { type: ["string", "null"] }
         mac: { type: ["string", "null"] }
@@ -192,7 +194,7 @@ components:
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
     Device:
       type: object
-      required: [id, projectId, hostname, petname, properties, category, sshUser, sshPort, sshEnabled, sftpEnabled, monitorEnabled, adminWebEnabled, adminWebScheme, adminWebPort, meterEnabled, note, sortOrder, managementInterfaceId, interfaces, pluginProperties, instructionProperties]
+      required: [id, projectId, hostname, petname, properties, category, sshUser, sshPort, sshEnabled, sftpEnabled, monitorEnabled, adminWebEnabled, adminWebScheme, adminWebPort, meterEnabled, description, sortOrder, managementInterfaceId, interfaces, pluginProperties, instructionProperties]
       properties:
         id: { type: integer }
         projectId: { type: integer }
@@ -214,7 +216,7 @@ components:
         adminWebScheme: { type: ["string", "null"], enum: [http, https, null], description: 管理画面のスキーム }
         adminWebPort: { type: ["integer", "null"], description: 管理画面のポート（null はスキームの既定） }
         meterEnabled: { type: boolean }
-        note: { type: ["string", "null"] }
+        description: { type: ["string", "null"] }
         sortOrder: { type: integer }
         managementInterfaceId:
           type: ["integer", "null"]
@@ -242,12 +244,12 @@ components:
         adminWebScheme: { type: ["string", "null"], enum: [http, https, null] }
         adminWebPort: { type: ["integer", "null"] }
         meterEnabled: { type: boolean }
-        note: { type: ["string", "null"] }
+        description: { type: ["string", "null"], description: 説明（旧名 note も入力時は一巡受理） }
         sortOrder: { type: integer }
         managementInterfaceId: { type: ["integer", "null"] }
     Service:
       type: object
-      required: [id, projectId, interfaceId, petname, description, properties, port, protocol, scheme, topPath, monitorPath, serviceUrl, username, iconKey, monitorEnabled, sortOrder, url, monitorUrl, pluginProperties, instructionProperties]
+      required: [id, projectId, interfaceId, petname, description, properties, port, protocol, scheme, topPath, monitorPath, serviceUrl, sshUsername, iconKey, monitorEnabled, sortOrder, url, monitorUrl, pluginProperties, instructionProperties]
       properties:
         id: { type: integer }
         projectId: { type: integer }
@@ -263,7 +265,7 @@ components:
         topPath: { type: ["string", "null"] }
         monitorPath: { type: ["string", "null"] }
         serviceUrl: { type: ["string", "null"] }
-        username: { type: ["string", "null"] }
+        sshUsername: { type: ["string", "null"] }
         iconKey: { type: ["string", "null"], description: "アイコン参照（iconify:<prefix>:<name> 形式）" }
         monitorEnabled: { type: boolean, description: 監視対象にするか（既定 false） }
         sortOrder: { type: integer }
@@ -284,7 +286,7 @@ components:
         scheme: { type: string, enum: [http, https, none, ssh, rdp] }
         topPath: { type: ["string", "null"] }
         monitorPath: { type: ["string", "null"] }
-        username: { type: ["string", "null"] }
+        sshUsername: { type: ["string", "null"], description: "SSH／SFTP／RDP接続用ユーザー名。旧名 username での入力も移行互換として受理する" }
         iconKey: { type: ["string", "null"] }
         monitorEnabled: { type: boolean }
         sortOrder: { type: integer }
@@ -333,8 +335,6 @@ components:
         toServiceName: { type: ["string", "null"] }
         fromLabel: { type: string }
         toLabel: { type: string }
-        port: { type: ["integer", "null"] }
-        protocol: { type: ["string", "null"], enum: [tcp, udp, null] }
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
@@ -353,8 +353,6 @@ components:
         toInterfaceId: { type: ["integer", "null"] }
         fromServiceId: { type: ["integer", "null"] }
         toServiceId: { type: ["integer", "null"] }
-        port: { type: ["integer", "null"] }
-        protocol: { type: ["string", "null"], enum: [tcp, udp, null] }
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
@@ -643,22 +641,73 @@ components:
             additionalProperties: true
     Plugin:
       type: object
-      required: [id, slotUrl, name, description, icon, settingsPort, settingsPath, actions, createdAt, lastOkAt, lastAttemptAt]
+      required: [id, port, name, displayName, description, icon, settingsPort, settingsPath, actions, propertySchema, createdAt, lastOkAt, lastAttemptAt]
       properties:
         id: { type: integer }
-        slotUrl: { type: string, description: プラグインのベース URL（イベントは末尾に /events を付けたメールスロットへ届く） }
-        name: { type: ["string", "null"], description: 参入イベントで届いた名前（未着は null） }
+        port: { type: ["integer", "null"], description: 登録ポート（ホスト側）。イベントは http://<配達ホスト>:<port>/events へ届く。null は旧登録の読み替え不能行で配達されない }
+        name: { type: ["string", "null"], description: 参入イベントで届いた名前（未着は null）。スラッグのときレジストリキーの接頭辞になる }
+        displayName: { type: ["string", "null"], description: 表示名（カテゴリー見出し等に出る） }
         description: { type: ["string", "null"] }
-        icon: { type: ["string", "null"] }
+        icon: { type: ["string", "null"], description: 休眠フィールド（現在は描画・宣言ともなし） }
         settingsPort: { type: ["integer", "null"], description: 設定画面のポート（ホスト側） }
         settingsPath: { type: ["string", "null"] }
         actions:
           type: array
           description: プラグインが参入イベントで宣言したアクション
           items: { $ref: "#/components/schemas/PluginAction" }
+        propertySchema:
+          $ref: "#/components/schemas/PluginPropertySchema"
+          description: プラグインが参入イベントで宣言した型付きプロパティ（未宣言は空）
         createdAt: { type: integer, description: 登録時刻（epoch ミリ秒） }
         lastOkAt: { type: ["integer", "null"], description: 最終の配達成功（epoch ミリ秒、メモリ内） }
         lastAttemptAt: { type: ["integer", "null"] }
+    PluginPropertyDeclaration:
+      type: object
+      required: [name, displayName, type]
+      description: |
+        プラグインが宣言する型付きプロパティ。値はレジストリ指示層に
+        文字列で置かれ（キーはプラグイン名 + "." + name）、管理画面の
+        プロパティエディタが型別に描画する。符号化: boolean は 1/0、
+        color は #rrggbb、icon は iconify:<prefix>:<name> または url:...、
+        array はコロン区切り、map は JSON 文字列。
+      properties:
+        name:
+          type: string
+          maxLength: 64
+          pattern: '^[a-z0-9-]+(\.[a-z0-9-]+)*$'
+          description: 相対ドットスラッグ（例 log.files）。ターゲット内で一意
+        displayName: { type: string, maxLength: 50 }
+        type: { type: string, enum: [string, number, boolean, select, color, icon, array, map] }
+        description: { type: string, maxLength: 300 }
+        placeholder: { type: string, maxLength: 100 }
+        items:
+          type: string
+          enum: [string, number, boolean, select, color]
+          description: array の要素型／map の値型（省略時 string）
+        options:
+          type: array
+          maxItems: 32
+          description: select の静的選択肢（source と排他）
+          items:
+            type: object
+            required: [value, displayName]
+            properties:
+              value: { type: string, maxLength: 50, description: コロンを含められない }
+              displayName: { type: string, maxLength: 50 }
+        source:
+          type: string
+          enum: [projects, networks, devices, interfaces, services, relations]
+          description: select のビルトイン参照（値は対象の ID 文字列、options と排他）
+        default: { description: 既定値（宣言側では型付き。未設定時に表示され、キーは書かれない） }
+    PluginPropertySchema:
+      type: object
+      description: |
+        ターゲット（entityType 複数形）をキーにしたプロパティ宣言の組。
+        ターゲットごと最大32件・全体64件。不正な宣言は項目ごとに落とされる。
+      additionalProperties:
+        type: array
+        maxItems: 32
+        items: { $ref: "#/components/schemas/PluginPropertyDeclaration" }
     PluginActionParam:
       type: object
       required: [name, label, type]
@@ -702,9 +751,9 @@ components:
         receivedAt: { type: string, description: 受信時刻（ISO 8601） }
     PluginInput:
       type: object
-      required: [slotUrl]
       properties:
-        slotUrl: { type: string, example: "http://ouchi-pochi:8080/events" }
+        port: { type: integer, minimum: 1, maximum: 65535, example: 8091, description: プラグインがホストに公開しているポート }
+        slotUrl: { type: string, example: "http://ouchi-pochi:8080/events", description: 旧形式（移行互換として一巡のみ。ポートを抽出して受理し、ポートの無い URL は 400） }
     ImportResult:
       type: object
       required: [ok, imported]
@@ -1084,7 +1133,7 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
     delete:
       tags: [台帳]
-      summary: デバイス削除（配下も一括）
+      summary: デバイス削除（紐づきがあれば409）
       operationId: deleteDevice
       responses:
         "200":
@@ -1094,6 +1143,7 @@ paths:
               schema: { $ref: "#/components/schemas/Ok" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/devices/{id}/relations:
     get:
       tags: [台帳]
@@ -1257,7 +1307,7 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
     delete:
       tags: [台帳]
-      summary: サービス削除
+      summary: サービス削除（関係が紐づけば409）
       operationId: deleteService
       responses:
         "200":
@@ -1267,6 +1317,7 @@ paths:
               schema: { $ref: "#/components/schemas/Ok" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/relation-names:
     get:
       tags: [台帳]
@@ -1460,45 +1511,6 @@ paths:
                   pluginProperties: { $ref: "#/components/schemas/Properties" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /api/plugin-properties/{entityType}/{entityId}/reset:
-    post:
-      tags: [台帳]
-      summary: レジストリをプラグイン単位でリセットする
-      description: 対象エンティティのレジストリ（pluginProperties と instructionProperties の両層）から、body で指定したプラグイン名を先頭セグメントに持つキーを一括削除し、そのプラグインが登録されていれば registry-reset イベントで通知する（プラグインは初期化に参加する）。全エンティティ種別で使える。プラグインが未登録でも、接頭辞キーが0件でもエラーにせず、削除件数を返す冪等な操作。対象エンティティが存在しない場合のみ 404。
-      operationId: resetPluginProperties
-      parameters:
-        - name: entityType
-          in: path
-          required: true
-          schema: { type: string, enum: [projects, networks, devices, interfaces, services, relations] }
-        - name: entityId
-          in: path
-          required: true
-          schema: { type: integer }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [plugin]
-              properties:
-                plugin: { type: string, description: プラグイン名（キーの先頭セグメント） }
-      responses:
-        "200":
-          description: リセット結果
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [entityType, id, plugin, deleted]
-                properties:
-                  entityType: { type: string }
-                  id: { type: integer }
-                  plugin: { type: string }
-                  deleted: { type: integer, description: 削除されたキーの件数（両層の和集合） }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "404": { $ref: "#/components/responses/NotFound" }
   /api/plugin-properties/{entityType}/{entityId}/{key}:
     delete:
       tags: [台帳]
@@ -1669,7 +1681,7 @@ paths:
     post:
       tags: [プラグイン管理]
       summary: プラグインの登録
-      description: プラグインのベース URL を登録する（登録の儀式）。スキーム＋ホスト＋ポートまででよく、末尾の /events は付けても付けなくても同じ登録になる。登録直後に接続イベントがスロット（ベース URL＋/events）へ投函される。重複登録は 409。
+      description: プラグインがホストに公開しているポート番号を登録する。登録直後に接続イベントが http://<配達ホスト>:<port>/events へ投函される（配達ホストの既定は host.docker.internal、OUCHI_PLUGIN_HOST で上書き可）。重複登録は 409、不正なポートは 400。旧 {slotUrl} 形式は移行互換としてポート抽出で受理する。
       operationId: registerPlugin
       requestBody:
         required: true

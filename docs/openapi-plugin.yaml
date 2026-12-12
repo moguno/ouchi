@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local プラグイン API（メールスロット）
-  version: 2.0.0-rc6
+  version: 2.0.0-rc7
   description: |
     ouchi.local のプラグインを作る人向けの定義。プラグイン側がサーバとなり、
     ouchi がイベントを HTTP POST で投函する受け口（メールスロット）を記述する。
@@ -11,7 +11,7 @@ info:
     ## 契約の要点
 
     - プラグインは ouchi と同じホストに同居するものだけ。リモートプラグインは不可。
-    - 登録は ouchi の管理画面でプラグインのベース URL（スキーム＋ホスト＋ポートまででよい）を登録する儀式による。イベントはベース URL の末尾に /events を付けたメールスロットへ届く。プラグインから
+    - 登録は ouchi の管理画面で、プラグインがホストに公開しているポート番号を登録することによる。イベントは http://<配達ホスト>:<port>/events へ届く（配達ホストの既定は host.docker.internal）。プラグインから
       自己登録する仕組みはない。登録されたものだけが ouchi に知られる。
     - ouchi は登録プラグインのスロットへイベントを投函する。プラグインに
       メールスロットはあっても、ouchi 側にイベント受信用の口はない（非対称）。
@@ -127,7 +127,6 @@ components:
         - $ref: "#/components/schemas/TargetsChangedEvent"
         - $ref: "#/components/schemas/CommitRequestEvent"
         - $ref: "#/components/schemas/ActionEvent"
-        - $ref: "#/components/schemas/RegistryResetEvent"
     ActionEvent:
       type: object
       required: [type, actionId, requestId, projectId, params, target]
@@ -202,25 +201,6 @@ components:
       properties:
         type: { type: string, enum: [commit-request] }
         requestId: { type: string, description: 相関 ID（結果イベントに写して返す） }
-    RegistryResetEvent:
-      type: object
-      required: [type, entityType, entityId, plugin, deleted, keys]
-      description: |
-        レジストリリセットイベント。利用者がポータルでこのプラグインの
-        リセットを行ったときに、そのプラグインだけへ届く。対象エンティティの
-        レジストリ（pluginProperties と instructionProperties の両層）から、
-        プラグイン名を先頭セグメントに持つキーが一括削除済み。
-        プラグインは必要に応じて自分の状態を取り直し、初期化に参加すること。
-      properties:
-        type: { type: string, enum: [registry-reset] }
-        entityType: { type: string, enum: [projects, networks, devices, interfaces, services, relations], description: リセットされたエンティティの種別 }
-        entityId: { type: integer, description: リセットされたエンティティの id }
-        plugin: { type: string, description: リセット対象のプラグイン名（キーの先頭セグメント） }
-        deleted: { type: integer, description: 削除されたキーの件数（両層の和集合） }
-        keys:
-          type: array
-          items: { type: string }
-          description: 削除されたキー（ソート済み）
     TickResponse:
       type: object
       description: tick への応答。プラグイン発イベントを配列で相乗りさせる。イベントがなければ空でよい
@@ -246,7 +226,14 @@ components:
         name:
           type: string
           maxLength: 100
-          description: プラグイン名（管理画面のカードに出る）
+          description: |
+            プラグイン名（管理画面のカードに出る）。propertySchema を
+            宣言する場合はスラッグ（^[a-z0-9][a-z0-9-]{0,63}$）必須で、
+            レジストリキーの接頭辞になる
+        displayName:
+          type: string
+          maxLength: 50
+          description: 表示名（プロパティエディタのカテゴリー見出し等に出る）
         description:
           type: string
           maxLength: 300
@@ -254,7 +241,7 @@ components:
         icon:
           type: string
           maxLength: 200
-          description: アイコン参照（任意）
+          description: アイコン参照（休眠。現在は描画されず、宣言も不要）
         settings:
           type: object
           description: 設定画面の所在。ポータルは「今開いているホスト名＋このポート／パス」で設定画面 URL を組み立てる（プラグインのコンテナはホストのアドレスを知り得ないため）
@@ -320,6 +307,14 @@ components:
                       maxItems: 10
                       description: type が select のとき必須
                       items: { type: string, maxLength: 50 }
+        propertySchema:
+          $ref: "#/components/schemas/PluginPropertySchema"
+          description: |
+            型付きプロパティの宣言。管理画面のプロパティエディタに
+            プラグインのカテゴリーとして組み込まれ、値はレジストリ
+            指示層（キー: プラグイン名 + "." + プロパティ名）に置かれる。
+            複雑な設定は settings の設定画面へ。不正な宣言は項目ごとに
+            落とされる。
     NotifyEvent:
       type: object
       required: [type]
@@ -344,3 +339,50 @@ components:
           maxLength: 200
           description: スナックバーに出す一言（これがあるものだけが表示される）
       additionalProperties: true
+    PluginPropertyDeclaration:
+      type: object
+      required: [name, displayName, type]
+      description: |
+        プラグインが宣言する型付きプロパティ。値はレジストリ指示層に
+        文字列で置かれ（キーはプラグイン名 + "." + name）、管理画面の
+        プロパティエディタが型別に描画する。符号化: boolean は 1/0、
+        color は #rrggbb、icon は iconify:<prefix>:<name> または url:...、
+        array はコロン区切り、map は JSON 文字列。
+      properties:
+        name:
+          type: string
+          maxLength: 64
+          pattern: '^[a-z0-9-]+(\.[a-z0-9-]+)*$'
+          description: 相対ドットスラッグ（例 log.files）。ターゲット内で一意
+        displayName: { type: string, maxLength: 50 }
+        type: { type: string, enum: [string, number, boolean, select, color, icon, array, map] }
+        description: { type: string, maxLength: 300 }
+        placeholder: { type: string, maxLength: 100 }
+        items:
+          type: string
+          enum: [string, number, boolean, select, color]
+          description: array の要素型／map の値型（省略時 string）
+        options:
+          type: array
+          maxItems: 32
+          description: select の静的選択肢（source と排他）
+          items:
+            type: object
+            required: [value, displayName]
+            properties:
+              value: { type: string, maxLength: 50, description: コロンを含められない }
+              displayName: { type: string, maxLength: 50 }
+        source:
+          type: string
+          enum: [projects, networks, devices, interfaces, services, relations]
+          description: select のビルトイン参照（値は対象の ID 文字列、options と排他）
+        default: { description: 既定値（宣言側では型付き。未設定時に表示され、キーは書かれない） }
+    PluginPropertySchema:
+      type: object
+      description: |
+        ターゲット（entityType 複数形）をキーにしたプロパティ宣言の組。
+        ターゲットごと最大32件・全体64件。不正な宣言は項目ごとに落とされる。
+      additionalProperties:
+        type: array
+        maxItems: 32
+        items: { $ref: "#/components/schemas/PluginPropertyDeclaration" }

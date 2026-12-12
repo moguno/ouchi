@@ -130,7 +130,7 @@ const networkInputProperties = {
   name: { type: "string" },
   cidr: { type: ["string", "null"] },
   accent: { type: "string" },
-  note: { type: ["string", "null"] },
+  description: { type: ["string", "null"] },
   properties: propertiesSchema,
   sortOrder: sortOrderProperty,
 };
@@ -146,7 +146,7 @@ const deviceInputProperties = {
   sshUser: { type: ["string", "null"] },
   sshPort: { type: ["integer", "null"] },
   meterEnabled: { type: "boolean" },
-  note: { type: ["string", "null"] },
+  description: { type: ["string", "null"] },
   properties: propertiesSchema,
   sortOrder: sortOrderProperty,
 };
@@ -155,6 +155,21 @@ const interfaceInputProperties = {
   projectId: projectIdProperty,
   deviceId: idSchema,
   name: { type: "string" },
+  kind: {
+    type: "string",
+    enum: [
+      "physical",
+      "logical",
+      "bridge",
+      "lag",
+      "wireguard",
+      "vlan",
+      "tailscale",
+      "vpn",
+      "internet",
+    ],
+    description: "インターフェースの種別（既定 physical）",
+  },
   networkId: { type: ["integer", "null"] },
   ip: { type: ["string", "null"] },
   mac: { type: ["string", "null"] },
@@ -184,12 +199,12 @@ const serviceInputProperties = {
       "http / https / none / ssh / rdp のいずれかを文字列で指定します（null は不可）。" +
       "none は「リンクなし」で、URL を生成しない表示専用のタイルになります。" +
       "DB など接続リンクが要らないサービスには none を使ってください。" +
-      "ssh は ssh://ユーザー名@IP:ポート の接続リンクを生成します（username を使います）。" +
-      "rdp はタイルのクリックで .rdp ファイルをダウンロードするリモートデスクトップ接続です（username を使います）。" +
+      "ssh は ssh://ユーザー名@IP:ポート の接続リンクを生成します（sshUsername を使います）。" +
+      "rdp はタイルのクリックで .rdp ファイルをダウンロードするリモートデスクトップ接続です（sshUsername を使います）。" +
       "none の場合、serviceUrl / topPath / monitorPath は無効になるので null にしてください。" +
       "ssh / rdp の場合、topPath / monitorPath / serviceUrl は無効です。監視 URL は http / https のときだけ生成されます。",
   },
-  username: {
+  sshUsername: {
     type: ["string", "null"],
     description:
       "scheme が ssh / rdp のときの接続ユーザー名（任意）。ssh では URL に、rdp では .rdp ファイルに入ります。空欄（null）ならクライアント側の既定ユーザーで接続します。他の scheme では無効です。",
@@ -223,14 +238,6 @@ const relationInputProperties = {
   relationName: { type: "string" },
   fromLabel: { type: "string" },
   toLabel: { type: "string" },
-  port: {
-    type: ["integer", "null"],
-    description: "宛先ポート 1-65535（protocolとセット）",
-  },
-  protocol: {
-    type: ["string", "null"],
-    description: "tcp / udp（portとセット）",
-  },
   properties: propertiesSchema,
 };
 
@@ -757,7 +764,7 @@ const TOOLS: McpTool[] = [
       "network",
       "ネットワーク",
       networkInputProperties,
-      ["name", "cidr", "accent", "note", "sortOrder"],
+      ["name", "cidr", "accent", "description", "sortOrder"],
     ),
     updateHandler((client, id, body) => client.updateNetwork(id, body), networkBody),
   ),
@@ -794,7 +801,7 @@ const TOOLS: McpTool[] = [
         "sshUser",
         "sshPort",
         "meterEnabled",
-        "note",
+        "description",
         "sortOrder",
       ],
     ),
@@ -804,9 +811,9 @@ const TOOLS: McpTool[] = [
     deleteTool(
       "device",
       "デバイス",
-      "REST API からデバイスを削除します。デバイスを端点とする関係、" +
-        "デバイスに属するサービスとインターフェースも同一トランザクションで" +
-        "一緒に削除されます。",
+      "REST API からデバイスを削除します。インターフェースやサービス、" +
+        "関係が紐づいている場合は削除できません（409）。先にそちらを" +
+        "削除してください。",
     ),
     deleteHandler((client, id) => client.deleteDevice(id)),
   ),
@@ -878,7 +885,7 @@ const TOOLS: McpTool[] = [
         "topPath",
         "monitorPath",
         "serviceUrl",
-        "username",
+        "sshUsername",
         "iconKey",
         "sortOrder",
       ],
@@ -1228,7 +1235,7 @@ function searchDeviceResults(
         device.hostname,
         device.petname ?? "",
         device.category,
-        device.note ?? "",
+        device.description ?? "",
         ...device.interfaces.flatMap((iface) => [
           iface.name,
           iface.ip ?? "",
@@ -1363,7 +1370,7 @@ function networkBody(args: ToolArguments): PortalNetworkInput {
     name: stringArgument(args, "name"),
     cidr: args.cidr as string | null | undefined,
     accent: stringArgument(args, "accent"),
-    note: args.note as string | null | undefined,
+    description: args.description as string | null | undefined,
     sortOrder: args.sortOrder as number | undefined,
     ...(Object.hasOwn(args, "properties")
       ? {
@@ -1384,7 +1391,7 @@ function deviceBody(args: ToolArguments): PortalDeviceInput {
     sshUser: args.sshUser as string | null | undefined,
     sshPort: args.sshPort as number | null | undefined,
     meterEnabled: args.meterEnabled as boolean,
-    note: args.note as string | null | undefined,
+    description: args.description as string | null | undefined,
     sortOrder: args.sortOrder as number | undefined,
     ...(Object.hasOwn(args, "properties")
       ? {
@@ -1400,6 +1407,9 @@ function interfaceBody(args: ToolArguments): PortalInterfaceInput {
     ...projectIdField(args),
     deviceId: numberArgument(args, "deviceId"),
     name: stringArgument(args, "name"),
+    ...(Object.hasOwn(args, "kind")
+      ? { kind: args.kind as PortalInterfaceInput["kind"] }
+      : {}),
     networkId:
       typeof args.networkId === "number" ? args.networkId : null,
     ip: args.ip as string | null | undefined,
@@ -1425,7 +1435,7 @@ function serviceBody(args: ToolArguments): PortalServiceInput {
     topPath: args.topPath as string | null | undefined,
     monitorPath: args.monitorPath as string | null | undefined,
     serviceUrl: args.serviceUrl as string | null | undefined,
-    username: args.username as string | null | undefined,
+    sshUsername: args.sshUsername as string | null | undefined,
     iconKey:
       args.iconKey as PortalServiceInput["iconKey"],
     ...(Object.hasOwn(args, "properties")
@@ -1460,12 +1470,6 @@ function relationBody(args: ToolArguments): PortalRelationInput {
       args.fromLabel as string | undefined,
     toLabel:
       args.toLabel as string | undefined,
-    ...(Object.hasOwn(args, "port")
-      ? { port: args.port as PortalRelationInput["port"] }
-      : {}),
-    ...(Object.hasOwn(args, "protocol")
-      ? { protocol: args.protocol as PortalRelationInput["protocol"] }
-      : {}),
     ...(Object.hasOwn(args, "properties")
       ? {
           properties:

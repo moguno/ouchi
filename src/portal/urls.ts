@@ -15,7 +15,7 @@ function normalizePath(path: string): string {
 export function buildServiceUrl(
   service: Pick<
     PortalService,
-    "scheme" | "port" | "topPath" | "serviceUrl" | "username"
+    "scheme" | "port" | "topPath" | "serviceUrl" | "sshUsername"
   >,
   iface: Pick<PortalInterface, "ip">,
 ): string | null {
@@ -31,7 +31,7 @@ export function buildServiceUrl(
     return null;
   }
   if (service.scheme === "ssh") {
-    const user = service.username?.trim();
+    const user = service.sshUsername?.trim();
     const authority = user ? `${user}@${ip}` : ip;
     return `ssh://${authority}:${service.port}`;
   }
@@ -42,7 +42,7 @@ export function buildServiceUrl(
 
 /**
  * The SFTP variant of an SSH service's URL. SFTP rides on the same
- * connection as SSH (same host, port and username), so no separate
+ * connection as SSH (same host, port and sshUsername), so no separate
  * service or scheme exists for it; the chooser menu on SSH tiles
  * offers both. An explicit ssh:// URL keeps its authority with the
  * scheme swapped; any other explicit URL has no SFTP form.
@@ -50,7 +50,7 @@ export function buildServiceUrl(
 export function buildSftpUrl(
   service: Pick<
     PortalService,
-    "scheme" | "port" | "serviceUrl" | "username"
+    "scheme" | "port" | "serviceUrl" | "sshUsername"
   >,
   iface: Pick<PortalInterface, "ip">,
 ): string | null {
@@ -67,7 +67,7 @@ export function buildSftpUrl(
   if (!ip) {
     return null;
   }
-  const user = service.username?.trim();
+  const user = service.sshUsername?.trim();
   const authority = user ? `${user}@${ip}` : ip;
   return `sftp://${authority}:${service.port}`;
 }
@@ -112,7 +112,7 @@ export function buildDeviceConnectUrls(
   sshServices: Array<
     Pick<
       PortalService,
-      "scheme" | "port" | "topPath" | "serviceUrl" | "username"
+      "scheme" | "port" | "topPath" | "serviceUrl" | "sshUsername"
     >
   >,
   iface: Pick<PortalInterface, "ip"> | undefined,
@@ -142,7 +142,7 @@ export function buildDeviceConnectUrls(
         port: device.ssh?.port || 22,
         topPath: "/",
         serviceUrl: undefined,
-        username: device.ssh?.user || undefined,
+        sshUsername: device.ssh?.user || undefined,
       };
       if (sshOffered && !sshUrl) {
         sshUrl = buildServiceUrl(synthesized, iface);
@@ -199,7 +199,7 @@ export interface RdpFile {
 }
 
 export function buildRdpFile(
-  service: Pick<PortalService, "scheme" | "port" | "username" | "petname">,
+  service: Pick<PortalService, "scheme" | "port" | "sshUsername" | "petname">,
   iface: Pick<PortalInterface, "ip">,
 ): RdpFile | null {
   if (service.scheme !== "rdp") {
@@ -210,7 +210,7 @@ export function buildRdpFile(
     return null;
   }
   const lines = [`full address:s:${ip}:${service.port}`];
-  const user = service.username?.trim();
+  const user = service.sshUsername?.trim();
   if (user) {
     lines.push(`username:s:${user}`);
   }

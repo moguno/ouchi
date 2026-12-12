@@ -635,8 +635,6 @@ export function DeviceEntityDialog({
       </SettingsPane>
       <SettingsPane active={activeTab === "registry"}>
         <RegistryPane
-          entityId={editing?.id}
-          entityType="devices"
           instructionDrafts={instructionDrafts}
           pluginEntries={pluginPropertyEntries}
           setInstructionDrafts={setInstructionDrafts}

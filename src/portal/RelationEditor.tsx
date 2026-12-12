@@ -16,8 +16,6 @@ export type RelationEditableField = keyof Pick<
   | "relationName"
   | "fromLabel"
   | "toLabel"
-  | "port"
-  | "protocol"
 >;
 
 export type RelationEndpointKind = "interface" | "service";
@@ -262,32 +260,6 @@ export function RelationEditor({
           placeholder="空なら表示されません"
           value={relation.toLabel ?? ""}
         />
-      </label>
-      <label className="ouchi-field">
-        <span>宛先ポート {index + 1}</span>
-        <input
-          aria-label={`宛先ポート ${index + 1}`}
-          inputMode="numeric"
-          onChange={(event) =>
-            onChange("port", event.target.value)
-          }
-          placeholder="空なら指定なし"
-          value={relation.port ?? ""}
-        />
-      </label>
-      <label className="ouchi-field">
-        <span>プロトコル {index + 1}</span>
-        <select
-          aria-label={`プロトコル ${index + 1}`}
-          onChange={(event) =>
-            onChange("protocol", event.target.value)
-          }
-          value={relation.protocol ?? ""}
-        >
-          <option value="">指定なし</option>
-          <option value="tcp">TCP</option>
-          <option value="udp">UDP</option>
-        </select>
       </label>
       {selectedRelationName && (
         <p className="ouchi-inline-hint">

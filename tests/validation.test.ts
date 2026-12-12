@@ -137,8 +137,6 @@ const data: PortalDataV2 = {
       toServiceId: null,
       fromLabel: "バックアップ先",
       toLabel: "バックアップ先",
-      port: null,
-      protocol: null,
       color: "#3b82f6",
       lineStart: "circle",
       lineEnd: "circle",
@@ -272,36 +270,20 @@ describe("shared REST validation", () => {
     });
   });
 
-  it("validates the relation port and protocol as a pair", () => {
+  it("ignores the abolished relation port and protocol", () => {
     const base = {
       relationName: "DB",
       fromInterfaceId: 13,
       toInterfaceId: 12,
     };
+    // Older clients may still send them; they are not an error.
     expect(
       validateRelationPayload({ ...base, port: 5432, protocol: "tcp" }),
     ).toEqual([]);
-    expect(
-      validateRelationPayload({ ...base, port: null, protocol: null }),
-    ).toEqual([]);
-    expect(validateRelationPayload({ ...base, port: 5432 })).toContainEqual({
-      path: "protocol",
-      message: "ポートとプロトコルはセットで指定してください",
-    });
-    expect(validateRelationPayload({ ...base, protocol: "udp" }))
-      .toContainEqual({
-        path: "port",
-        message: "ポートとプロトコルはセットで指定してください",
-      });
-    expect(
-      validateRelationPayload({ ...base, port: 0, protocol: "tcp" }),
-    ).toContainEqual({ path: "port", message: "ポート番号が不正です" });
-    expect(
-      validateRelationPayload({ ...base, port: 53, protocol: "icmp" }),
-    ).toContainEqual({
-      path: "protocol",
-      message: "プロトコルが不正です",
-    });
+    expect(validateRelationPayload({ ...base, port: 5432 })).toEqual([]);
+    expect(validateRelationPayload({ ...base, protocol: "icmp" })).toEqual(
+      [],
+    );
   });
 
   it("does not accept service status as an input field", () => {
@@ -429,8 +411,6 @@ describe("shared REST validation", () => {
       toServiceId: null,
           fromLabel: "バックアップ先",
           toLabel: "バックアップ先",
-          port: null,
-          protocol: null,
         },
         data,
         "20",
@@ -446,8 +426,6 @@ describe("shared REST validation", () => {
       toServiceId: null,
           fromLabel: "host",
           toLabel: "8",
-          port: null,
-          protocol: null,
         },
         data,
         "99",
@@ -463,8 +441,6 @@ describe("shared REST validation", () => {
       toServiceId: null,
           fromLabel: "バックアップ先",
           toLabel: "バックアップ先",
-          port: null,
-          protocol: null,
         },
         data,
         "99",
@@ -472,7 +448,7 @@ describe("shared REST validation", () => {
     ).toContainEqual({
       path: "relationName",
       message:
-        "同じ関係名・始点・終点・ラベル・ポートの関係はすでに登録されています",
+        "同じ関係名・始点・終点・ラベルの関係はすでに登録されています",
     });
   });
 
@@ -498,8 +474,6 @@ describe("shared REST validation", () => {
       toServiceId: null,
       fromLabel: "監視元",
       toLabel: "監視先",
-      port: null,
-      protocol: null,
       color: "#22c55e",
       lineStart: "circle",
       lineEnd: "circle",
@@ -518,8 +492,6 @@ describe("shared REST validation", () => {
       toServiceId: null,
       fromLabel: "バックアップ先",
       toLabel: "バックアップ先",
-      port: null,
-      protocol: null,
       color: "#3b82f6",
       lineStart: "circle",
       lineEnd: "circle",
@@ -555,8 +527,6 @@ describe("shared REST validation", () => {
       id: "21",
       fromLabel: "9",
       toLabel: "443",
-      port: null,
-      protocol: null,
     });
     expect(validatePortalData(templated).issues).toEqual([]);
 
@@ -685,19 +655,19 @@ describe("URL assembly", () => {
     );
   });
 
-  it("builds ssh URLs with and without a username, and no monitor URL", () => {
+  it("builds ssh URLs with and without a sshUsername, and no monitor URL", () => {
     const ssh = {
       scheme: "ssh" as const,
       port: 22,
       topPath: "/",
       monitorPath: "/",
-      username: "root",
+      sshUsername: "root",
     };
     expect(buildServiceUrl(ssh, { ip: "192.168.0.19" })).toBe(
       "ssh://root@192.168.0.19:22",
     );
     expect(
-      buildServiceUrl({ ...ssh, username: undefined }, { ip: "192.168.0.19" }),
+      buildServiceUrl({ ...ssh, sshUsername: undefined }, { ip: "192.168.0.19" }),
     ).toBe("ssh://192.168.0.19:22");
     expect(buildMonitorUrl(ssh, { ip: "192.168.0.19" })).toBeNull();
   });
@@ -708,13 +678,13 @@ describe("URL assembly", () => {
       port: 22,
       topPath: "/",
       monitorPath: "/",
-      username: "root",
+      sshUsername: "root",
     };
     expect(buildSftpUrl(ssh, { ip: "192.168.0.19" })).toBe(
       "sftp://root@192.168.0.19:22",
     );
     expect(
-      buildSftpUrl({ ...ssh, username: undefined }, { ip: "192.168.0.19" }),
+      buildSftpUrl({ ...ssh, sshUsername: undefined }, { ip: "192.168.0.19" }),
     ).toBe("sftp://192.168.0.19:22");
     // An explicit ssh:// URL keeps its authority with the scheme swapped.
     expect(
@@ -745,7 +715,7 @@ describe("URL assembly", () => {
       port: 3389,
       topPath: "/",
       monitorPath: "/",
-      username: "moguno",
+      sshUsername: "moguno",
       petname: "Windows機",
     };
     expect(buildServiceUrl(rdp, { ip: "192.168.0.12" })).toBeNull();
@@ -755,7 +725,7 @@ describe("URL assembly", () => {
       content: "full address:s:192.168.0.12:3389\r\nusername:s:moguno\r\n",
     });
     expect(
-      buildRdpFile({ ...rdp, username: undefined }, { ip: "192.168.0.12" }),
+      buildRdpFile({ ...rdp, sshUsername: undefined }, { ip: "192.168.0.12" }),
     ).toEqual({
       filename: "Windows機.rdp",
       content: "full address:s:192.168.0.12:3389\r\n",

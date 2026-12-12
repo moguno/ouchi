@@ -23,7 +23,6 @@ import {
   isScheme,
   isStatus,
   MAX_RELATION_LABEL_LENGTH,
-  relationPortIssues,
   sortOrderIssue,
 } from "./validationCore";
 import {
@@ -261,14 +260,6 @@ export function validateRelation(
   if (colorIssue) {
     issues.push(colorIssue);
   }
-  issues.push(
-    ...relationPortIssues(
-      input.port,
-      input.protocol,
-      `${path}.port`,
-      `${path}.protocol`,
-    ),
-  );
   if (input.properties !== undefined) {
     issues.push(
       ...validatePropertiesPayload(input.properties, `${path}.properties`),
@@ -691,14 +682,12 @@ export function validatePortalData(
       endpointKey(relation.toInterfaceId, relation.toServiceId),
       (relation.fromLabel ?? "").trim(),
       (relation.toLabel ?? "").trim(),
-      relation.port ?? "",
-      relation.protocol ?? "",
     ].join("\u0000");
     if (relationKeys.has(key)) {
       issues.push({
         path: `relations.${relation.id}`,
         message:
-          "同じ関係名・始点・終点・ラベル・ポートの関係が重複しています",
+          "同じ関係名・始点・終点・ラベルの関係が重複しています",
       });
     } else {
       relationKeys.add(key);

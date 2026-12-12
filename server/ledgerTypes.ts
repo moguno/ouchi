@@ -5,6 +5,7 @@ import type {
   PortalProperties,
   PortalServiceInput,
   ValidationIssue,
+  PortalInterfaceKind,
 } from "../src/portal/types";
 
 export const LEDGER_FORMAT = "ouchi-ledger/21";
@@ -36,6 +37,8 @@ export const DEFAULT_PROJECT_TITLE = "あなたのホームラボ";
 export interface LedgerInterface {
   id: number;
   name: string;
+  /** Interface kind; omitted in YAML when physical (the default). */
+  kind?: PortalInterfaceKind;
   network: number | null;
   ip: string | null;
   mac: string | null;
@@ -70,7 +73,7 @@ export interface LedgerDevice {
   adminWebScheme?: "http" | "https" | null;
   adminWebPort?: number | null;
   meterEnabled: boolean;
-  note: string | null;
+  description: string | null;
   properties: PortalProperties;
   /** Plugin properties (ledger/20): a second memo map beside
    * properties. Emitted only when non-empty. */
@@ -87,7 +90,7 @@ export interface LedgerNetwork {
   name: string;
   cidr: string | null;
   accent: string;
-  note: string | null;
+  description: string | null;
   properties: PortalProperties;
   /** Plugin properties (ledger/20): a second memo map beside
    * properties. Emitted only when non-empty. */
@@ -106,8 +109,6 @@ export interface LedgerRelation {
   relationName: number;
   fromLabel?: string;
   toLabel?: string;
-  port?: number;
-  protocol?: PortalServiceInput["protocol"];
   properties: PortalProperties;
   /** Plugin properties (ledger/20): a second memo map beside
    * properties. Emitted only when non-empty. */
@@ -135,7 +136,7 @@ export interface LedgerService {
   topPath: string | null;
   monitorPath: string | null;
   serviceUrl: string | null;
-  username: string | null;
+  sshUsername: string | null;
   iconKey: string | null;
   monitorEnabled: boolean;
   properties: PortalProperties;

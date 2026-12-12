@@ -1305,7 +1305,7 @@ describe("status API", () => {
     const registered = await app.request("/api/plugins", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ slotUrl: "http://checker.invalid:8091" }),
+      body: JSON.stringify({ port: 18091 }),
     });
     const pluginId = ((await registered.json()) as { plugin: { id: number } })
       .plugin.id;

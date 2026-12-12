@@ -8,8 +8,10 @@ import type {
   PortalApiService,
   PortalLineEndpointShape,
   PortalProperties,
+  PortalInterfaceKind,
   PortalServiceProtocol,
 } from "../src/portal/types";
+import { PORTAL_INTERFACE_KINDS } from "../src/portal/types";
 import { normalizeServiceIconReference } from "../src/portal/iconCatalog";
 import { buildMonitorUrl, buildServiceUrl } from "../src/portal/urls";
 import { normalizeProperties } from "../src/portal/validation";
@@ -30,7 +32,7 @@ export type NetworkRow = {
   name: string;
   cidr: string | null;
   accent: string;
-  note: string | null;
+  description: string | null;
   properties: string;
   plugin_properties: string | null;
   instruction_properties: string | null;
@@ -53,7 +55,7 @@ export type DeviceRow = {
   admin_web_scheme: string | null;
   admin_web_port: number | null;
   meter_enabled: number;
-  note: string | null;
+  description: string | null;
   properties: string;
   plugin_properties: string | null;
   instruction_properties: string | null;
@@ -66,6 +68,7 @@ export type InterfaceRow = {
   project_id: number;
   device_id: number;
   name: string;
+  kind: string;
   network_id: number | null;
   ip: string | null;
   mac: string | null;
@@ -87,7 +90,7 @@ export type ServiceRow = {
   top_path: string | null;
   monitor_path: string | null;
   service_url: string | null;
-  username: string | null;
+  ssh_username: string | null;
   icon_key: string | null;
   favicon_url: string | null;
   ip: string | null;
@@ -117,8 +120,6 @@ export type RelationRow = {
   to_service_name: string | null;
   from_label: string;
   to_label: string;
-  port: number | null;
-  protocol: PortalServiceProtocol | null;
   properties: string;
   plugin_properties: string | null;
   instruction_properties: string | null;
@@ -216,7 +217,7 @@ export function toApiNetwork(row: NetworkRow): PortalApiNetwork {
     name: row.name,
     cidr: row.cidr,
     accent: row.accent,
-    note: row.note,
+    description: row.description,
     properties: parseProperties(row.properties),
     pluginProperties: parseProperties(row.plugin_properties),
     instructionProperties: parseProperties(row.instruction_properties),
@@ -231,6 +232,11 @@ export function toApiInterface(row: InterfaceRow): PortalApiInterface {
     projectId: asNumber(row.project_id),
     deviceId: asNumber(row.device_id),
     name: row.name,
+    kind: PORTAL_INTERFACE_KINDS.includes(
+      row.kind as PortalInterfaceKind,
+    )
+      ? (row.kind as PortalInterfaceKind)
+      : "physical",
     networkId: row.network_id === null ? null : asNumber(row.network_id),
     ip: row.ip,
     mac: row.mac,
@@ -268,7 +274,7 @@ export function toApiDevice(
     adminWebPort:
       row.admin_web_port === null ? null : asNumber(row.admin_web_port),
     meterEnabled: Boolean(row.meter_enabled),
-    note: row.note,
+    description: row.description,
     properties: parseProperties(row.properties),
     pluginProperties: parseProperties(row.plugin_properties),
     instructionProperties: parseProperties(row.instruction_properties),
@@ -285,7 +291,7 @@ export function toApiService(row: ServiceRow): PortalApiService {
     topPath: row.top_path ?? "",
     monitorPath: row.monitor_path ?? "",
     serviceUrl: row.service_url ?? "",
-    username: row.username ?? "",
+    sshUsername: row.ssh_username ?? "",
   };
   return {
     id: asNumber(row.id),
@@ -302,7 +308,7 @@ export function toApiService(row: ServiceRow): PortalApiService {
     topPath: row.top_path,
     monitorPath: row.monitor_path,
     serviceUrl: row.service_url,
-    username: row.username,
+    sshUsername: row.ssh_username,
     iconKey: normalizeServiceIconReference(row.icon_key, row.favicon_url),
     monitorEnabled: Boolean(row.monitor_enabled),
     sortOrder: asNumber(row.sort_order),
@@ -333,8 +339,6 @@ export function toApiRelation(row: RelationRow): PortalApiRelation {
     toServiceName: row.to_service_name,
     fromLabel: row.from_label,
     toLabel: row.to_label,
-    port: nullableNumber(row.port),
-    protocol: row.protocol,
     properties: parseProperties(row.properties),
     pluginProperties: parseProperties(row.plugin_properties),
     instructionProperties: parseProperties(row.instruction_properties),
@@ -367,7 +371,7 @@ export const RELATION_SELECT = `
          r.from_service_id, r.to_service_id,
          fs.petname AS from_service_name,
          ts.petname AS to_service_name,
-         r.from_label, r.to_label, r.port, r.protocol, r.properties, r.plugin_properties, r.instruction_properties
+         r.from_label, r.to_label, r.properties, r.plugin_properties, r.instruction_properties
   FROM relations r
   JOIN relation_names n ON n.id = r.relation_name_id
   LEFT JOIN interfaces fi ON fi.id = r.from_interface_id

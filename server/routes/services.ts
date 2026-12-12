@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import type { PortalDatabase } from "../db";
 import {
+  conflict,
   databaseConflict,
   saveFailure,
   invalid,
@@ -38,6 +39,19 @@ export function registerServicesRoutes(
   });
 
 
+  // Migration compatibility (2026-12-12): the field was renamed
+  // username -> sshUsername; accept the old name for one cycle.
+  const normalizeLegacyUsername = (input: unknown): unknown => {
+    if (typeof input !== "object" || input === null) {
+      return input;
+    }
+    const record = input as Record<string, unknown>;
+    if (record.sshUsername === undefined && record.username !== undefined) {
+      return { ...record, sshUsername: record.username };
+    }
+    return input;
+  };
+
   const serviceIssues = (
     input: unknown,
     existingId?: number,
@@ -64,7 +78,7 @@ export function registerServicesRoutes(
   };
 
   app.post("/api/services", async (context) => {
-    const input = await jsonBody(context);
+    const input = normalizeLegacyUsername(await jsonBody(context));
     const issues = serviceIssues(input);
     if (issues.length > 0) {
       const failure = invalid(issues);
@@ -86,7 +100,7 @@ export function registerServicesRoutes(
     if (!id) {
       return context.json({ error: "IDが不正です" }, 400);
     }
-    const input = await jsonBody(context);
+    const input = normalizeLegacyUsername(await jsonBody(context));
     const issues = serviceIssues(input, id);
     if (issues.length > 0) {
       const failure = invalid(issues);
@@ -107,6 +121,14 @@ export function registerServicesRoutes(
     const id = parseId(context.req.param("id"));
     if (!id) {
       return context.json({ error: "IDが不正です" }, 400);
+    }
+    const blockers = database.serviceDeletionBlockers(id);
+    if (blockers.relations > 0) {
+      const failure = conflict(
+        "関係が紐づいているためサービスを削除できません",
+        { blockers },
+      );
+      return context.json(failure.body, failure.status);
     }
     return database.deleteService(id)
       ? context.json({ ok: true })

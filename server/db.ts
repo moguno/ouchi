@@ -86,25 +86,81 @@ export interface PluginAction {
   targets?: PluginActionTarget[];
 }
 
+/** Property types a plugin may declare (2026-12-11). Values
+ * live in the registry instruction layer as strings; the type
+ * only drives the portal editor and its encoding. */
+export type PluginPropertyType =
+  | "string"
+  | "number"
+  | "boolean"
+  | "select"
+  | "color"
+  | "icon"
+  | "array"
+  | "map";
+
+/** Element/value types for array and map declarations. */
+export type PluginPropertyItemType =
+  | "string"
+  | "number"
+  | "boolean"
+  | "select"
+  | "color";
+
+/** Entity kinds a property schema may target (entityType
+ * vocabulary, plural). */
+export type PluginPropertyTarget =
+  | "projects"
+  | "networks"
+  | "devices"
+  | "interfaces"
+  | "services"
+  | "relations";
+
+/** One typed property a plugin declares for a target kind.
+ * The registry key is the plugin name + "." + name. */
+export interface PluginPropertyDeclaration {
+  name: string;
+  displayName: string;
+  type: PluginPropertyType;
+  description?: string;
+  placeholder?: string;
+  items?: PluginPropertyItemType;
+  options?: { value: string; displayName: string }[];
+  source?: PluginPropertyTarget;
+  default?: unknown;
+}
+
+export type PluginPropertySchema = Partial<
+  Record<PluginPropertyTarget, PluginPropertyDeclaration[]>
+>;
+
 export interface PluginRecord {
   id: number;
-  slotUrl: string;
+  /** Host port the plugin publishes; null for legacy rows whose
+   * port could not be read across (migration 044) — registered
+   * but undeliverable. */
+  port: number | null;
   name: string | null;
+  displayName: string | null;
   description: string | null;
   icon: string | null;
   settingsPort: number | null;
   settingsPath: string | null;
   actions: PluginAction[];
+  propertySchema: PluginPropertySchema;
   createdAt: number;
 }
 
 export interface PluginInfoInput {
   name?: string;
+  displayName?: string;
   description?: string;
   icon?: string;
   settingsPort?: number;
   settingsPath?: string;
   actions?: PluginAction[];
+  propertySchema?: PluginPropertySchema;
 }
 
 /** The stored actions JSON is written by updatePluginInfo from
@@ -116,6 +172,17 @@ function parsePluginActions(raw: string): PluginAction[] {
     return Array.isArray(parsed) ? (parsed as PluginAction[]) : [];
   } catch {
     return [];
+  }
+}
+
+function parsePluginPropertySchema(raw: string): PluginPropertySchema {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as PluginPropertySchema)
+      : {};
+  } catch {
+    return {};
   }
 }
 
@@ -367,7 +434,7 @@ export class PortalDatabase {
     return (
       this.database
         .prepare(
-          `SELECT id, project_id, name, cidr, accent, note, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
+          `SELECT id, project_id, name, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
            FROM networks ORDER BY sort_order, name, id`,
         )
         .all() as NetworkRow[]
@@ -377,7 +444,7 @@ export class PortalDatabase {
   getNetwork(id: number): PortalApiNetwork | undefined {
     const row = this.database
       .prepare(
-        `SELECT id, project_id, name, cidr, accent, note, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
+        `SELECT id, project_id, name, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
          FROM networks WHERE id = ?`,
       )
       .get(id) as NetworkRow | undefined;
@@ -395,7 +462,7 @@ export class PortalDatabase {
     );
     const result = this.database
       .prepare(
-        `INSERT INTO networks (project_id, name, cidr, accent, note, properties, instruction_properties, dhcp_ranges, sort_order)
+        `INSERT INTO networks (project_id, name, cidr, accent, description, properties, instruction_properties, dhcp_ranges, sort_order)
          VALUES (?, ?, ?, ?, ?,
                  ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM networks)))`,
@@ -405,7 +472,7 @@ export class PortalDatabase {
         input.name.trim(),
         nullableText(input.cidr),
         input.accent.trim(),
-        nullableText(input.note),
+        nullableText(input.description),
         serializeProperties(input.properties ?? {}),
         instructionPropertiesForSave(input) ?? serializeProperties({}),
         serializeDhcpRanges(input.dhcpRanges ?? []),
@@ -423,7 +490,7 @@ export class PortalDatabase {
       .prepare(
         `UPDATE networks
          SET project_id = COALESCE(?, project_id),
-             name = ?, cidr = ?, accent = ?, note = ?,
+             name = ?, cidr = ?, accent = ?, description = ?,
              properties = COALESCE(?, properties),
              instruction_properties = COALESCE(?, instruction_properties),
              dhcp_ranges = COALESCE(?, dhcp_ranges),
@@ -435,7 +502,7 @@ export class PortalDatabase {
         input.name.trim(),
         nullableText(input.cidr),
         input.accent.trim(),
-        nullableText(input.note),
+        nullableText(input.description),
         Object.hasOwn(input, "properties")
           ? serializeProperties(assertUserSaveAllowed(currentNetwork, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
@@ -550,7 +617,7 @@ export class PortalDatabase {
       .prepare(
         `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
                 ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
-                meter_enabled, note, properties, plugin_properties, instruction_properties, sort_order,
+                meter_enabled, description, properties, plugin_properties, instruction_properties, sort_order,
                 management_interface_id
          FROM devices
          ORDER BY sort_order, COALESCE(NULLIF(petname, ''), hostname), id`,
@@ -558,7 +625,7 @@ export class PortalDatabase {
       .all() as DeviceRow[];
     const interfaceRows = this.database
       .prepare(
-        `SELECT id, project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties, plugin_properties, instruction_properties
+        `SELECT id, project_id, device_id, name, kind, network_id, ip, mac, monitor_enabled, properties, plugin_properties, instruction_properties
          FROM interfaces ORDER BY id`,
       )
       .all() as InterfaceRow[];
@@ -591,7 +658,7 @@ export class PortalDatabase {
         `INSERT INTO devices
           (project_id, hostname, petname, category, ssh_user, ssh_port,
            ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
-           meter_enabled, note, properties, instruction_properties, sort_order,
+           meter_enabled, description, properties, instruction_properties, sort_order,
            management_interface_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
@@ -612,7 +679,7 @@ export class PortalDatabase {
         input.adminWebScheme ?? null,
         input.adminWebPort ?? null,
         input.meterEnabled ? 1 : 0,
-        nullableText(input.note),
+        nullableText(input.description),
         serializeProperties(input.properties),
         instructionPropertiesForSave(input) ?? serializeProperties({}),
         input.sortOrder ?? null,
@@ -637,7 +704,7 @@ export class PortalDatabase {
              hostname = ?, petname = ?, category = ?, ssh_user = ?,
              ssh_port = ?, ssh_enabled = ?, sftp_enabled = ?, monitor_enabled = ?, admin_web_enabled = ?,
              admin_web_scheme = ?, admin_web_port = ?,
-             meter_enabled = ?, note = ?,
+             meter_enabled = ?, description = ?,
              properties = COALESCE(?, properties),
              instruction_properties = COALESCE(?, instruction_properties),
              sort_order = COALESCE(?, sort_order),
@@ -658,7 +725,7 @@ export class PortalDatabase {
         input.adminWebScheme ?? null,
         input.adminWebPort ?? null,
         input.meterEnabled ? 1 : 0,
-        nullableText(input.note),
+        nullableText(input.description),
         Object.hasOwn(input, "properties")
           ? serializeProperties(assertUserSaveAllowed(currentDevice, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
@@ -670,7 +737,7 @@ export class PortalDatabase {
     return this.getDevice(id);
   }
 
-  deviceCascadeCounts(
+  deviceDeletionBlockers(
     id: number,
   ): { interfaces: number; services: number; relations: number } {
     const interfaceRow = this.database
@@ -690,12 +757,25 @@ export class PortalDatabase {
       .get(id) as { count: number };
     const relationRow = this.database
       .prepare(
-        `SELECT COUNT(*) AS count FROM relations r
-         JOIN interfaces fi ON fi.id = r.from_interface_id
-         JOIN interfaces ti ON ti.id = r.to_interface_id
-         WHERE fi.device_id = ? OR ti.device_id = ?`,
+        `SELECT COUNT(*) AS count FROM relations
+         WHERE from_interface_id IN (
+           SELECT id FROM interfaces WHERE device_id = ?
+         )
+         OR to_interface_id IN (
+           SELECT id FROM interfaces WHERE device_id = ?
+         )
+         OR from_service_id IN (
+           SELECT s.id FROM services s
+           JOIN interfaces i ON i.id = s.interface_id
+           WHERE i.device_id = ?
+         )
+         OR to_service_id IN (
+           SELECT s.id FROM services s
+           JOIN interfaces i ON i.id = s.interface_id
+           WHERE i.device_id = ?
+         )`,
       )
-      .get(id, id) as { count: number };
+      .get(id, id, id, id) as { count: number };
     return {
       interfaces: asNumber(interfaceRow.count),
       services: asNumber(serviceRow.count),
@@ -704,65 +784,18 @@ export class PortalDatabase {
   }
 
   deleteDevice(id: number): boolean {
-    let transactionOpen = false;
     this.database.exec("BEGIN IMMEDIATE");
-    transactionOpen = true;
     try {
-      const device = this.database
-        .prepare("SELECT id FROM devices WHERE id = ?")
-        .get(id);
-      if (!device) {
-        this.database.exec("COMMIT");
-        transactionOpen = false;
-        return false;
-      }
-
-      this.database
-        .prepare(
-          `DELETE FROM relations
-           WHERE from_interface_id IN (
-             SELECT id FROM interfaces WHERE device_id = ?
-           )
-           OR to_interface_id IN (
-             SELECT id FROM interfaces WHERE device_id = ?
-           )
-           OR from_service_id IN (
-             SELECT s.id FROM services s
-             JOIN interfaces i ON i.id = s.interface_id
-             WHERE i.device_id = ?
-           )
-           OR to_service_id IN (
-             SELECT s.id FROM services s
-             JOIN interfaces i ON i.id = s.interface_id
-             WHERE i.device_id = ?
-           )`,
-        )
-        .run(id, id, id, id);
-      this.database
-        .prepare(
-          `DELETE FROM services
-           WHERE interface_id IN (
-             SELECT id FROM interfaces WHERE device_id = ?
-           )`,
-        )
-        .run(id);
-      this.database
-        .prepare("DELETE FROM interfaces WHERE device_id = ?")
-        .run(id);
       this.database
         .prepare("DELETE FROM device_keys WHERE device_id = ?")
         .run(id);
       const result = this.database
         .prepare("DELETE FROM devices WHERE id = ?")
         .run(id);
-
       this.database.exec("COMMIT");
-      transactionOpen = false;
       return asNumber(result.changes) > 0;
     } catch (error) {
-      if (transactionOpen) {
-        this.database.exec("ROLLBACK");
-      }
+      this.database.exec("ROLLBACK");
       throw error;
     }
   }
@@ -771,7 +804,7 @@ export class PortalDatabase {
     return (
       this.database
         .prepare(
-          `SELECT id, project_id, device_id, name, network_id, ip, mac, properties, plugin_properties, instruction_properties
+          `SELECT id, project_id, device_id, name, kind, network_id, ip, mac, monitor_enabled, properties, plugin_properties, instruction_properties
            FROM interfaces ORDER BY id`,
         )
         .all() as InterfaceRow[]
@@ -781,7 +814,7 @@ export class PortalDatabase {
   getInterface(id: number): PortalApiInterface | undefined {
     const row = this.database
       .prepare(
-        `SELECT id, project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties, plugin_properties, instruction_properties
+        `SELECT id, project_id, device_id, name, kind, network_id, ip, mac, monitor_enabled, properties, plugin_properties, instruction_properties
          FROM interfaces WHERE id = ?`,
       )
       .get(id) as InterfaceRow | undefined;
@@ -803,13 +836,14 @@ export class PortalDatabase {
       input.projectId ?? this.getDevice(input.deviceId)?.projectId ?? 1;
     const result = this.database
       .prepare(
-        `INSERT INTO interfaces (project_id, device_id, name, network_id, ip, mac, monitor_enabled, properties, instruction_properties)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO interfaces (project_id, device_id, name, kind, network_id, ip, mac, monitor_enabled, properties, instruction_properties)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         projectId,
         input.deviceId,
         input.name.trim(),
+        input.kind ?? "physical",
         input.networkId,
         nullableText(input.ip),
         nullableText(input.mac),
@@ -832,7 +866,8 @@ export class PortalDatabase {
       .prepare(
         `UPDATE interfaces
          SET project_id = COALESCE(?, project_id),
-             device_id = ?, name = ?, network_id = ?, ip = ?, mac = ?,
+             device_id = ?, name = ?, kind = COALESCE(?, kind),
+             network_id = ?, ip = ?, mac = ?,
              monitor_enabled = COALESCE(?, monitor_enabled),
              properties = COALESCE(?, properties),
              instruction_properties = COALESCE(?, instruction_properties)
@@ -842,6 +877,7 @@ export class PortalDatabase {
         Object.hasOwn(input, "projectId") ? (input.projectId ?? null) : null,
         input.deviceId,
         input.name.trim(),
+        Object.hasOwn(input, "kind") ? (input.kind ?? null) : null,
         input.networkId,
         nullableText(input.ip),
         nullableText(input.mac),
@@ -894,7 +930,7 @@ export class PortalDatabase {
         .prepare(
           `SELECT s.id, s.project_id, s.interface_id, s.petname,
                   s.description, s.port, s.protocol, s.scheme, s.top_path,
-                  s.monitor_path, s.service_url, s.username, s.icon_key, s.favicon_url,
+                  s.monitor_path, s.service_url, s.ssh_username, s.icon_key, s.favicon_url,
                   s.properties, s.plugin_properties, s.instruction_properties, s.sort_order, s.monitor_enabled,
                   i.ip
            FROM services s
@@ -922,7 +958,7 @@ export class PortalDatabase {
       .prepare(
         `INSERT INTO services
           (project_id, interface_id, petname, description, port, protocol,
-           scheme, top_path, monitor_path, service_url, username, icon_key,
+           scheme, top_path, monitor_path, service_url, ssh_username, icon_key,
            favicon_url, monitor_enabled, properties, instruction_properties, sort_order)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
@@ -939,7 +975,7 @@ export class PortalDatabase {
         nullableText(input.topPath),
         nullableText(input.monitorPath),
         nullableText(input.serviceUrl),
-        nullableText(input.username),
+        nullableText(input.sshUsername),
         normalizeServiceIconReference(input.iconKey, undefined, null),
         null,
         input.monitorEnabled === true ? 1 : 0,
@@ -965,7 +1001,7 @@ export class PortalDatabase {
          SET project_id = COALESCE(?, project_id),
              interface_id = ?, petname = ?,
              description = ?, port = ?, protocol = ?, scheme = ?,
-             top_path = ?, monitor_path = ?, service_url = ?, username = ?, icon_key = ?,
+             top_path = ?, monitor_path = ?, service_url = ?, ssh_username = ?, icon_key = ?,
              favicon_url = ?,
              monitor_enabled = COALESCE(?, monitor_enabled),
              properties = COALESCE(?, properties),
@@ -984,7 +1020,7 @@ export class PortalDatabase {
         nullableText(input.topPath),
         nullableText(input.monitorPath),
         nullableText(input.serviceUrl),
-        nullableText(input.username),
+        nullableText(input.sshUsername),
         normalizeServiceIconReference(input.iconKey, undefined),
         null,
         Object.hasOwn(input, "monitorEnabled")
@@ -1002,28 +1038,21 @@ export class PortalDatabase {
     return this.getService(id);
   }
 
+  serviceDeletionBlockers(id: number): { relations: number } {
+    const row = this.database
+      .prepare(
+        `SELECT COUNT(*) AS count FROM relations
+         WHERE from_service_id = ? OR to_service_id = ?`,
+      )
+      .get(id, id) as { count: number };
+    return { relations: asNumber(row.count) };
+  }
+
   deleteService(id: number): boolean {
-    this.database.exec("BEGIN IMMEDIATE");
-    try {
-      const service = this.database
-        .prepare("SELECT id FROM services WHERE id = ?")
-        .get(id);
-      if (!service) {
-        this.database.exec("COMMIT");
-        return false;
-      }
-      this.database
-        .prepare(
-          "DELETE FROM relations WHERE from_service_id = ? OR to_service_id = ?",
-        )
-        .run(id, id);
-      this.database.prepare("DELETE FROM services WHERE id = ?").run(id);
-      this.database.exec("COMMIT");
-      return true;
-    } catch (error) {
-      this.database.exec("ROLLBACK");
-      throw error;
-    }
+    return asNumber(
+      this.database.prepare("DELETE FROM services WHERE id = ?").run(id)
+        .changes,
+    ) > 0;
   }
 
   listRelations(): PortalApiRelation[] {
@@ -1168,8 +1197,8 @@ export class PortalDatabase {
         `INSERT INTO relations
           (project_id, relation_name_id, from_interface_id, from_service_id,
            to_interface_id, to_service_id,
-           from_label, to_label, port, protocol, properties, instruction_properties)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           from_label, to_label, properties, instruction_properties)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.projectId ?? 1,
@@ -1180,8 +1209,6 @@ export class PortalDatabase {
         input.toServiceId ?? null,
         input.fromLabel?.trim() ?? "",
         input.toLabel?.trim() ?? "",
-        input.port ?? null,
-        input.protocol ?? null,
         serializeProperties(input.properties),
         instructionPropertiesForSave(input) ?? serializeProperties({}),
       );
@@ -1207,7 +1234,6 @@ export class PortalDatabase {
              relation_name_id = ?, from_interface_id = ?, from_service_id = ?,
              to_interface_id = ?, to_service_id = ?,
              from_label = ?, to_label = ?,
-             port = ?, protocol = ?,
              properties = COALESCE(?, properties),
              instruction_properties = COALESCE(?, instruction_properties)
          WHERE id = ?`,
@@ -1221,8 +1247,6 @@ export class PortalDatabase {
         input.toServiceId ?? null,
         input.fromLabel?.trim() ?? "",
         input.toLabel?.trim() ?? "",
-        input.port ?? null,
-        input.protocol ?? null,
         Object.hasOwn(input, "properties")
           ? serializeProperties(assertUserSaveAllowed(currentRelation, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
@@ -1240,8 +1264,6 @@ export class PortalDatabase {
     toServiceId: number | null,
     fromLabel: string,
     toLabel: string,
-    port: number | null,
-    protocol: PortalServiceProtocol | null,
     excludingId?: number,
   ): PortalApiRelation | undefined {
     const row = this.database
@@ -1254,8 +1276,6 @@ export class PortalDatabase {
            AND r.to_service_id IS ?
            AND r.from_label = ?
            AND r.to_label = ?
-           AND r.port IS ?
-           AND r.protocol IS ?
            ${excludingId === undefined ? "" : "AND r.id <> ?"}
          LIMIT 1`,
       )
@@ -1267,8 +1287,6 @@ export class PortalDatabase {
         toServiceId,
         fromLabel,
         toLabel,
-        port,
-        protocol,
         ...(excludingId === undefined ? [] : [excludingId]),
       ) as RelationRow | undefined;
     return row ? toApiRelation(row) : undefined;
@@ -1399,58 +1417,6 @@ export class PortalDatabase {
     return "deleted";
   }
 
-  /**
-   * Resets one plugin's registry entries on one entity: every key
-   * whose first dot-segment is the plugin name is removed from
-   * both registry layers (the plugin-written pluginProperties and
-   * the user-written instructionProperties). The user memo is not
-   * part of the registry and is never touched. Idempotent: no
-   * matching key is a successful no-op. Returns the distinct
-   * deleted keys (sorted), or undefined when the entity does not
-   * exist.
-   */
-  resetPluginProperties(
-    type: MemoEntityType,
-    id: number,
-    pluginName: string,
-  ): { deleted: number; keys: string[] } | undefined {
-    const current = this.getMemoState(type, id);
-    if (!current) {
-      return undefined;
-    }
-    const matches = (key: string) =>
-      key === pluginName || key.startsWith(`${pluginName}.`);
-    const pluginProperties: PortalProperties = {
-      ...current.pluginProperties,
-    };
-    const instructionProperties: PortalProperties = {
-      ...current.instructionProperties,
-    };
-    const keys = new Set<string>();
-    for (const key of Object.keys(pluginProperties)) {
-      if (matches(key)) {
-        delete pluginProperties[key];
-        keys.add(key);
-      }
-    }
-    for (const key of Object.keys(instructionProperties)) {
-      if (matches(key)) {
-        delete instructionProperties[key];
-        keys.add(key);
-      }
-    }
-    if (keys.size > 0) {
-      this.writeMemoState(
-        type,
-        id,
-        current.properties,
-        pluginProperties,
-        instructionProperties,
-      );
-    }
-    const sorted = [...keys].sort();
-    return { deleted: sorted.length, keys: sorted };
-  }
 
   traverseRelations(deviceId: number, depth: number) {
     const device = this.getDevice(deviceId);
@@ -1578,28 +1544,32 @@ export class PortalDatabase {
   listPlugins(): PluginRecord[] {
     const rows = this.database
       .prepare(
-        "SELECT id, slot_url, name, description, icon, settings_port, settings_path, actions, created_at FROM plugins ORDER BY id",
+        "SELECT id, port, name, display_name, description, icon, settings_port, settings_path, actions, property_schema, created_at FROM plugins ORDER BY id",
       )
       .all() as Array<{
       id: number;
-      slot_url: string;
+      port: number | null;
       name: string | null;
+      display_name: string | null;
       description: string | null;
       icon: string | null;
       settings_port: number | null;
       settings_path: string | null;
       actions: string;
+      property_schema: string;
       created_at: number;
     }>;
     return rows.map((row) => ({
       id: row.id,
-      slotUrl: row.slot_url,
+      port: row.port,
       name: row.name,
+      displayName: row.display_name,
       description: row.description,
       icon: row.icon,
       settingsPort: row.settings_port,
       settingsPath: row.settings_path,
       actions: parsePluginActions(row.actions),
+      propertySchema: parsePluginPropertySchema(row.property_schema),
       createdAt: row.created_at,
     }));
   }
@@ -1608,10 +1578,10 @@ export class PortalDatabase {
     return this.listPlugins().find((plugin) => plugin.id === id) ?? null;
   }
 
-  createPlugin(slotUrl: string): PluginRecord {
+  createPlugin(port: number): PluginRecord {
     const result = this.database
-      .prepare("INSERT INTO plugins (slot_url, created_at) VALUES (?, ?)")
-      .run(slotUrl, Date.now());
+      .prepare("INSERT INTO plugins (port, created_at) VALUES (?, ?)")
+      .run(port, Date.now());
     return this.getPlugin(Number(result.lastInsertRowid))!;
   }
 
@@ -1625,16 +1595,20 @@ export class PortalDatabase {
   updatePluginInfo(id: number, info: PluginInfoInput): PluginRecord | null {
     this.database
       .prepare(
-        `UPDATE plugins SET name = ?, description = ?, icon = ?,
-         settings_port = ?, settings_path = ?, actions = ? WHERE id = ?`,
+        `UPDATE plugins SET name = ?, display_name = ?,
+         description = ?, icon = ?, settings_port = ?,
+         settings_path = ?, actions = ?, property_schema = ?
+         WHERE id = ?`,
       )
       .run(
         info.name ?? null,
+        info.displayName ?? null,
         info.description ?? null,
         info.icon ?? null,
         info.settingsPort ?? null,
         info.settingsPath ?? null,
         JSON.stringify(info.actions ?? []),
+        JSON.stringify(info.propertySchema ?? {}),
         id,
       );
     return this.getPlugin(id);

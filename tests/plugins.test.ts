@@ -18,7 +18,7 @@ const fixtureSeedPath = fileURLToPath(
   new URL("./fixtures/home-lab-seed.sql", import.meta.url),
 );
 
-const SLOT_URL = "http://stub-plugin:8091/events";
+const SLOT_URL = "http://host.docker.internal:18091/events";
 
 describe("plugins (mail-slot events)", () => {
   let directory: string;
@@ -45,12 +45,13 @@ describe("plugins (mail-slot events)", () => {
   const flush = () =>
     new Promise((resolve) => setTimeout(resolve, 15));
 
-  const register = (slotUrl: unknown = SLOT_URL) =>
+  const register = (body: unknown = { port: 18091 }) =>
     app.request("/api/plugins", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ slotUrl }),
+      body: JSON.stringify(body),
     });
+  const registerLegacy = (slotUrl: unknown) => register({ slotUrl });
 
   const listPlugins = async () => {
     const response = await app.request("/api/plugins");
@@ -65,6 +66,11 @@ describe("plugins (mail-slot events)", () => {
       seedPath: fixtureSeedPath,
       filename: join(directory, "ledger.sqlite"),
     });
+    // Remove the default pochi registration (port 8091) so the
+    // stub plugin is the only delivery target.
+    for (const plugin of database.listPlugins()) {
+      database.deletePlugin(plugin.id);
+    }
     posts = [];
     stubEvents = [];
     failPosts = false;
@@ -95,36 +101,60 @@ describe("plugins (mail-slot events)", () => {
     // The connect event tells the plugin its own registered id
     // (status reports name it for file callbacks).
     expect(posts[0].body.pluginId).toBe(plugins[0].id);
-    // The view shows the base URL (the full slot URL without the
-    // trailing /events), while delivery still goes to the slot.
-    expect(plugins[0].slotUrl).toBe("http://stub-plugin:8091");
+    // The view carries the registered port; delivery goes to
+    // http://<delivery host>:<port>/events.
+    expect(plugins[0].port).toBe(18091);
     expect(plugins[0].name).toBeNull();
     expect(plugins[0].lastOkAt).not.toBeNull();
   });
 
-  it("registers by base URL alone and delivers to base + /events", async () => {
-    const response = await register("http://stub-plugin:8091");
+  it("accepts a legacy slotUrl body by extracting its port", async () => {
+    const response = await registerLegacy("http://stub-plugin:18091");
     expect(response.status).toBe(200);
     await flush();
     expect(posts).toHaveLength(1);
     expect(posts[0].url).toBe(SLOT_URL);
     expect(posts[0].body.type).toBe("connect");
     const { plugins } = await listPlugins();
-    expect(plugins[0].slotUrl).toBe("http://stub-plugin:8091");
+    expect(plugins[0].port).toBe(18091);
   });
 
-  it("treats the base URL and the full slot URL as the same plugin", async () => {
-    expect((await register("http://stub-plugin:8091")).status).toBe(200);
-    expect((await register(SLOT_URL)).status).toBe(409);
-    expect((await register("http://stub-plugin:8091/")).status).toBe(409);
+  it("treats a legacy slotUrl for the same port as a duplicate", async () => {
+    expect((await register()).status).toBe(200);
+    expect(
+      (await registerLegacy("http://stub-plugin:18091/events")).status,
+    ).toBe(409);
   });
 
-  it("rejects duplicates and invalid slot URLs", async () => {
+  it("rejects duplicates and invalid ports", async () => {
     expect((await register()).status).toBe(200);
     expect((await register()).status).toBe(409);
-    expect((await register("not a url")).status).toBe(400);
-    expect((await register("ftp://example.com/slot")).status).toBe(400);
-    expect((await register("")).status).toBe(400);
+    expect((await register({ port: 0 })).status).toBe(400);
+    expect((await register({ port: 65536 })).status).toBe(400);
+    expect((await register({ port: 1.5 })).status).toBe(400);
+    expect((await register({})).status).toBe(400);
+    expect((await registerLegacy("not a url")).status).toBe(400);
+    expect((await registerLegacy("ftp://example.com/slot")).status).toBe(400);
+    // A legacy URL without an explicit port cannot be read across.
+    expect((await registerLegacy("http://stub-plugin")).status).toBe(400);
+    expect((await registerLegacy("")).status).toBe(400);
+  });
+
+  it("registers pochi on port 8091 by default, once only", async () => {
+    const fresh = new PortalDatabase({
+      seedPath: fixtureSeedPath,
+      filename: join(directory, "fresh.sqlite"),
+    });
+    expect(fresh.listPlugins().map((plugin) => plugin.port)).toEqual([
+      8091,
+    ]);
+    const pochi = fresh.listPlugins()[0];
+    fresh.deletePlugin(pochi.id);
+    const reopened = new PortalDatabase({
+      seedPath: fixtureSeedPath,
+      filename: join(directory, "fresh.sqlite"),
+    });
+    expect(reopened.listPlugins()).toHaveLength(0);
   });
 
   it("fills plugin information from the join event on a tick", async () => {
@@ -206,7 +236,7 @@ describe("sanitizeJoinInfo", () => {
         name: "pochi",
         settings: { port: 70000, path: "relative" },
       }),
-    ).toEqual({ name: "pochi", actions: [] });
+    ).toEqual({ name: "pochi", actions: [], propertySchema: {} });
     expect(
       sanitizeJoinInfo({
         type: "join",
@@ -216,8 +246,108 @@ describe("sanitizeJoinInfo", () => {
       settingsPort: 8091,
       settingsPath: "/settings",
       actions: [],
+      propertySchema: {},
     });
     expect(sanitizeJoinInfo({ type: "notify" })).toBeNull();
     expect(sanitizeJoinInfo("join")).toBeNull();
+  });
+
+  it("keeps a valid property schema and drops malformed entries", () => {
+    const info = sanitizeJoinInfo({
+      type: "join",
+      name: "pochi",
+      displayName: "pochi.local",
+      propertySchema: {
+        devices: [
+          {
+            name: "log.files",
+            displayName: "ログファイル",
+            type: "array",
+            placeholder: "/var/log/...",
+            description: "ログとして宣言するファイル",
+          },
+          { name: "Bad Name", type: "string" },
+          { name: "log.files", type: "string" },
+          { name: "watch.enabled", type: "boolean", default: "yes" },
+          {
+            name: "watch.level",
+            type: "select",
+            options: [
+              { value: "error", displayName: "エラー" },
+              { value: "error", displayName: "重複" },
+              { value: "has:colon" },
+            ],
+            default: "error",
+          },
+          { name: "watch.device", type: "select", source: "devices" },
+          {
+            name: "watch.both",
+            type: "select",
+            options: [{ value: "a" }],
+            source: "devices",
+          },
+          { name: "watch.none", type: "select" },
+          { name: "accent", type: "color", default: "#D97706" },
+          { name: "ports", type: "array", items: "number", default: [80, 443] },
+          { name: "env", type: "map", default: { HOME: "/root" } },
+          { name: "unknown", type: "funky" },
+        ],
+        nowhere: [{ name: "x", type: "string" }],
+      },
+    });
+    expect(info?.displayName).toBe("pochi.local");
+    expect(info?.propertySchema).toEqual({
+      devices: [
+        {
+          name: "log.files",
+          displayName: "ログファイル",
+          type: "array",
+          placeholder: "/var/log/...",
+          description: "ログとして宣言するファイル",
+        },
+        { name: "watch.enabled", displayName: "watch.enabled", type: "boolean" },
+        {
+          name: "watch.level",
+          displayName: "watch.level",
+          type: "select",
+          options: [{ value: "error", displayName: "エラー" }],
+          default: "error",
+        },
+        {
+          name: "watch.device",
+          displayName: "watch.device",
+          type: "select",
+          source: "devices",
+        },
+        {
+          name: "accent",
+          displayName: "accent",
+          type: "color",
+          default: "#d97706",
+        },
+        {
+          name: "ports",
+          displayName: "ports",
+          type: "array",
+          items: "number",
+          default: [80, 443],
+        },
+        {
+          name: "env",
+          displayName: "env",
+          type: "map",
+          default: { HOME: "/root" },
+        },
+      ],
+    });
+  });
+
+  it("drops the schema when the plugin name is not a slug", () => {
+    const info = sanitizeJoinInfo({
+      type: "join",
+      name: "Pochi!",
+      propertySchema: { devices: [{ name: "x", type: "string" }] },
+    });
+    expect(info?.propertySchema).toEqual({});
   });
 });

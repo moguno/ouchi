@@ -13,7 +13,7 @@ INSERT INTO networks (id, project_id, name, cidr, accent, sort_order) VALUES
   (1, 2, 'サンプルネットワーク', '192.168.0.0/24', '#5b9bd6', 10);
 
 INSERT INTO devices
-  (id, project_id, hostname, petname, category, meter_enabled, note, sort_order)
+  (id, project_id, hostname, petname, category, meter_enabled, description, sort_order)
 VALUES
   (1, 2, 'sample-device-1', 'サンプルデバイス1', 'physical', 0, NULL, 10),
   (2, 2, 'sample-device-2', 'サンプルデバイス2', 'physical', 0, NULL, 20);

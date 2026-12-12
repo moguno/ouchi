@@ -24,6 +24,7 @@ import type {
   PortalServiceInput,
   PortalServiceProtocol,
   ValidationIssue,
+  PortalInterfaceKind,
 } from "../src/portal/types";
 import {
   DEFAULT_PROJECT_TITLE,
@@ -216,7 +217,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       name: textValue(item.name),
       cidr: nullableText(item.cidr),
       accent: textValue(item.accent),
-      note: nullableText(item.note),
+      description: nullableText(item.description ?? item.note),
       properties: normalizeProperties(item.properties),
       ...pluginPropertiesField(item.pluginProperties),
       ...instructionPropertiesField(item.instructionProperties),
@@ -288,6 +289,9 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       const synthetic: PortalInterfaceInput = {
         deviceId: index + 1,
         name: textValue(iface.name),
+        ...(iface.kind !== undefined
+          ? { kind: iface.kind as PortalInterfaceKind }
+          : {}),
         networkId:
           typeof iface.network === "number" ? iface.network : null,
         ip: nullableText(iface.ip),
@@ -304,6 +308,10 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       interfaces.push({
         id: idValue(iface.id),
         name: textValue(iface.name),
+        ...(iface.kind !== undefined &&
+        iface.kind !== "physical"
+          ? { kind: iface.kind as PortalInterfaceKind }
+          : {}),
         network: typeof iface.network === "number" ? iface.network : null,
         ip: nullableText(iface.ip),
         mac: nullableText(iface.mac),
@@ -334,7 +342,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       adminWebPort:
         typeof item.adminWebPort === "number" ? item.adminWebPort : null,
       meterEnabled: item.meterEnabled as boolean,
-      note: nullableText(item.note),
+      description: nullableText(item.description ?? item.note),
       properties: normalizeProperties(item.properties),
       ...pluginPropertiesField(item.pluginProperties),
       ...instructionPropertiesField(item.instructionProperties),
@@ -406,8 +414,6 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       toServiceId: "service" in to ? index + 2 : null,
       fromLabel: textValue(item.fromLabel),
       toLabel: textValue(item.toLabel),
-      port: item.port as number | null | undefined,
-      protocol: item.protocol as PortalServiceProtocol | null | undefined,
       properties: normalizeProperties(item.properties),
     };
     issues.push(...validateRelationPayload(synthetic).map((issue) => ({
@@ -446,10 +452,6 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       relationName: idValue(item.relationName),
       fromLabel: textValue(item.fromLabel),
       toLabel: textValue(item.toLabel),
-      ...(typeof item.port === "number" ? { port: item.port } : {}),
-      ...(item.protocol === "tcp" || item.protocol === "udp"
-        ? { protocol: item.protocol }
-        : {}),
       properties: normalizeProperties(item.properties),
       ...pluginPropertiesField(item.pluginProperties),
       ...instructionPropertiesField(item.instructionProperties),
@@ -479,7 +481,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       topPath: nullableText(item.topPath),
       monitorPath: nullableText(item.monitorPath),
       serviceUrl: nullableText(item.serviceUrl),
-      username: nullableText(item.username),
+      sshUsername: nullableText(item.sshUsername ?? item.username),
       monitorEnabled: item.monitorEnabled === true,
       iconKey,
       properties: normalizeProperties(item.properties),
@@ -533,7 +535,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       topPath: nullableText(item.topPath),
       monitorPath: nullableText(item.monitorPath),
       serviceUrl: nullableText(item.serviceUrl),
-      username: nullableText(item.username),
+      sshUsername: nullableText(item.sshUsername ?? item.username),
       iconKey,
       monitorEnabled: item.monitorEnabled === true,
       properties: normalizeProperties(item.properties),
@@ -814,14 +816,12 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       endpointKey(relation.to),
       relation.fromLabel ?? "",
       relation.toLabel ?? "",
-      relation.port ?? "",
-      relation.protocol ?? "",
     ].join("\u0000");
     if (relationKeys.has(key)) {
       issues.push({
         path: `relations[${index}]`,
         message:
-          "同じ関係名・始点・終点・ラベル・ポートの関係が重複しています",
+          "同じ関係名・始点・終点・ラベルの関係が重複しています",
       });
     } else {
       relationKeys.add(key);

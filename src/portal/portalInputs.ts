@@ -16,6 +16,7 @@ export function toInterfaceInput(
   return {
     deviceId: Number(iface.deviceId),
     name: iface.name.trim(),
+    kind: iface.kind ?? "physical",
     networkId: iface.networkId === null ? null : Number(iface.networkId),
     ip: iface.ip || null,
     mac: iface.mac || null,
@@ -41,7 +42,7 @@ export function toDeviceInput(device: PortalDevice): PortalDeviceInput {
     adminWebScheme: device.adminWebScheme ?? null,
     adminWebPort: device.adminWebPort ?? null,
     meterEnabled: device.meterEnabled ?? false,
-    note: device.note || null,
+    description: device.description || null,
     sortOrder: device.sortOrder,
     managementInterfaceId: device.managementInterfaceId
       ? Number(device.managementInterfaceId)
@@ -64,8 +65,6 @@ export function toRelationInput(
     relationName: relation.relationName.trim(),
     fromLabel: relation.fromLabel?.trim() ?? "",
     toLabel: relation.toLabel?.trim() ?? "",
-    port: relation.port,
-    protocol: relation.protocol,
     ...(properties !== undefined ? { properties } : {}),
     ...(instructionProperties !== undefined
       ? { instructionProperties }
@@ -86,7 +85,7 @@ export function toServiceInput(service: PortalService): PortalServiceInput {
     topPath: service.topPath || null,
     monitorPath: service.monitorPath || null,
     serviceUrl: service.serviceUrl || null,
-    username: service.username || null,
+    sshUsername: service.sshUsername || null,
     monitorEnabled: service.monitorEnabled ?? false,
     iconKey: service.iconKey,
     sortOrder: service.sortOrder,

@@ -22,7 +22,6 @@ export type DbOptions = {
   networkSettingsPropertiesMigrationPath?: string;
   networkSortOrderMigrationPath?: string;
   relationServiceEndpointsMigrationPath?: string;
-  relationPortMigrationPath?: string;
   projectsMigrationPath?: string;
   interfacePropertiesMigrationPath?: string;
   projectOuchiMigrationPath?: string;
@@ -45,6 +44,12 @@ export type DbOptions = {
   pluginsMigrationPath?: string;
   pluginActionsMigrationPath?: string;
   dropStatusCardKeysMigrationPath?: string;
+  interfaceKindMigrationPath?: string;
+  pluginPropertySchemaMigrationPath?: string;
+  dropRelationPortProtocolMigrationPath?: string;
+  pluginPortMigrationPath?: string;
+  serviceSshUsernameMigrationPath?: string;
+  deviceNetworkDescriptionMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -353,22 +358,6 @@ export function applySchemaAndMigrations(
           readFileSync(relationServiceEndpointsMigrationPath, "utf8"),
         );
       }
-      const relationColumnsFor018 = database
-        .prepare("PRAGMA table_info(relations)")
-        .all() as Array<{ name: string }>;
-      if (
-        !relationColumnsFor018.some((column) => column.name === "port")
-      ) {
-        const relationPortMigrationPath =
-          options.relationPortMigrationPath ??
-          resolve(
-            root,
-            "contract-v1",
-            "migrations",
-            "018_relation_port.sql",
-          );
-        database.exec(readFileSync(relationPortMigrationPath, "utf8"));
-      }
 
       const projectsTable = database
         .prepare(
@@ -484,7 +473,12 @@ export function applySchemaAndMigrations(
       const serviceColumns = database
         .prepare("PRAGMA table_info(services)")
         .all() as Array<{ name: string }>;
-      if (!serviceColumns.some((column) => column.name === "username")) {
+      if (
+        !serviceColumns.some(
+          (column) =>
+            column.name === "username" || column.name === "ssh_username",
+        )
+      ) {
         const serviceSshRdpMigrationPath =
           options.serviceSshRdpMigrationPath ??
           resolve(
@@ -763,6 +757,141 @@ export function applySchemaAndMigrations(
         database.exec(readFileSync(dropStatusCardKeysMigrationPath, "utf8"));
       }
 
+      const interfaceColumnsForKind = database
+        .prepare("PRAGMA table_info(interfaces)")
+        .all() as Array<{ name: string }>;
+      if (
+        !interfaceColumnsForKind.some((column) => column.name === "kind")
+      ) {
+        const interfaceKindMigrationPath =
+          options.interfaceKindMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "041_interface_kind.sql",
+          );
+        database.exec(readFileSync(interfaceKindMigrationPath, "utf8"));
+      }
+
+      const pluginColumnsForSchema = database
+        .prepare("PRAGMA table_info(plugins)")
+        .all() as Array<{ name: string }>;
+      if (
+        !pluginColumnsForSchema.some(
+          (column) => column.name === "property_schema",
+        )
+      ) {
+        const pluginPropertySchemaMigrationPath =
+          options.pluginPropertySchemaMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "042_plugin_property_schema.sql",
+          );
+        database.exec(
+          readFileSync(pluginPropertySchemaMigrationPath, "utf8"),
+        );
+      }
+
+      // Relations' destination port/protocol (018) are abolished
+      // (2026-12-12): unused for display and monitoring. The
+      // initial schema no longer creates the columns and 018 is
+      // no longer applied, so only older databases carry them;
+      // 043 rebuilds the table without them.
+      const relationColumnsFor043 = database
+        .prepare("PRAGMA table_info(relations)")
+        .all() as Array<{ name: string }>;
+      if (
+        relationColumnsFor043.some((column) => column.name === "port")
+      ) {
+        const dropRelationPortProtocolMigrationPath =
+          options.dropRelationPortProtocolMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "043_drop_relation_port_protocol.sql",
+          );
+        database.exec(
+          readFileSync(dropRelationPortProtocolMigrationPath, "utf8"),
+        );
+      }
+
+      // Plugin registration is port-only (044, 2026-12-12): the
+      // table is rebuilt without slot_url, reading existing rows
+      // across (announced settings port first, then the URL's
+      // port; undeterminable rows keep port NULL and receive no
+      // deliveries).
+      const pluginColumnsForPort = database
+        .prepare("PRAGMA table_info(plugins)")
+        .all() as Array<{ name: string }>;
+      if (
+        pluginColumnsForPort.some((column) => column.name === "slot_url")
+      ) {
+        const pluginPortMigrationPath =
+          options.pluginPortMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "044_plugin_port.sql",
+          );
+        database.exec(readFileSync(pluginPortMigrationPath, "utf8"));
+      }
+
+      // The service username column is renamed to ssh_username
+      // (045, 2026-12-12), matching the API field sshUsername.
+      const serviceColumnsForSshUsername = database
+        .prepare("PRAGMA table_info(services)")
+        .all() as Array<{ name: string }>;
+      if (
+        serviceColumnsForSshUsername.some(
+          (column) => column.name === "username",
+        )
+      ) {
+        const serviceSshUsernameMigrationPath =
+          options.serviceSshUsernameMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "045_service_ssh_username.sql",
+          );
+        database.exec(
+          readFileSync(serviceSshUsernameMigrationPath, "utf8"),
+        );
+      }
+
+      // The device and network note columns are renamed to
+      // description (046, 2026-12-12), matching the API field
+      // description. Applied per table so a partially migrated
+      // database still converges.
+      for (const table of ["devices", "networks"] as const) {
+        const columns = database
+          .prepare(`PRAGMA table_info(${table})`)
+          .all() as Array<{ name: string }>;
+        if (columns.some((column) => column.name === "note")) {
+          const migrationPath =
+            options.deviceNetworkDescriptionMigrationPath ??
+            resolve(
+              root,
+              "contract-v1",
+              "migrations",
+              "046_device_network_description.sql",
+            );
+          const statement = readFileSync(migrationPath, "utf8")
+            .split(";")
+            .find((part) =>
+              part.includes(`ALTER TABLE ${table} RENAME COLUMN`),
+            );
+          if (statement) {
+            database.exec(`${statement};`);
+          }
+        }
+      }
+
       // The seed is a first-run convenience only. Once a ledger has
       // been seeded (or populated), the 'seeded' marker keeps it from
       // ever coming back — even when the user deletes every project
@@ -775,6 +904,15 @@ export function applySchemaAndMigrations(
         .get() as { count: number };
       if (row.count === 0 && !seeded) {
         database.exec(readFileSync(seedPath, "utf8"));
+        // The bundled pochi is registered by default in the
+        // initial database (port 8091, 2026-12-12). It is part
+        // of the seed only: existing databases are untouched,
+        // and unregistering it never brings it back.
+        database
+          .prepare(
+            "INSERT INTO plugins (port, created_at) VALUES (8091, ?)",
+          )
+          .run(Date.now());
         database
           .prepare(
             "INSERT OR IGNORE INTO meta (key, value) VALUES ('seeded', '1')",

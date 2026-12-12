@@ -98,6 +98,7 @@ function interfacesFrom(
       id: String(iface.id),
       deviceId: String(iface.deviceId),
       name: iface.name,
+      kind: iface.kind ?? "physical",
       networkId: iface.networkId === null ? null : String(iface.networkId),
       ip: iface.ip ?? "",
       mac: iface.mac ?? undefined,
@@ -125,7 +126,7 @@ function serviceFrom(service: PortalApiService) {
     topPath: service.topPath ?? "/",
     monitorPath: service.monitorPath ?? "/",
     serviceUrl: service.serviceUrl ?? undefined,
-    username: service.username ?? undefined,
+    sshUsername: service.sshUsername ?? undefined,
     monitorEnabled: service.monitorEnabled ?? false,
     iconKey: normalizeIconKey(service.iconKey),
     sortOrder: service.sortOrder,
@@ -144,7 +145,7 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       name: network.name,
       cidr: network.cidr ?? undefined,
       accent: normalizeAccent(network.accent),
-      note: network.note ?? undefined,
+      description: network.description ?? undefined,
       properties: network.properties ?? {},
       pluginProperties: network.pluginProperties ?? {},
       instructionProperties: network.instructionProperties ?? {},
@@ -162,7 +163,7 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       category: device.category,
       meterEnabled: device.meterEnabled,
       sortOrder: device.sortOrder,
-      note: device.note ?? undefined,
+      description: device.description ?? undefined,
       ssh:
         device.sshUser || device.sshPort
           ? {
@@ -216,8 +217,6 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
         relation.toServiceId === null ? null : String(relation.toServiceId),
       fromLabel: relation.fromLabel,
       toLabel: relation.toLabel,
-      port: relation.port,
-      protocol: relation.protocol,
       properties: relation.properties,
       pluginProperties: relation.pluginProperties ?? {},
       instructionProperties: relation.instructionProperties ?? {},
@@ -299,15 +298,61 @@ export interface PluginActionView {
   targets?: PluginActionTargetView[];
 }
 
+export type PluginPropertyTypeView =
+  | "string"
+  | "number"
+  | "boolean"
+  | "select"
+  | "color"
+  | "icon"
+  | "array"
+  | "map";
+
+export type PluginPropertyItemTypeView =
+  | "string"
+  | "number"
+  | "boolean"
+  | "select"
+  | "color";
+
+export type PluginPropertyTargetView =
+  | "projects"
+  | "networks"
+  | "devices"
+  | "interfaces"
+  | "services"
+  | "relations";
+
+/** One typed property a plugin declares for a target kind.
+ * The registry key is the plugin name + "." + name; values are
+ * stored in the instruction layer as strings. */
+export interface PluginPropertyDeclarationView {
+  name: string;
+  displayName: string;
+  type: PluginPropertyTypeView;
+  description?: string;
+  placeholder?: string;
+  items?: PluginPropertyItemTypeView;
+  options?: { value: string; displayName: string }[];
+  source?: PluginPropertyTargetView;
+  default?: unknown;
+}
+
+export type PluginPropertySchemaView = Partial<
+  Record<PluginPropertyTargetView, PluginPropertyDeclarationView[]>
+>;
+
 export interface PluginViewData {
   id: number;
-  slotUrl: string;
+  port: number | null;
   name: string | null;
+  displayName: string | null;
   description: string | null;
   icon: string | null;
   settingsPort: number | null;
   settingsPath: string | null;
   actions: PluginActionView[];
+  propertySchema: PluginPropertySchemaView;
   createdAt: number;
   lastOkAt: number | null;
   lastAttemptAt: number | null;
@@ -324,13 +369,13 @@ export async function fetchPlugins(
 }
 
 export async function registerPlugin(
-  slotUrl: string,
+  port: number,
   apiBaseUrl = "",
 ): Promise<PluginViewData> {
   const data = await request<{ plugin: PluginViewData }>(
     apiBaseUrl,
     "/api/plugins",
-    { method: "POST", body: JSON.stringify({ slotUrl }) },
+    { method: "POST", body: JSON.stringify({ port }) },
   );
   return data.plugin;
 }
@@ -371,22 +416,6 @@ export async function firePluginAction(
     { method: "POST", body: JSON.stringify(input) },
   );
   return data.requestId;
-}
-
-/** Reset one plugin's registry keys on one entity (both
- * registry layers). Returns how many distinct keys were deleted;
- * an unregistered plugin or zero keys is a successful no-op. */
-export async function resetPluginProperties(
-  entityType: string,
-  entityId: number,
-  plugin: string,
-  apiBaseUrl = "",
-): Promise<{ deleted: number }> {
-  return request<{ deleted: number }>(
-    apiBaseUrl,
-    `/api/plugin-properties/${encodeURIComponent(entityType)}/${entityId}/reset`,
-    { method: "POST", body: JSON.stringify({ plugin }) },
-  );
 }
 
 export interface NoticeViewData {

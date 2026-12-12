@@ -14,13 +14,19 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { burstNoticePolling } from "./NoticeSnackbars";
 
 // Plugins tab (2026-12-08 design): the user registers a plugin by
-// its mail-slot URL — that registration is the whole ceremony. ouchi
-// delivers events (connect / tick / ...) to the slot; the plugin's
+// the host port it publishes — that registration is the whole
+// ceremony. ouchi delivers events (connect / tick / ...) to the
+// slot at that port; the plugin's
 // own information (name, description, settings-screen port/path)
 // arrives via its join event and fills the card. The settings button
 // composes its URL from the current host name and the announced
 // port/path, because a plugin container cannot know the host's
 // address.
+
+/** Fallback label for a plugin that has not joined yet. */
+function pluginLabel(plugin: PluginViewData): string {
+  return plugin.port !== null ? `ポート ${plugin.port}` : "（無効）";
+}
 
 function relativeTime(epochMs: number | null): string {
   if (epochMs === null) {
@@ -51,8 +57,10 @@ function liveness(plugin: PluginViewData): {
 
 export function PluginsTab({
   activeProjectId = null,
+  saveDisabled = false,
 }: {
   activeProjectId?: number | null;
+  saveDisabled?: boolean;
 }) {
   const [plugins, setPlugins] = useState<PluginViewData[] | null>(null);
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
@@ -61,20 +69,25 @@ export function PluginsTab({
     action: PluginActionView;
   } | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [slotUrl, setSlotUrl] = useState("");
+  const [port, setPort] = useState("");
   const [formError, setFormError] = useState("");
   const [registering, setRegistering] = useState(false);
   const [pendingRemoval, setPendingRemoval] =
     useState<PluginViewData | null>(null);
 
   const refresh = useCallback(async () => {
+    if (saveDisabled) {
+      // Demo mode has no API behind it; do not fetch or poll.
+      setPlugins([]);
+      return;
+    }
     try {
       setPlugins(await fetchPlugins());
       setLoadError("");
     } catch {
       setLoadError("プラグインの一覧を取得できませんでした");
     }
-  }, []);
+  }, [saveDisabled]);
 
   useEffect(() => {
     void refresh();
@@ -89,8 +102,8 @@ export function PluginsTab({
     setFormError("");
     setRegistering(true);
     try {
-      await registerPlugin(slotUrl.trim());
-      setSlotUrl("");
+      await registerPlugin(Number(port));
+      setPort("");
       await refresh();
     } catch (error) {
       setFormError(
@@ -162,24 +175,27 @@ export function PluginsTab({
   return (
     <div className="ouchi-plugins">
       <p className="ouchi-plugins-lead">
-        プラグインは ouchi と同じホストで動くプログラムです。プラグインの
-        ベース URL を登録すると、ouchi はそのプラグインへイベント（接続・
-        tick など）を届けられるようになります。イベントの届け先は
-        ベース URL の末尾に /events を付けたメールスロットです。
+        プラグインは ouchi と同じホストで動くプログラムです。プラグインが
+        公開しているポート番号を登録すると、ouchi はそのプラグインへ
+        イベント（接続・tick など）を届けられるようになります。
         プラグインの情報は、参入イベントで本人から届いたものだけを表示します。
       </p>
 
+      <h3>プラグインの登録</h3>
       <form className="ouchi-plugins-form" onSubmit={onRegister}>
         <label>
-          プラグインのベース URL
+          プラグインのポート番号
           <input
-            onChange={(event) => setSlotUrl(event.target.value)}
-            placeholder="http://ouchi-pochi:8091"
-            type="url"
-            value={slotUrl}
+            disabled={saveDisabled}
+            max={65535}
+            min={1}
+            onChange={(event) => setPort(event.target.value)}
+            placeholder="8091"
+            type="number"
+            value={port}
           />
         </label>
-        <button disabled={registering || slotUrl.trim() === ""} type="submit">
+        <button disabled={saveDisabled || registering || port.trim() === ""} type="submit">
           登録する
         </button>
         {formError ? (
@@ -208,14 +224,8 @@ export function PluginsTab({
             </div>
             {plugin.description ? <p>{plugin.description}</p> : null}
             <dl className="ouchi-plugin-meta">
-              <dt>ベース URL</dt>
-              <dd>{plugin.slotUrl}</dd>
-              <dt>設定画面</dt>
-              <dd>
-                {plugin.settingsPort !== null
-                  ? `ポート ${plugin.settingsPort} ・ パス ${plugin.settingsPath ?? "/"}`
-                  : "まだ届いていません"}
-              </dd>
+              <dt>ポート</dt>
+              <dd>{plugin.port !== null ? plugin.port : "（無効）"}</dd>
               <dt>最終応答</dt>
               <dd>{relativeTime(plugin.lastOkAt)}</dd>
             </dl>
@@ -301,14 +311,14 @@ export function PluginsTab({
             );
           }}
           pluginName={
-            pendingAction.plugin.name ?? pendingAction.plugin.slotUrl
+            pendingAction.plugin.name ?? pluginLabel(pendingAction.plugin)
           }
         />
       ) : null}
 
       {pendingRemoval ? (
         <ConfirmDialog
-          description={`「${pendingRemoval.name ?? pendingRemoval.slotUrl}」の登録を解除します。ouchi からこのプラグインへイベントは届かなくなります。`}
+          description={`「${pendingRemoval.name ?? pluginLabel(pendingRemoval)}」の登録を解除します。ouchi からこのプラグインへイベントは届かなくなります。`}
           onCancel={() => setPendingRemoval(null)}
           onConfirm={() => void onRemove()}
           title="プラグインの登録を解除しますか"

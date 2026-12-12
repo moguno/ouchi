@@ -7,8 +7,28 @@ import { createWebServer } from "../src/web.js";
 const JOIN = {
   type: "join",
   name: "pochi",
+  displayName: "pochi.local",
   description: "デバイスの死活監視と情報収集を行うプラグイン",
   settings: { port: 8091, path: "/" },
+  propertySchema: {
+    devices: [
+      {
+        name: "log.files",
+        displayName: "ログファイル",
+        type: "array",
+        placeholder: "/var/log/...",
+        description:
+          "ログとして宣言するファイル（末尾300行、テーリング表示）",
+      },
+      {
+        name: "file.files",
+        displayName: "ファイル",
+        type: "array",
+        placeholder: "/etc/...",
+        description: "ファイルとして宣言するファイル（全文）",
+      },
+    ],
+  },
 };
 
 test("buildJoinEvent は完全な参入情報を返す", () => {

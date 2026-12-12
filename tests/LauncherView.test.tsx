@@ -63,7 +63,7 @@ const data: PortalDataV2 = {
       petname: "SSH接続",
       scheme: "ssh",
       port: 22,
-      username: "root",
+      sshUsername: "root",
       url: "ssh://root@192.168.0.19:22",
     }),
     // RDP appears as a download tile.
@@ -73,7 +73,7 @@ const data: PortalDataV2 = {
       petname: "RDP接続",
       scheme: "rdp",
       port: 3389,
-      username: "moguno",
+      sshUsername: "moguno",
       url: null,
     }),
   ],

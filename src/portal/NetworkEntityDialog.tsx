@@ -143,7 +143,7 @@ export function NetworkEntityDialog({
       name: name.trim(),
       cidr: cidr.trim() || undefined,
       accent: accent.trim(),
-      note: editing?.note,
+      description: editing?.description,
       properties: normalizeProperties(
         propertiesFromDrafts(propertyDrafts),
       ),
@@ -300,8 +300,6 @@ export function NetworkEntityDialog({
       </SettingsPane>
       <SettingsPane active={activeTab === "registry"}>
         <RegistryPane
-          entityId={editing?.id}
-          entityType="networks"
           instructionDrafts={instructionDrafts}
           pluginEntries={pluginPropertyEntries}
           setInstructionDrafts={setInstructionDrafts}

@@ -13,30 +13,29 @@ import {
   type IpamLevel,
 } from "./ipam";
 import { sortNetworksForDisplay } from "./networkOrder";
-import { EntityDialog } from "./EntityDialog";
 import { PluginActionMenuButton } from "./PluginActionMenu";
-import type { EntitySaveHandler } from "./entityDialogTypes";
 import {
   IpamRegisterDialog,
   type IpamRegisterChoice,
 } from "./IpamRegisterDialog";
-import { generateId } from "./validation";
-import type { PortalDataV2, PortalInterface } from "./types";
+import type { PortalDataV2 } from "./types";
 
 interface IpamViewProps {
   data: PortalDataV2;
-  onSaveEntity?: EntitySaveHandler;
+  /** Register a free address: creates the device (new mode) and
+   * interface, then moves to the management screen. Rejects on
+   * failure; the view stays and shows the error. */
+  onRegisterIp?: (
+    choice: IpamRegisterChoice,
+    ipText: string,
+    networkId: string,
+  ) => Promise<void>;
+  /** Open the owning interface in the management screen. */
+  onOpenInterface?: (deviceId: string, interfaceId: string) => void;
   saveDisabled?: boolean;
 }
 
-type IpamFlow =
-  | { type: "choose"; ipText: string; networkId: string }
-  | {
-      type: "device";
-      editingId?: string;
-      initialInterfaces?: PortalInterface[];
-      highlightInterfaceId?: string;
-    };
+type IpamFlow = { type: "choose"; ipText: string; networkId: string };
 
 const NETWORK_STORAGE_KEY = "ouchi.ipam.networkId.v1";
 
@@ -66,7 +65,8 @@ function popupClassName(index: number): string {
 
 export function IpamView({
   data,
-  onSaveEntity,
+  onRegisterIp,
+  onOpenInterface,
   saveDisabled = false,
 }: IpamViewProps) {
   const networks = useMemo(
@@ -98,39 +98,29 @@ export function IpamView({
   );
   const [hoverStart, setHoverStart] = useState<number | undefined>(undefined);
   const [flow, setFlow] = useState<IpamFlow | null>(null);
+  const [registerError, setRegisterError] = useState<string>();
+  const [registering, setRegistering] = useState(false);
 
-  function openDevice(deviceId: string) {
-    setFlow({ type: "device", editingId: deviceId });
-  }
-
-  function handleRegisterNext(
+  async function handleRegisterNext(
     choice: IpamRegisterChoice,
     ipText: string,
     networkId: string,
   ) {
-    const provisional: PortalInterface = {
-      id: generateId("interface"),
-      deviceId: choice.mode === "existing" ? choice.deviceId : "",
-      name: "",
-      networkId,
-      ip: ipText,
-    };
-    if (choice.mode === "new") {
-      setFlow({
-        type: "device",
-        initialInterfaces: [provisional],
-        highlightInterfaceId: provisional.id,
-      });
-    } else {
-      const existing = data.interfaces.filter(
-        (iface) => iface.deviceId === choice.deviceId,
+    if (saveDisabled || registering) {
+      return;
+    }
+    setRegistering(true);
+    setRegisterError(undefined);
+    try {
+      await onRegisterIp?.(choice, ipText, networkId);
+      setFlow(null);
+    } catch (cause) {
+      setFlow(null);
+      setRegisterError(
+        cause instanceof Error ? cause.message : "登録に失敗しました",
       );
-      setFlow({
-        type: "device",
-        editingId: choice.deviceId,
-        initialInterfaces: [...existing, provisional],
-        highlightInterfaceId: provisional.id,
-      });
+    } finally {
+      setRegistering(false);
     }
   }
 
@@ -160,6 +150,12 @@ export function IpamView({
       <header className="ouchi-ipam-header">
         <h1>IPアドレス管理</h1>
       </header>
+
+      {registerError && (
+        <div className="ouchi-ipam-error" role="alert">
+          {registerError}
+        </div>
+      )}
 
       <div className="ouchi-ipam-body">
         {networks.length === 0 ? (
@@ -196,7 +192,7 @@ export function IpamView({
                       <span className="ouchi-ipam-crumb-wrap" key={crumb.level}>
                         {index > 0 && (
                           <span aria-hidden="true" className="ouchi-ipam-sep">
-                            /
+                            ›
                           </span>
                         )}
                         {crumb.level < level ? (
@@ -279,7 +275,10 @@ export function IpamView({
                             ? () => {
                                 const entry = usedByIp.get(cell.start);
                                 if (entry) {
-                                  openDevice(entry.deviceId);
+                                  onOpenInterface?.(
+                                    entry.deviceId,
+                                    entry.interfaceId,
+                                  );
                                 }
                               }
                             : cell.state === "free" && network
@@ -492,23 +491,8 @@ export function IpamView({
           ipText={flow.ipText}
           onClose={() => setFlow(null)}
           onNext={(choice) =>
-            handleRegisterNext(choice, flow.ipText, flow.networkId)
+            void handleRegisterNext(choice, flow.ipText, flow.networkId)
           }
-        />
-      )}
-      {flow?.type === "device" && (
-        <EntityDialog
-          data={data}
-          editingId={flow.editingId}
-          highlightInterfaceId={flow.highlightInterfaceId}
-          initialInterfaces={flow.initialInterfaces}
-          kind="device"
-          onClose={() => setFlow(null)}
-          onSave={(kind, entity) => {
-            setFlow(null);
-            onSaveEntity?.(kind, entity);
-          }}
-          saveDisabled={saveDisabled}
         />
       )}
     </div>

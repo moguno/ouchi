@@ -1,7 +1,6 @@
 import type { Hono } from "hono";
 import type { PortalDatabase } from "../db";
 import { MEMO_TABLES, type MemoEntityType } from "../db";
-import type { EventApi } from "../eventApi";
 import { invalid, jsonBody, parseId } from "../http";
 import type { ValidationIssue } from "../../src/portal/types";
 import {
@@ -15,14 +14,10 @@ import {
 // an ordinary save cannot write: they are created and replaced only
 // here (and through the MCP tools that call this API). The DELETE
 // below is the writer's own cleanup path; the portal never calls
-// it — in the portal the registry is display-only per key. The one
-// portal-driven write is the per-plugin reset below: it removes a
-// whole plugin's keys from both registry layers and notifies the
-// plugin, which takes part in re-initializing.
+// it — in the portal the registry is display-only per key.
 export function registerPluginPropertyRoutes(
   app: Hono,
   database: PortalDatabase,
-  eventApi: EventApi,
 ) {
   app.put("/api/plugin-properties/:entityType/:entityId", async (context) => {
     const entityType = context.req.param("entityType");
@@ -111,65 +106,5 @@ export function registerPluginPropertyRoutes(
       return context.json(failure.body, failure.status);
     }
     return context.json({ ok: true });
-  });
-
-  // Per-plugin registry reset (2026-12-09, path fixed by the API
-  // governance review): remove every registry key whose first
-  // dot-segment is the plugin name, from both registry layers,
-  // and notify the plugin (when one is registered under that
-  // name) so it can re-initialize. Idempotent: an unregistered
-  // plugin name or zero matching keys is a successful no-op that
-  // still reports the deleted count. Only a missing entity is a
-  // 404.
-  app.post("/api/plugin-properties/:entityType/:entityId/reset", async (context) => {
-    const entityType = context.req.param("entityType");
-    if (!Object.hasOwn(MEMO_TABLES, entityType)) {
-      return context.json({ error: "エンティティ種別が不正です" }, 400);
-    }
-    const entityId = parseId(context.req.param("entityId"));
-    if (!entityId) {
-      return context.json({ error: "IDが不正です" }, 400);
-    }
-    const rawBody = await jsonBody(context);
-    const body: { plugin?: unknown } =
-      rawBody !== null && typeof rawBody === "object"
-        ? (rawBody as { plugin?: unknown })
-        : {};
-    const plugin =
-      typeof body.plugin === "string" ? body.plugin.trim() : "";
-    if (!plugin) {
-      const failure = invalid([
-        { path: "plugin", message: "プラグイン名は必須です" },
-      ]);
-      return context.json(failure.body, failure.status);
-    }
-    const result = database.resetPluginProperties(
-      entityType as MemoEntityType,
-      entityId,
-      plugin,
-    );
-    if (!result) {
-      return context.json({ error: "対象が見つかりません" }, 404);
-    }
-    const registered = database
-      .listPlugins()
-      .find((item) => item.name === plugin);
-    if (registered) {
-      eventApi.publishOutbound({
-        type: "registry-reset",
-        pluginId: registered.id,
-        entityType,
-        entityId,
-        plugin,
-        deleted: result.deleted,
-        keys: result.keys,
-      });
-    }
-    return context.json({
-      entityType,
-      id: entityId,
-      plugin,
-      deleted: result.deleted,
-    });
   });
 }

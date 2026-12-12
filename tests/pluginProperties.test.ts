@@ -49,7 +49,7 @@ describe("plugin properties", () => {
       sshUser: null,
       sshPort: null,
       meterEnabled: false,
-      note: null,
+      description: null,
       properties,
       ...extra,
     };
@@ -81,7 +81,7 @@ describe("plugin properties", () => {
         sshUser: null,
         sshPort: null,
         meterEnabled: false,
-        note: null,
+        description: null,
         properties: { user_note: "hello" },
       }),
     });
@@ -182,7 +182,7 @@ describe("plugin properties", () => {
         sshUser: null,
         sshPort: null,
         meterEnabled: false,
-        note: null,
+        description: null,
         properties: {},
         pluginProperties: { owner_plugin: "docker-dock" },
       }),
@@ -545,132 +545,5 @@ describe("plugin properties", () => {
     });
     expect(imported19.status).toBe(200);
     expect((await getDevice()).managementInterfaceId).toBe(iface.id);
-  });
-
-  it("resets one plugin's registry keys across both layers", async () => {
-    await setPluginProperty("pochi.syslog.level", "err");
-    await setPluginProperty("pochi.disabled", "0");
-    await setPluginProperty("discover.autoupdate", "1");
-    // Instruction keys live in their own layer, written through an
-    // ordinary save.
-    const saved = await put(
-      `/api/devices/${deviceId}`,
-      deviceBody(
-        { user_note: "hello" },
-        {
-          instructionProperties: {
-            "pochi.syslog.filenames": "/var/log/messages",
-            "other.note": "keep",
-          },
-        },
-      ),
-    );
-    expect(saved.status).toBe(200);
-
-    const reset = await app.request(
-      `/api/plugin-properties/devices/${deviceId}/reset`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plugin: "pochi" }),
-      },
-    );
-    expect(reset.status).toBe(200);
-    expect(await json(reset)).toEqual({
-      entityType: "devices",
-      id: deviceId,
-      plugin: "pochi",
-      deleted: 3,
-    });
-
-    const device = await getDevice();
-    expect(device.pluginProperties).toEqual({
-      "discover.autoupdate": "1",
-    });
-    expect(device.instructionProperties).toEqual({ "other.note": "keep" });
-    expect(device.properties).toEqual({ user_note: "hello" });
-
-    // Idempotent: a second reset is a successful no-op.
-    const again = await app.request(
-      `/api/plugin-properties/devices/${deviceId}/reset`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plugin: "pochi" }),
-      },
-    );
-    expect(again.status).toBe(200);
-    expect((await json<{ deleted: number }>(again)).deleted).toBe(0);
-
-    // An unregistered plugin name is not an error either.
-    const unknown = await app.request(
-      `/api/plugin-properties/devices/${deviceId}/reset`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plugin: "nope" }),
-      },
-    );
-    expect(unknown.status).toBe(200);
-
-    // Validation: missing plugin name is a 400, a missing entity a
-    // 404, an unknown entity type a 400.
-    const noName = await app.request(
-      `/api/plugin-properties/devices/${deviceId}/reset`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      },
-    );
-    expect(noName.status).toBe(400);
-    const noEntity = await app.request(
-      `/api/plugin-properties/devices/99999/reset`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plugin: "pochi" }),
-      },
-    );
-    expect(noEntity.status).toBe(404);
-    const badType = await app.request(
-      `/api/plugin-properties/widgets/${deviceId}/reset`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plugin: "pochi" }),
-      },
-    );
-    expect(badType.status).toBe(400);
-  });
-
-  it("notifies the registered plugin about a registry reset", async () => {
-    const { EventApi } = await import("../server/eventApi");
-    const eventApi = new EventApi();
-    const outbound: unknown[] = [];
-    eventApi.onOutbound((event) => outbound.push(event));
-    const localApp = createApp(database, { eventApi });
-    const plugin = database.createPlugin("http://plugin.invalid");
-    database.updatePluginInfo(plugin.id, { name: "pochi" });
-    await setPluginProperty("pochi.disabled", "0");
-
-    const reset = await localApp.request(
-      `/api/plugin-properties/devices/${deviceId}/reset`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plugin: "pochi" }),
-      },
-    );
-    expect(reset.status).toBe(200);
-    expect(outbound).toContainEqual({
-      type: "registry-reset",
-      pluginId: plugin.id,
-      entityType: "devices",
-      entityId: deviceId,
-      plugin: "pochi",
-      deleted: 1,
-      keys: ["pochi.disabled"],
-    });
   });
 });

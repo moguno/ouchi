@@ -5,6 +5,10 @@ services:
     restart: unless-stopped
     ports:
       - "3000:3000"
+    # Lets the portal reach plugins published on host ports via
+    # host.docker.internal (Linux needs this mapping explicitly).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ouchi-data:/app/data
     environment:

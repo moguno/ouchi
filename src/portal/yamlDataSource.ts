@@ -158,7 +158,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       name,
       cidr: nullableText(network.cidr),
       accent: normalizeAccent(network.accent),
-      note: nullableText(network.note),
+      description: nullableText(network.description ?? network.note),
       properties: normalizeProperties(network.properties),
       pluginProperties: pluginPropertiesOf(network.pluginProperties),
       instructionProperties: pluginPropertiesOf(network.instructionProperties),
@@ -224,7 +224,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       instructionProperties: pluginPropertiesOf(device.instructionProperties),
       category: text(device.category) as PortalDeviceCategory,
       meterEnabled: device.meterEnabled === true,
-      note: nullableText(device.note),
+      description: nullableText(device.description ?? device.note),
     };
     const sshUser = nullableText(device.sshUser);
     const sshPort = nullableNumber(device.sshPort);
@@ -494,11 +494,6 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       toServiceId: toResolved.serviceId,
       fromLabel,
       toLabel,
-      port: nullableNumber(relation.port) ?? null,
-      protocol:
-        relation.protocol === "tcp" || relation.protocol === "udp"
-          ? relation.protocol
-          : null,
       properties: normalizeProperties(relation.properties),
       pluginProperties: pluginPropertiesOf(relation.pluginProperties),
       instructionProperties: pluginPropertiesOf(relation.instructionProperties),
@@ -555,7 +550,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       topPath: text(service.topPath) || "/",
       monitorPath: text(service.monitorPath) || "/",
       serviceUrl: nullableText(service.serviceUrl),
-      username: nullableText(service.username),
+      sshUsername: nullableText(service.sshUsername),
       monitorEnabled: service.monitorEnabled === true,
       iconKey: normalizeServiceIconReference(
         service.iconKey,

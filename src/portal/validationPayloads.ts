@@ -1,4 +1,5 @@
-import type { ValidationIssue } from "./types";
+import type { PortalInterfaceKind, ValidationIssue } from "./types";
+import { PORTAL_INTERFACE_KINDS } from "./types";
 import {
   isDeviceCategory,
   isNonEmptyString,
@@ -7,7 +8,6 @@ import {
   isRecord,
   isScheme,
   isUsername,
-  relationPortIssues,
   sortOrderIssue,
 } from "./validationCore";
 import {
@@ -92,8 +92,8 @@ export function validateNetworkPayload(input: unknown): ValidationIssue[] {
   if (accentIssue) {
     issues.push(accentIssue);
   }
-  if (input.note !== undefined && !isNullableString(input.note)) {
-    issues.push({ path: "note", message: "メモが不正です" });
+  if (input.description !== undefined && !isNullableString(input.description)) {
+    issues.push({ path: "description", message: "説明が不正です" });
   }
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
@@ -273,8 +273,8 @@ export function validateDevicePayload(input: unknown): ValidationIssue[] {
   if (typeof input.meterEnabled !== "boolean") {
     issues.push({ path: "meterEnabled", message: "メーター設定が不正です" });
   }
-  if (input.note !== undefined && !isNullableString(input.note)) {
-    issues.push({ path: "note", message: "メモが不正です" });
+  if (input.description !== undefined && !isNullableString(input.description)) {
+    issues.push({ path: "description", message: "説明が不正です" });
   }
   if (input.category === "service" && input.meterEnabled === true) {
     issues.push({
@@ -342,6 +342,12 @@ export function validateInterfacePayload(input: unknown): ValidationIssue[] {
     typeof input.monitorEnabled !== "boolean"
   ) {
     issues.push({ path: "monitorEnabled", message: "監視設定が不正です" });
+  }
+  if (
+    input.kind !== undefined &&
+    !PORTAL_INTERFACE_KINDS.includes(input.kind as PortalInterfaceKind)
+  ) {
+    issues.push({ path: "kind", message: "インターフェース種別が不正です" });
   }
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
@@ -415,9 +421,6 @@ export function validateRelationPayload(input: unknown): ValidationIssue[] {
     issues.push({ path: "relationName", message: "関係名は必須です" });
   }
   issues.push(...relationLabelIssues(input));
-  issues.push(
-    ...relationPortIssues(input.port, input.protocol, "port", "protocol"),
-  );
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
   }
@@ -498,15 +501,21 @@ export function validateServicePayload(input: unknown): ValidationIssue[] {
   ) {
     issues.push({ path: "monitorEnabled", message: "監視設定が不正です" });
   }
-  if (input.username !== undefined && !isNullableString(input.username)) {
-    issues.push({ path: "username", message: "usernameが不正です" });
+  if (
+    input.kind !== undefined &&
+    !PORTAL_INTERFACE_KINDS.includes(input.kind as PortalInterfaceKind)
+  ) {
+    issues.push({ path: "kind", message: "インターフェース種別が不正です" });
+  }
+  if (input.sshUsername !== undefined && !isNullableString(input.sshUsername)) {
+    issues.push({ path: "sshUsername", message: "sshUsernameが不正です" });
   } else if (
-    typeof input.username === "string" &&
-    input.username.trim() !== "" &&
-    !isUsername(input.username.trim())
+    typeof input.sshUsername === "string" &&
+    input.sshUsername.trim() !== "" &&
+    !isUsername(input.sshUsername.trim())
   ) {
     issues.push({
-      path: "username",
+      path: "sshUsername",
       message: "ユーザー名は英数字と . _ - @ \\ で入力してください",
     });
   }

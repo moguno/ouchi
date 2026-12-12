@@ -32,7 +32,7 @@ const sshService: PortalService = {
   protocol: "tcp",
   topPath: "/",
   monitorPath: "/",
-  username: "root",
+  sshUsername: "root",
   iconKey: null,
   url: "ssh://root@192.168.0.19:22",
   monitorUrl: null,
@@ -80,7 +80,7 @@ describe("DeviceCard service tiles", () => {
       petname: "おうちGit",
       scheme: "http",
       port: 3000,
-      username: undefined,
+      sshUsername: undefined,
       url: "http://192.168.0.19:3000/",
     });
     const link = screen.getByRole("link", { name: "おうちGitを開く" });

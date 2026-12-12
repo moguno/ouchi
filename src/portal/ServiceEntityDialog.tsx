@@ -89,7 +89,7 @@ function defaultPort(kind: LinkKind, webScheme: "http" | "https"): number {
 /**
  * The one service settings dialog: the basic fields (name,
  * description, interface, display order) and the link settings
- * (kind, scheme, port, protocol, paths, username) live on the
+ * (kind, scheme, port, protocol, paths, sshUsername) live on the
  * 基本 tab, the icon on the アイコン tab and the memo
  * (properties) on the メモ tab. Everything is saved together by
  * the one submit.
@@ -129,7 +129,7 @@ export function ServiceEntityDialog({
   // 監視パスは後のマイルストーンのためUIを持たない。保存時は既存値を保持する。
   const monitorPath = editing?.monitorPath ?? "/";
   const [serviceUrl, setServiceUrl] = useState(editing?.serviceUrl ?? "");
-  const [username, setUsername] = useState(editing?.username ?? "");
+  const [sshUsername, setSshUsername] = useState(editing?.sshUsername ?? "");
   // アイコンはアイコンタブで編集する（新規作成時は未設定）。
   const [iconKey, setIconKey] = useState<PortalIconReference | null>(
     editing ? editing.iconKey : null,
@@ -154,9 +154,9 @@ export function ServiceEntityDialog({
 
   const scheme: PortalServiceScheme = kind === "web" ? webScheme : kind;
   const usesUsername = kind === "ssh" || kind === "rdp";
-  const effectiveUsername = usesUsername
-    ? username.trim()
-    : (editing?.username ?? "");
+  const effectiveSshUsername = usesUsername
+    ? sshUsername.trim()
+    : (editing?.sshUsername ?? "");
 
   function switchContext(nextKind: LinkKind, nextWebScheme: "http" | "https") {
     const nextDefault = defaultPort(nextKind, nextWebScheme);
@@ -176,7 +176,7 @@ export function ServiceEntityDialog({
     port: Number(port),
     topPath,
     serviceUrl: serviceUrl.trim() || undefined,
-    username: effectiveUsername || undefined,
+    sshUsername: effectiveSshUsername || undefined,
     petname,
   };
   const servicePreview = selectedIface
@@ -202,7 +202,7 @@ export function ServiceEntityDialog({
       topPath: topPath.trim(),
       monitorPath: monitorPath.trim(),
       serviceUrl: serviceUrl.trim() || undefined,
-      username: effectiveUsername || undefined,
+      sshUsername: effectiveSshUsername || undefined,
       iconKey,
       sortOrder:
         sortOrder.trim() === "" ? undefined : Number(sortOrder),
@@ -250,7 +250,7 @@ export function ServiceEntityDialog({
       topPath: topPath.trim(),
       monitorPath: monitorPath.trim(),
       serviceUrl: serviceUrl.trim() || undefined,
-      username: effectiveUsername || undefined,
+      sshUsername: effectiveSshUsername || undefined,
       monitorEnabled,
       iconKey,
       sortOrder:
@@ -285,19 +285,19 @@ export function ServiceEntityDialog({
       </select>
     </label>
   );
-  const usernameField = (
+  const sshUsernameField = (
     <label className="ouchi-field">
       <span>ユーザー名</span>
       <input
-        aria-describedby={errors.username ? "service-username-error" : undefined}
-        aria-invalid={Boolean(errors.username)}
-        onChange={(event) => setUsername(event.target.value)}
+        aria-describedby={errors.sshUsername ? "service-ssh-username-error" : undefined}
+        aria-invalid={Boolean(errors.sshUsername)}
+        onChange={(event) => setSshUsername(event.target.value)}
         placeholder={
           kind === "rdp" ? "空欄なら接続時に入力" : "空欄ならクライアント側の既定ユーザー"
         }
-        value={username}
+        value={sshUsername}
       />
-      <FieldError id="service-username-error">{errors.username}</FieldError>
+      <FieldError id="service-ssh-username-error">{errors.sshUsername}</FieldError>
     </label>
   );
 
@@ -502,7 +502,7 @@ export function ServiceEntityDialog({
       {usesUsername && (
         <div className="ouchi-form-grid ouchi-form-grid--url">
           {portField}
-          {usernameField}
+          {sshUsernameField}
         </div>
       )}
 
@@ -537,8 +537,6 @@ export function ServiceEntityDialog({
       </SettingsPane>
       <SettingsPane active={activeTab === "registry"}>
         <RegistryPane
-          entityId={editing?.id}
-          entityType="services"
           instructionDrafts={instructionDrafts}
           pluginEntries={pluginPropertyEntries}
           setInstructionDrafts={setInstructionDrafts}

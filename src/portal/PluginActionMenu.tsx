@@ -16,6 +16,12 @@ import {
 } from "./apiClient";
 import "./styles/plugin-actions.css";
 
+/** Fallback label for a plugin that has not joined yet. */
+function pluginLabel(plugin: PluginViewData): string {
+  return plugin.port !== null ? `ポート ${plugin.port}` : "（無効）";
+}
+
+
 // Plugin actions on ledger surfaces (2026-12-09): a plugin may
 // declare target kinds for its actions (device, its management
 // interface, an interface, a service), and the portal offers
@@ -139,7 +145,7 @@ export function PluginActionDialogHost() {
       onFire={async (params) => {
         await fire(pending.plugin, pending.action, params, pending.target);
       }}
-      pluginName={pending.plugin.name ?? pending.plugin.slotUrl}
+      pluginName={pending.plugin.name ?? pluginLabel(pending.plugin)}
     />
   );
 }
@@ -289,7 +295,7 @@ export function PluginActionMenuButton({
             {groups.map(({ plugin, actions }) => (
               <div className="ouchi-plugin-action-group" key={plugin.id}>
                 <div className="ouchi-plugin-action-heading">
-                  {plugin.name ?? plugin.slotUrl}
+                  {plugin.name ?? pluginLabel(plugin)}
                 </div>
                 {actions.map((action) => (
                   <button

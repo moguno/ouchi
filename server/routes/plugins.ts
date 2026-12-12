@@ -4,7 +4,7 @@ import type { PluginActionTarget, PortalDatabase } from "../db";
 import type { EventApi } from "../eventApi";
 import { invalid, jsonBody, parseId } from "../http";
 import type { NoticeStore } from "../notices";
-import { normalizePluginBaseUrl, type MailSlotTransport } from "../plugins";
+import { pluginPortFromSlotUrl, type MailSlotTransport } from "../plugins";
 import type { ValidationIssue } from "../../src/portal/types";
 
 export interface ActionTargetContext {
@@ -183,56 +183,58 @@ export function registerPluginRoutes(
   app: Hono,
   { database, pluginTransport, eventApi, noticeStore }: PluginRouteDeps,
 ) {
-  // Registered plugins (mail-slot events, 2026-12-08 design): the
-  // user registers a plugin by its mail-slot URL; ouchi delivers
-  // events through the internal event API, and the transport posts
-  // them to the slot. Plugin information arrives later via join
-  // events and is reflected in these responses.
+  // Registered plugins (mail-slot events, 2026-12-08 design):
+  // the user registers a plugin by the host port it publishes
+  // (port-only registration, 2026-12-12); ouchi delivers events
+  // through the internal event API, and the transport posts them
+  // to http://<delivery host>:<port>/events. Plugin information
+  // arrives later via join events and is reflected in these
+  // responses.
   app.get("/api/plugins", (context) =>
     context.json({ plugins: pluginTransport.list() }),
   );
 
   app.post("/api/plugins", async (context) => {
     const input = await jsonBody(context);
-    const slotUrl =
+    const record =
       typeof input === "object" && input !== null
-        ? (input as { slotUrl?: unknown }).slotUrl
-        : undefined;
-    if (typeof slotUrl !== "string" || slotUrl.trim() === "") {
-      return context.json(
-        { error: "プラグインのベースURLが必要です" },
-        400,
-      );
+        ? (input as { port?: unknown; slotUrl?: unknown })
+        : {};
+    let port: number | null = null;
+    if (
+      typeof record.port === "number" &&
+      Number.isInteger(record.port) &&
+      record.port >= 1 &&
+      record.port <= 65535
+    ) {
+      port = record.port;
+    } else if (typeof record.slotUrl === "string") {
+      // Legacy body (one release): extract the port from the
+      // old base/slot URL. A URL without an explicit port
+      // cannot be read across and is rejected.
+      port = pluginPortFromSlotUrl(record.slotUrl);
     }
-    // Registration takes the plugin's base URL (scheme + host +
-    // port is enough); a trailing "/events" is accepted and means
-    // the same thing. Events are posted to base + "/events".
-    const baseUrl = normalizePluginBaseUrl(slotUrl);
-    if (baseUrl === null) {
+    if (port === null) {
       return context.json(
-        { error: "プラグインのベースURLが不正です" },
+        { error: "プラグインのポート番号が必要です" },
         400,
       );
     }
     const duplicate = database
       .listPlugins()
-      .some(
-        (plugin) =>
-          (normalizePluginBaseUrl(plugin.slotUrl) ?? plugin.slotUrl) ===
-          baseUrl,
-      );
+      .some((plugin) => plugin.port === port);
     if (duplicate) {
       return context.json(
-        { error: "そのベースURLは登録済みです" },
+        { error: "そのポートは登録済みです" },
         409,
       );
     }
     let plugin: ReturnType<PortalDatabase["createPlugin"]>;
     try {
-      plugin = database.createPlugin(baseUrl);
+      plugin = database.createPlugin(port);
     } catch {
       return context.json(
-        { error: "そのベースURLは登録済みです" },
+        { error: "そのポートは登録済みです" },
         409,
       );
     }

@@ -5,15 +5,18 @@ import {
   parseIconifyId,
 } from "./iconCatalog";
 import { ManageDialog } from "./ManageDialog";
+import { isHttpUrl } from "./validation";
 
 type SearchState = "idle" | "loading" | "done" | "error";
 
 /**
- * Standalone Iconify icon picker dialog. Holds a draft selection and
- * applies it only on 決定; キャンセル discards it. The text field is
- * the symbol name itself: a full "prefix:name" can be typed directly,
- * and any text also drives an incremental search whose results line
- * up as an image-only grid (emoji-picker style).
+ * Standalone icon picker dialog. Holds a draft selection and
+ * applies it only on 決定; キャンセル discards it. One text field
+ * takes everything: a keyword drives an incremental Iconify search
+ * whose results line up as an image-only grid (emoji-picker
+ * style), a full "prefix:name" is taken as the symbol itself, an
+ * http(s) URL is taken as a URL icon, and empty means the
+ * default icon.
  */
 export function IconifyPicker({
   value,
@@ -26,7 +29,13 @@ export function IconifyPicker({
 }) {
   const initial = parseIconifyId(value.trim().toLowerCase());
   const [text, setText] = useState(value);
-  const [draftId, setDraftId] = useState(initial ? value.trim().toLowerCase() : "");
+  const [draftId, setDraftId] = useState(
+    initial
+      ? value.trim().toLowerCase()
+      : isHttpUrl(value.trim())
+        ? value.trim()
+        : "",
+  );
   const [results, setResults] = useState<string[]>(
     initial ? [value.trim().toLowerCase()] : [],
   );
@@ -37,7 +46,7 @@ export function IconifyPicker({
   useEffect(() => {
     const query = text.trim();
     const exact = parseIconifyId(query.toLowerCase());
-    if (query.length < 2 && !exact) {
+    if (isHttpUrl(query) || (query.length < 2 && !exact)) {
       setSearchState("idle");
       return;
     }
@@ -85,9 +94,12 @@ export function IconifyPicker({
 
   function handleTextChange(next: string) {
     setText(next);
-    const parsed = parseIconifyId(next.trim().toLowerCase());
+    const trimmed = next.trim();
+    const parsed = parseIconifyId(trimmed.toLowerCase());
     if (parsed) {
       setDraftId(`${parsed.prefix}:${parsed.name}`);
+    } else if (isHttpUrl(trimmed) || trimmed === "") {
+      setDraftId(trimmed);
     }
   }
 
@@ -111,7 +123,7 @@ export function IconifyPicker({
                   setSearchNonce((nonce) => nonce + 1);
                 }
               }}
-              placeholder="github、mdi:server など"
+              placeholder="github、mdi:server、https://… など"
               type="text"
               value={text}
             />
@@ -138,8 +150,8 @@ export function IconifyPicker({
           </button>
         </div>
         <small className="ouchi-iconify-hint">
-          シンボル名を直接入力できます（例:
-          mdi:server）。文字を入れると候補が並びます。
+          キーワードで候補が並びます。mdi:server
+          のようなシンボル名やURLも直接入力できます。空欄はデフォルトアイコンです。
         </small>
         {searchState === "loading" && (
           <p className="ouchi-iconify-note">検索中…</p>
@@ -172,14 +184,13 @@ export function IconifyPicker({
             })}
           </div>
         )}
-        <p className="ouchi-iconify-draft">{draftId || "未選択"}</p>
+        <p className="ouchi-iconify-draft">{draftId || "デフォルト"}</p>
         <div className="ouchi-manage-form-actions">
           <button onClick={onClose} type="button">
             キャンセル
           </button>
           <button
             className="primary"
-            disabled={!draftId}
             onClick={() => onConfirm(draftId)}
             type="button"
           >

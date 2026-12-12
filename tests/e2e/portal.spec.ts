@@ -130,7 +130,7 @@ test("full-screen management and service form expose v1 fields", async ({
   await page.setViewportSize({ width: 1440, height: 1000 });
   await openPortal(page);
   await page.getByRole("button", { name: "管理" }).click();
-  const view = page.getByRole("region", { name: "ポータルを管理" });
+  const view = page.getByRole("region", { name: "ouchiを管理" });
   await expect(view.getByText("SQLite台帳（API）へ保存")).toBeVisible();
   await expect(view.getByText(/localStorage/)).toHaveCount(0);
 

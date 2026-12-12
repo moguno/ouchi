@@ -20,6 +20,19 @@ export async function jsonBody(context: Context): Promise<unknown> {
   }
 }
 
+// Migration compatibility (2026-12-12): device/network note was
+// renamed to description; accept the old name for one cycle.
+export function normalizeLegacyNote(input: unknown): unknown {
+  if (typeof input !== "object" || input === null) {
+    return input;
+  }
+  const record = input as Record<string, unknown>;
+  if (record.description === undefined && record.note !== undefined) {
+    return { ...record, description: record.note };
+  }
+  return input;
+}
+
 export function invalid(issues: ValidationIssue[]) {
   return {
     status: 400 as const,

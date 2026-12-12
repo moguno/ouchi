@@ -95,8 +95,7 @@ describe("Pages sample ledger", () => {
     );
     expect(dbRelations).toHaveLength(2);
     for (const relation of dbRelations) {
-      expect(relation.port).toBe(5432);
-      expect(relation.protocol).toBe("tcp");
+      expect(relation).not.toHaveProperty("port");
       expect(relation.toLabel ?? "").toBe("");
     }
     expect(ledger.relationNames).toEqual([
@@ -603,7 +602,7 @@ describe("ouchi-ledger/17 compatibility", () => {
           name: "LAN",
           cidr: "192.168.0.0/24",
           accent: "#111111",
-          note: null,
+          description: null,
           properties: {},
           dhcpRanges: [],
         },
@@ -616,7 +615,7 @@ describe("ouchi-ledger/17 compatibility", () => {
           sshUser: null,
           sshPort: null,
           meterEnabled: false,
-          note: null,
+          description: null,
           properties: {},
           interfaces: [
             {
@@ -650,7 +649,7 @@ describe("ouchi-ledger/17 compatibility", () => {
           topPath: "/",
           monitorPath: "/",
           serviceUrl: null,
-          username: null,
+          sshUsername: null,
           iconKey: null,
           properties: {},
           enabled: false,
@@ -695,12 +694,12 @@ describe("per-project YAML documents", () => {
       },
       projects: [{ name: "デフォルト" }, { name: "実験" }],
       networks: [
-        { name: "LAN-A", cidr: null, accent: "#111111", note: null },
+        { name: "LAN-A", cidr: null, accent: "#111111", description: null },
         {
           name: "LAN-B",
           cidr: null,
           accent: "#222222",
-          note: null,
+          description: null,
           project: "実験",
         },
       ],

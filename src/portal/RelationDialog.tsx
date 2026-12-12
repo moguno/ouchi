@@ -65,8 +65,6 @@ export function RelationDialog({
           toServiceId: null,
           fromLabel: "",
           toLabel: "",
-          port: null,
-          protocol: null,
           color: firstRelationName?.color ?? "#d5a22b",
           lineStart: firstRelationName?.lineStart ?? "circle",
           lineEnd: firstRelationName?.lineEnd ?? "circle",
@@ -88,16 +86,7 @@ export function RelationDialog({
     );
     setRelation((current) => ({
       ...current,
-      [field]:
-        field === "port"
-          ? value === ""
-            ? null
-            : Number(value)
-          : field === "protocol"
-            ? value === ""
-              ? null
-              : value
-            : value,
+      [field]: value,
           ...(field === "relationName" && definition
             ? {
                 relationNameId: definition.id,
@@ -242,8 +231,6 @@ export function RelationDialog({
         </SettingsPane>
         <SettingsPane active={activeTab === "registry"}>
           <RegistryPane
-          entityId={editing?.id}
-          entityType="relations"
           instructionDrafts={instructionDrafts}
           pluginEntries={pluginPropertyEntries}
           setInstructionDrafts={setInstructionDrafts}

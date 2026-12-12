@@ -260,7 +260,7 @@ function ServiceTile({
           {service.scheme === "ssh" && href
             ? href
             : service.scheme === "rdp"
-              ? `${service.username ? `${service.username}@` : ""}${iface.ip}:${service.port}`
+              ? `${service.sshUsername ? `${service.sshUsername}@` : ""}${iface.ip}:${service.port}`
               : `${service.port}/${service.protocol}`}
         </small>
       </span>

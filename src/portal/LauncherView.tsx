@@ -136,7 +136,7 @@ export function LauncherView({
                       ? buildRdpFile(service, iface)
                       : null;
                   const targetLabel = rdpFile
-                    ? `${service.username ? `${service.username}@` : ""}${iface?.ip}:${service.port}`
+                    ? `${service.sshUsername ? `${service.sshUsername}@` : ""}${iface?.ip}:${service.port}`
                     : url;
                   const content = (
                     <>

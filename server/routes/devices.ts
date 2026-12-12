@@ -1,10 +1,12 @@
 import type { Hono } from "hono";
 import type { PortalDatabase } from "../db";
 import {
+  conflict,
   databaseConflict,
   saveFailure,
   invalid,
   jsonBody,
+  normalizeLegacyNote,
   parseId,
   projectExistenceIssues,
 } from "../http";
@@ -37,7 +39,7 @@ export function registerDevicesRoutes(
   });
 
   app.post("/api/devices", async (context) => {
-    const input = await jsonBody(context);
+    const input = normalizeLegacyNote(await jsonBody(context));
     const issues = validateDevicePayload(input);
     issues.push(...projectExistenceIssues(database, input));
     if (issues.length > 0) {
@@ -60,7 +62,7 @@ export function registerDevicesRoutes(
     if (!id) {
       return context.json({ error: "IDが不正です" }, 400);
     }
-    const input = await jsonBody(context);
+    const input = normalizeLegacyNote(await jsonBody(context));
     const issues = validateDevicePayload(input);
     issues.push(...projectExistenceIssues(database, input));
     if (issues.length > 0) {
@@ -99,6 +101,18 @@ export function registerDevicesRoutes(
     const id = parseId(context.req.param("id"));
     if (!id) {
       return context.json({ error: "IDが不正です" }, 400);
+    }
+    const blockers = database.deviceDeletionBlockers(id);
+    if (
+      blockers.interfaces > 0 ||
+      blockers.services > 0 ||
+      blockers.relations > 0
+    ) {
+      const failure = conflict(
+        "インターフェースやサービス、関係が紐づいているためデバイスを削除できません",
+        { blockers },
+      );
+      return context.json(failure.body, failure.status);
     }
     return database.deleteDevice(id)
       ? context.json({ ok: true })

@@ -203,15 +203,13 @@ export function registerRelationsRoutes(
         value.toServiceId ?? null,
         value.fromLabel?.trim() ?? "",
         value.toLabel?.trim() ?? "",
-        value.port ?? null,
-        value.protocol ?? null,
         editingId,
       )
     ) {
       issues.push({
         path: "relationName",
         message:
-          "同じ関係名・始点・終点・ラベル・ポートの関係はすでに登録されています",
+          "同じ関係名・始点・終点・ラベルの関係はすでに登録されています",
       });
     }
     return issues;

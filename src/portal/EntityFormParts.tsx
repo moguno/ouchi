@@ -1,8 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
-import {
-  registryKeyPlugin,
-  registryResetHandler,
-} from "./registryReset";
+import type { Dispatch, SetStateAction } from "react";
 import type {
   PortalProperties,
   ValidationIssue,
@@ -266,209 +262,69 @@ export function RegistryPane({
   pluginEntries,
   instructionDrafts,
   setInstructionDrafts,
-  entityType,
-  entityId,
 }: {
   pluginEntries: { key: string; value: string }[];
   instructionDrafts: PropertyDraft[];
   setInstructionDrafts: Dispatch<SetStateAction<PropertyDraft[]>>;
-  /** API entity type ("devices" etc.) and id, for the reset. */
-  entityType?: string;
-  entityId?: string;
 }) {
-  // Per-plugin reset (2026-12-09): the only write the portal makes
-  // into the plugin-written layer. It applies immediately (it is
-  // not part of the form's save), removes the plugin's keys from
-  // both layers, and the server notifies the plugin. Available
-  // only in API mode with a stored entity; prefixes already reset
-  // in this dialog session are hidden from both layers below.
-  const resetHandler = registryResetHandler();
-  const numericEntityId =
-    entityId !== undefined && /^\d+$/.test(entityId)
-      ? Number(entityId)
-      : null;
-  const canReset =
-    resetHandler !== null && entityType !== undefined && numericEntityId !== null;
-  const [resetPlugins, setResetPlugins] = useState<ReadonlySet<string>>(
-    new Set(),
-  );
-  const [confirming, setConfirming] = useState<string | null>(null);
-  const [resetBusy, setResetBusy] = useState(false);
-  const [resetNotice, setResetNotice] = useState<string | null>(null);
-  const visibleEntries = pluginEntries.filter(
-    (entry) => !resetPlugins.has(registryKeyPlugin(entry.key)),
-  );
-  const sorted = [...visibleEntries].sort((left, right) =>
+  const sorted = [...pluginEntries].sort((left, right) =>
     left.key.localeCompare(right.key),
   );
-  const resettablePlugins = canReset
-    ? [
-        ...new Set([
-          ...visibleEntries.map((entry) => registryKeyPlugin(entry.key)),
-          ...instructionDrafts
-            .map((draft) => draft.key.trim())
-            .filter((key) => key !== "")
-            .map((key) => registryKeyPlugin(key)),
-        ]),
-      ]
-        .filter((plugin) => !resetPlugins.has(plugin))
-        .sort()
-    : [];
-
-  async function runReset(plugin: string) {
-    if (!resetHandler || entityType === undefined || numericEntityId === null) {
-      return;
-    }
-    setResetBusy(true);
-    try {
-      const deleted = await resetHandler(entityType, numericEntityId, plugin);
-      setResetPlugins((current) => new Set([...current, plugin]));
-      setInstructionDrafts((drafts) =>
-        drafts.filter(
-          (draft) => registryKeyPlugin(draft.key.trim()) !== plugin,
-        ),
-      );
-      setResetNotice(
-        `「${plugin}」のレジストリをリセットしました（${deleted}件のキーを削除）。`,
-      );
-    } catch {
-      setResetNotice(
-        `「${plugin}」のリセットに失敗しました。時間をおいて再度お試しください。`,
-      );
-    } finally {
-      setResetBusy(false);
-      setConfirming(null);
-    }
-  }
 
   return (
-    <>
-      <section
-        aria-labelledby="ouchi-registry-heading"
-        className="ouchi-form-section ouchi-registry"
-      >
-        <header>
-          <div>
-            <strong id="ouchi-registry-heading">レジストリ</strong>
-          </div>
-          <button
-            className="ouchi-secondary-button ouchi-secondary-button--compact"
-            onClick={() =>
-              setInstructionDrafts((current) => [
-                ...current,
-                { id: generateId("property"), key: "", value: "" },
-              ])
-            }
-            type="button"
-          >
-            指示キーを追加
-          </button>
-        </header>
-        {sorted.length > 0 ? (
-          <div className="ouchi-editor-stack ouchi-plugin-properties">
-            {sorted.map((entry) => (
-              <div
-                className="ouchi-property-row ouchi-property-row--registry"
-                key={entry.key}
-              >
-                <div className="ouchi-plugin-property-main">
-                  <strong>{entry.key}</strong>
-                  <span className="ouchi-plugin-property-value">
-                    {entry.value}
-                  </span>
-                </div>
-                <span className="ouchi-registry-writer">自動</span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="ouchi-inline-hint">
-            プラグインが書いた項目はまだありません。
-          </p>
-        )}
-        <p className="ouchi-registry-group-label">指示キー</p>
-        <PropertyDraftRows
-          drafts={instructionDrafts}
-          emptyHint="指示キーは未設定です。必要に応じて行を追加してください。"
-          keyPlaceholder="例: pochi.disabled"
-          labelPrefix="指示キー"
-          setDrafts={setInstructionDrafts}
-          valuePlaceholder="例: false"
-        />
-      </section>
-      {resettablePlugins.length > 0 ? (
-        <section
-          aria-labelledby="ouchi-registry-reset-heading"
-          className="ouchi-form-section ouchi-registry-reset"
+    <section
+      aria-labelledby="ouchi-registry-heading"
+      className="ouchi-form-section ouchi-registry"
+    >
+      <header>
+        <div>
+          <strong id="ouchi-registry-heading">レジストリ</strong>
+        </div>
+        <button
+          className="ouchi-secondary-button ouchi-secondary-button--compact"
+          onClick={() =>
+            setInstructionDrafts((current) => [
+              ...current,
+              { id: generateId("property"), key: "", value: "" },
+            ])
+          }
+          type="button"
         >
-          <header>
-            <div>
-              <strong id="ouchi-registry-reset-heading">
-                プラグインのリセット
-              </strong>
-              <small>
-                そのプラグインのキーを自動・指示の両方から一括で消し、プラグインへ通知します。保存を待たず、押した時点で実行されます。
-              </small>
+          指示キーを追加
+        </button>
+      </header>
+      {sorted.length > 0 ? (
+        <div className="ouchi-editor-stack ouchi-plugin-properties">
+          {sorted.map((entry) => (
+            <div
+              className="ouchi-property-row ouchi-property-row--registry"
+              key={entry.key}
+            >
+              <div className="ouchi-plugin-property-main">
+                <strong>{entry.key}</strong>
+                <span className="ouchi-plugin-property-value">
+                  {entry.value}
+                </span>
+              </div>
+              <span className="ouchi-registry-writer">自動</span>
             </div>
-          </header>
-          <div className="ouchi-editor-stack">
-            {resettablePlugins.map((plugin) =>
-              confirming === plugin ? (
-                <div
-                  className="ouchi-property-row"
-                  key={plugin}
-                >
-                  <div className="ouchi-plugin-property-main">
-                    <strong>{plugin}</strong>
-                    <span className="ouchi-plugin-property-value">
-                      本当にリセットしますか？
-                    </span>
-                  </div>
-                  <button
-                    className="ouchi-manage-danger"
-                    disabled={resetBusy}
-                    onClick={() => void runReset(plugin)}
-                    type="button"
-                  >
-                    リセットする
-                  </button>
-                  <button
-                    disabled={resetBusy}
-                    onClick={() => setConfirming(null)}
-                    type="button"
-                  >
-                    キャンセル
-                  </button>
-                </div>
-              ) : (
-                <div
-                  className="ouchi-property-row"
-                  key={plugin}
-                >
-                  <div className="ouchi-plugin-property-main">
-                    <strong>{plugin}</strong>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setConfirming(plugin);
-                      setResetNotice(null);
-                    }}
-                    type="button"
-                  >
-                    リセット
-                  </button>
-                </div>
-              ),
-            )}
-          </div>
-          {resetNotice ? (
-            <p className="ouchi-inline-hint" role="status">
-              {resetNotice}
-            </p>
-          ) : null}
-        </section>
-      ) : null}
-    </>
+          ))}
+        </div>
+      ) : (
+        <p className="ouchi-inline-hint">
+          プラグインが書いた項目はまだありません。
+        </p>
+      )}
+      <p className="ouchi-registry-group-label">指示キー</p>
+      <PropertyDraftRows
+        drafts={instructionDrafts}
+        emptyHint="指示キーは未設定です。必要に応じて行を追加してください。"
+        keyPlaceholder="例: pochi.disabled"
+        labelPrefix="指示キー"
+        setDrafts={setInstructionDrafts}
+        valuePlaceholder="例: false"
+      />
+    </section>
   );
 }
 

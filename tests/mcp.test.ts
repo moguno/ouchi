@@ -545,7 +545,7 @@ describe("MCP block", () => {
       name: "MCP検証網",
       cidr: "10.44.0.0/24",
       accent: "green",
-      note: "created through MCP",
+      description: "created through MCP",
     })).structuredContent?.result as {
       id: number;
       name: string;
@@ -557,7 +557,7 @@ describe("MCP block", () => {
       name: "MCP検証網 更新",
       cidr: "10.44.0.0/24",
       accent: "blue",
-      note: null,
+      description: null,
     })).structuredContent?.result as { name: string; accent: string };
     expect(updatedNetwork).toMatchObject({
       name: "MCP検証網 更新",
@@ -578,7 +578,7 @@ describe("MCP block", () => {
       sshUser: "monitor",
       sshPort: 22,
       meterEnabled: false,
-      note: null,
+      description: null,
     };
     const device = (await callMcpTool("create_device", deviceInput))
       .structuredContent?.result as {
@@ -784,7 +784,7 @@ describe("MCP block", () => {
       sshUser: null,
       sshPort: null,
       meterEnabled: false,
-      note: null,
+      description: null,
     })).structuredContent?.result as { id: number };
     const iface = (await callMcpTool("create_interface", {
       deviceId: device.id,
@@ -812,7 +812,7 @@ describe("MCP block", () => {
     expect(updated.properties).toEqual({ 役割: "管理用" });
   });
 
-  it("cascades device children through delete_device", async () => {
+  it("blocks delete_device while children remain", async () => {
     const device = (await callMcpTool("create_device", {
       hostname: "mcp-delete-cascade",
       petname: "MCP削除回帰機",
@@ -820,7 +820,7 @@ describe("MCP block", () => {
       sshUser: null,
       sshPort: null,
       meterEnabled: false,
-      note: null,
+      description: null,
     })).structuredContent?.result as { id: number };
     const iface = (await callMcpTool("create_interface", {
       deviceId: device.id,
@@ -847,7 +847,7 @@ describe("MCP block", () => {
       iconKey: "url:https://icons.example/mcp.svg",
     })).structuredContent?.result as { id: number };
 
-    expect(database.deviceCascadeCounts(device.id)).toEqual({
+    expect(database.deviceDeletionBlockers(device.id)).toEqual({
       interfaces: 1,
       services: 1,
       relations: 1,
@@ -855,12 +855,12 @@ describe("MCP block", () => {
     expect(
       (await callMcpTool("delete_device", {
         id: device.id,
-      })).structuredContent?.result,
-    ).toEqual({ ok: true });
-    expect(database.getDevice(device.id)).toBeUndefined();
-    expect(database.getInterface(iface.id)).toBeUndefined();
-    expect(database.getRelation(relation.id)).toBeUndefined();
-    expect(database.getService(service.id)).toBeUndefined();
+      })).isError,
+    ).toBe(true);
+    expect(database.getDevice(device.id)).toBeDefined();
+    expect(database.getInterface(iface.id)).toBeDefined();
+    expect(database.getRelation(relation.id)).toBeDefined();
+    expect(database.getService(service.id)).toBeDefined();
   });
 
   it("rejects duplicate and unresolved relation edges through REST", async () => {
@@ -885,7 +885,7 @@ describe("MCP block", () => {
             {
               path: "relationName",
               message:
-                "同じ関係名・始点・終点・ラベル・ポートの関係はすでに登録されています",
+                "同じ関係名・始点・終点・ラベルの関係はすでに登録されています",
             },
           ],
         },
@@ -936,7 +936,7 @@ describe("MCP block", () => {
         name: network.name,
         cidr: network.cidr,
         accent: network.accent,
-        note: network.note,
+        description: network.description,
         properties: { 方針: "MCP" },
       })
     ).structuredContent?.result as {

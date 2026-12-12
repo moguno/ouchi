@@ -441,10 +441,10 @@ export function upgradeV11LedgerDocument(
 }
 
 /**
- * One-step upgrade from ouchi-ledger/12: relations gain an optional
- * structured destination port and protocol (a pair; both absent means
- * unspecified). Existing documents carry neither key, which /13 reads
- * unchanged, so this step only advances the format.
+ * One-step upgrade from ouchi-ledger/12: /13 added an optional
+ * structured destination port and protocol to relations (abolished
+ * again in 2026-12; the importer now ignores those keys). Existing
+ * documents carry neither key, so this step only advances the format.
  */
 export function upgradeV12LedgerDocument(
   root: RecordValue,

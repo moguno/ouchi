@@ -45,19 +45,6 @@ export type OutboundEvent =
         interfaceId: number | null;
         serviceId: number | null;
       };
-    }
-  /** A registry reset removed this plugin's keys from one entity
-   * (2026-12-09). Targeted at that plugin only, so it can take
-   * part in re-initializing its state. Delivery is best-effort,
-   * like every event here. */
-  | {
-      type: "registry-reset";
-      pluginId: number;
-      entityType: string;
-      entityId: number;
-      plugin: string;
-      deleted: number;
-      keys: string[];
     };
 
 export type InboundEvent =

@@ -404,7 +404,7 @@ export function createPochi(config, deps = {}) {
     // 設定で無効な項目は取得自体を省く（SSH はセクション単位で
     // 組み立てる）。
     const enabled = enabledItemNames(settings);
-    // レジストリのファイル指定は毎周期読み直す（変更・リセットは
+    // レジストリのファイル指定は毎周期読み直す（変更は
     // 次の周期から自然に効く）。取得に失敗した周期は null になり、
     // その周期は file 報告を送らない。
     const registryFiles = await fetchRegistryFiles(target);

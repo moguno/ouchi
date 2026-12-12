@@ -17,7 +17,7 @@ const fixtureSeedPath = fileURLToPath(
   new URL("./fixtures/home-lab-seed.sql", import.meta.url),
 );
 
-const SLOT_URL = "http://stub-plugin:8091/events";
+const SLOT_URL = "http://host.docker.internal:18091/events";
 
 // Plugin notices: notify events riding tick responses become
 // snackbars via GET /api/notices (2026-12-08).
@@ -62,6 +62,11 @@ describe("plugin notices", () => {
       seedPath: fixtureSeedPath,
       filename: join(directory, "ledger.sqlite"),
     });
+    // Remove the default pochi registration (port 8091) so the
+    // stub plugin is the only delivery target.
+    for (const plugin of database.listPlugins()) {
+      database.deletePlugin(plugin.id);
+    }
     posts = [];
     stubEvents = [];
     eventApi = new EventApi();
@@ -73,7 +78,7 @@ describe("plugin notices", () => {
     const registered = await app.request("/api/plugins", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ slotUrl: SLOT_URL }),
+      body: JSON.stringify({ port: 18091 }),
     });
     expect(registered.status).toBe(200);
     await flush();

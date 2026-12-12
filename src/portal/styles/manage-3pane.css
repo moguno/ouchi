@@ -1,0 +1,504 @@
+/* 3-pane management screen (2026-12-11): left tabs,
+   middle hierarchy column, right property editor. */
+
+.ouchi-m3 {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 140px);
+  min-height: 480px;
+}
+
+.ouchi-m3 .ouchi-m3-error {
+  padding: 8px 16px;
+  color: #8a1f1f;
+  background: #fdecec;
+  border-bottom: 1px solid #e5b4b4;
+  font-size: 13px;
+}
+
+.ouchi-m3 .ouchi-m3-panes {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Left: tabs */
+.ouchi-m3 .ouchi-m3-tabs {
+  display: flex;
+  flex-direction: column;
+  width: 150px;
+  flex: none;
+  padding: 10px 0;
+  background: #f4f5f7;
+  border-right: 1px solid #d8dce2;
+}
+
+.ouchi-m3 .ouchi-m3-tabs button {
+  padding: 9px 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-size: 14px;
+  color: #25303a;
+  cursor: pointer;
+}
+
+.ouchi-m3 .ouchi-m3-tabs button:hover {
+  background: #e9ecf1;
+}
+
+.ouchi-m3 .ouchi-m3-tabs button.is-active {
+  background: #6259d8;
+  color: #fff;
+  font-weight: 600;
+}
+
+/* Middle: hierarchy column */
+.ouchi-m3 .ouchi-m3-middle {
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  flex: none;
+  border-right: 1px solid #d8dce2;
+  background: #fff;
+}
+
+.ouchi-m3 .ouchi-m3-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.ouchi-m3 .ouchi-m3-empty {
+  margin: 0;
+  padding: 18px 16px;
+  color: #8a94a3;
+  font-size: 14px;
+}
+
+.ouchi-m3 .ouchi-m3-item {
+  display: flex;
+  align-items: center;
+  padding: 2px 8px 2px 4px;
+}
+
+.ouchi-m3 .ouchi-m3-item.is-indent {
+  padding-left: 30px;
+}
+
+.ouchi-m3 .ouchi-m3-item.is-selected {
+  background: #eceafd;
+}
+
+.ouchi-m3 .ouchi-m3-expander {
+  width: 22px;
+  flex: none;
+  border: 0;
+  background: none;
+  color: #6b7684;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.ouchi-m3 .ouchi-m3-expander-spacer {
+  width: 22px;
+  flex: none;
+}
+
+.ouchi-m3 .ouchi-m3-item-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-size: 15px;
+  color: #25303a;
+  padding: 5px 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ouchi-m3 .ouchi-m3-item-label small {
+  color: #8a94a3;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ouchi-m3 .ouchi-m3-delete {
+  flex: none;
+  border: 0;
+  background: none;
+  color: #b3bac4;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px 6px;
+  visibility: hidden;
+}
+
+.ouchi-m3 .ouchi-m3-item:hover .ouchi-m3-delete,
+.ouchi-m3 .ouchi-m3-item.is-selected .ouchi-m3-delete {
+  visibility: visible;
+}
+
+.ouchi-m3 .ouchi-m3-delete:hover {
+  color: #c92a2a;
+}
+
+.ouchi-m3 .ouchi-m3-delete-confirm {
+  flex: none;
+  border: 0;
+  background: #e5484d;
+  color: #fff;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.ouchi-m3 .ouchi-m3-add {
+  border: 0;
+  background: none;
+  color: #6259d8;
+  font-size: 14px;
+  text-align: left;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.ouchi-m3 .ouchi-m3-add:hover {
+  text-decoration: underline;
+}
+
+.ouchi-m3 .ouchi-m3-add.is-indent {
+  padding-left: 56px;
+}
+
+.ouchi-m3 .ouchi-m3-add:disabled {
+  color: #b3bac4;
+  cursor: default;
+  text-decoration: none;
+}
+
+.ouchi-m3 .ouchi-m3-middle-footer {
+  border-top: 1px solid #e4e8ee;
+  padding: 6px 4px;
+}
+
+.ouchi-m3 .ouchi-m3-plugin-add {
+  display: flex;
+  gap: 6px;
+  padding: 2px 8px;
+}
+
+.ouchi-m3 .ouchi-m3-plugin-add input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  padding: 5px 8px;
+  border: 1px solid #ccd3dc;
+  border-radius: 6px;
+}
+
+/* Right: property grid */
+.ouchi-m3 .ouchi-m3-grid {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fbfcfd;
+}
+
+.ouchi-m3 .ouchi-m3-grid-title {
+  padding: 10px 16px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #25303a;
+  border-bottom: 1px solid #d8dce2;
+  background: #f4f5f7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ouchi-m3 .ouchi-m3-grid-body {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.ouchi-m3 .ouchi-m3-category-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  border: 0;
+  background: #e9ecf1;
+  color: #3c434e;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: left;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+.ouchi-m3 .ouchi-m3-row {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  border-bottom: 1px solid #eef1f5;
+  font-size: 14.5px;
+}
+
+.ouchi-m3 .ouchi-m3-row.is-selected {
+  background: #f0eefc;
+}
+
+.ouchi-m3 .ouchi-m3-row-name {
+  padding: 6px 12px;
+  color: #5b6472;
+  font-weight: 600;
+  border-right: 1px solid #e4e8ee;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ouchi-m3 .ouchi-m3-row-value {
+  padding: 3px 8px;
+  min-width: 0;
+}
+
+.ouchi-m3 .ouchi-m3-row-value input[type="text"],
+.ouchi-m3 .ouchi-m3-row-value select {
+  width: 100%;
+  font-size: 14.5px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #25303a;
+}
+
+.ouchi-m3 .ouchi-m3-row-value input[type="text"]:hover,
+.ouchi-m3 .ouchi-m3-row-value select:hover {
+  border-color: #ccd3dc;
+}
+
+.ouchi-m3 .ouchi-m3-row-value input[type="text"]:focus,
+.ouchi-m3 .ouchi-m3-row-value select:focus {
+  border-color: #6259d8;
+  background: #fff;
+  outline: none;
+}
+
+.ouchi-m3 .ouchi-m3-readonly {
+  display: block;
+  padding: 3px 6px;
+  color: #55606a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ouchi-m3 .ouchi-m3-color {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ouchi-m3 .ouchi-m3-color input[type="color"] {
+  width: 34px;
+  height: 24px;
+  flex: none;
+  border: 1px solid #ccd3dc;
+  border-radius: 4px;
+  padding: 1px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.ouchi-m3 .ouchi-m3-collection {
+  display: block;
+}
+
+.ouchi-m3 .ouchi-m3-collection-head {
+  border: 0;
+  background: none;
+  color: #25303a;
+  font-size: 14.5px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+.ouchi-m3 .ouchi-m3-collection-rows {
+  display: block;
+  padding: 2px 0 6px 18px;
+}
+
+.ouchi-m3 .ouchi-m3-collection-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.ouchi-m3 .ouchi-m3-collection-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  border-color: #e4e8ee;
+  background: #fff;
+}
+
+.ouchi-m3 .ouchi-m3-mini {
+  flex: none;
+  border: 0;
+  background: none;
+  color: #b3bac4;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.ouchi-m3 .ouchi-m3-mini:hover {
+  color: #c92a2a;
+}
+
+.ouchi-m3 .ouchi-m3-grid-empty {
+  padding: 16px;
+  color: #8a94a3;
+  font-size: 13px;
+}
+
+.ouchi-m3 .ouchi-m3-description {
+  flex: none;
+  border-top: 1px solid #d8dce2;
+  background: #f4f5f7;
+  padding: 10px 16px;
+  min-height: 64px;
+  font-size: 13.5px;
+  color: #3c434e;
+}
+
+.ouchi-m3 .ouchi-m3-description p {
+  margin: 2px 0 0;
+  color: #5b6472;
+}
+
+.ouchi-m3 .ouchi-m3-description-key {
+  margin-left: 8px;
+  color: #8a93a3;
+  font-family: ui-monospace, monospace;
+  font-size: 12.5px;
+}
+
+
+
+/* Drag & drop reordering (plain arrow cursor, user request
+   2026-12-11: no grab hand). */
+.ouchi-m3 .ouchi-m3-item[draggable="true"] .ouchi-m3-item-label {
+  cursor: default;
+}
+
+.ouchi-m3 .ouchi-m3-item.is-dragging {
+  opacity: 0.4;
+}
+
+.ouchi-m3 .ouchi-m3-item.drop-before {
+  box-shadow: inset 0 2px 0 #6259d8;
+}
+
+.ouchi-m3 .ouchi-m3-item.drop-after {
+  box-shadow: inset 0 -2px 0 #6259d8;
+}
+
+/* Row icons: device category + unified interface mark */
+.ouchi-m3 .ouchi-m3-item-label .ouchi-device-category-icon,
+.ouchi-m3 .ouchi-m3-interface-icon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  align-self: center;
+}
+
+.ouchi-m3 .ouchi-m3-interface-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Service row icon: the board mark carries padding: 5px
+   !important, which would shrink the glyph to 16px. */
+.ouchi-m3 .ouchi-service-mark {
+  padding: 0 !important;
+  flex: none;
+  align-self: center;
+}
+
+/* Settings tab: the middle column has nothing to pick. */
+.ouchi-m3 .ouchi-m3-middle.is-disabled {
+  background: #f2f4f7;
+}
+
+/* Icon picker inside a property row: keep it within the cell. */
+.ouchi-m3 .ouchi-m3-icon-editor {
+  display: block;
+  min-width: 0;
+}
+.ouchi-m3 .ouchi-m3-icon-editor .ouchi-icon-picker-heading {
+  display: none;
+}
+.ouchi-m3 .ouchi-m3-icon-editor .ouchi-icon-field-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ouchi-m3 .ouchi-m3-icon-editor .ouchi-icon-field-input {
+  flex: 1;
+  min-width: 0;
+}
+.ouchi-m3 .ouchi-m3-icon-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.ouchi-m3 .ouchi-m3-icon-button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Utility tab in the right pane; no annotation notes. */
+.ouchi-m3 .ouchi-m3-utility {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  background: #fff;
+}
+.ouchi-m3 .ouchi-m3-utility .ouchi-utility-section {
+  padding: 12px 16px;
+}
+.ouchi-m3 .ouchi-m3-utility .ouchi-manage-note {
+  display: none;
+}
+
+/* Plugin / utility tabs: their own UI instead of the 3 panes. */
+.ouchi-m3 .ouchi-m3-own {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  background: #fff;
+}
+.ouchi-m3 .ouchi-m3-own .ouchi-plugins,
+.ouchi-m3 .ouchi-m3-own .ouchi-utility-section {
+  padding: 12px 16px;
+}
+.ouchi-m3 .ouchi-m3-own .ouchi-plugins-lead,
+.ouchi-m3 .ouchi-m3-own .ouchi-manage-note {
+  display: none;
+}

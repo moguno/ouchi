@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IpamView } from "../src/portal/IpamView";
 import type { PortalDataV2 } from "../src/portal/types";
@@ -126,9 +126,10 @@ describe("IpamView", () => {
     return cell as HTMLElement;
   }
 
-  it("opens the register chooser from a free cell and pre-adds the interface on an existing device", () => {
+  it("registers on an existing device from a free cell", async () => {
+    const onRegisterIp = vi.fn().mockResolvedValue(undefined);
     const { container } = render(
-      <IpamView data={data} onSaveEntity={vi.fn()} />,
+      <IpamView data={data} onRegisterIp={onRegisterIp} />,
     );
     fireEvent.click(cellByOctet(container, "50", "is-free"));
     expect(
@@ -143,51 +144,64 @@ describe("IpamView", () => {
       "デバイス",
     ) as HTMLSelectElement;
     fireEvent.change(deviceSelect, { target: { value: "d2" } });
-    fireEvent.click(screen.getByRole("button", { name: "次へ" }));
-    expect(
-      screen.getByRole("heading", { name: "デバイスを編集" }),
-    ).toBeTruthy();
-    expect(screen.getByText("IPアドレス管理から追加")).toBeTruthy();
-    expect(
-      (screen.getByLabelText("IPアドレス 1") as HTMLInputElement).value,
-    ).toBe("192.168.0.11");
-    expect(
-      (screen.getByLabelText("IPアドレス 2") as HTMLInputElement).value,
-    ).toBe("192.168.0.50");
-    expect(
-      (screen.getByLabelText("所属ネットワーク 2") as HTMLSelectElement)
-        .value,
-    ).toBe("n1");
+    fireEvent.click(screen.getByRole("button", { name: "登録" }));
+    await waitFor(() =>
+      expect(onRegisterIp).toHaveBeenCalledWith(
+        { mode: "existing", deviceId: "d2" },
+        "192.168.0.50",
+        "n1",
+      ),
+    );
   });
 
-  it("opens the new-device dialog with the clicked IP prefilled", () => {
+  it("registers a new device from a free cell", async () => {
+    const onRegisterIp = vi.fn().mockResolvedValue(undefined);
     const { container } = render(
-      <IpamView data={data} onSaveEntity={vi.fn()} />,
+      <IpamView data={data} onRegisterIp={onRegisterIp} />,
     );
     fireEvent.click(cellByOctet(container, "50", "is-free"));
-    fireEvent.click(screen.getByRole("button", { name: "次へ" }));
-    expect(
-      screen.getByRole("heading", { name: "デバイスを追加" }),
-    ).toBeTruthy();
-    expect(screen.getByText("IPアドレス管理から追加")).toBeTruthy();
-    expect(
-      (screen.getByLabelText("IPアドレス 1") as HTMLInputElement).value,
-    ).toBe("192.168.0.50");
+    fireEvent.click(screen.getByRole("button", { name: "登録" }));
+    await waitFor(() =>
+      expect(onRegisterIp).toHaveBeenCalledWith(
+        { mode: "new" },
+        "192.168.0.50",
+        "n1",
+      ),
+    );
   });
 
-  it("opens the owning device dialog from a used cell", () => {
+  it("stays and shows the error when registration fails", async () => {
+    const onRegisterIp = vi
+      .fn()
+      .mockRejectedValue(new Error("IPアドレスが重複しています"));
     const { container } = render(
-      <IpamView data={data} onSaveEntity={vi.fn()} />,
+      <IpamView data={data} onRegisterIp={onRegisterIp} />,
+    );
+    fireEvent.click(cellByOctet(container, "50", "is-free"));
+    fireEvent.click(screen.getByRole("button", { name: "登録" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText("IPアドレスが重複しています")).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "IPアドレス管理" }),
+    ).toBeTruthy();
+  });
+
+  it("does not register in demo mode", async () => {
+    const onRegisterIp = vi.fn().mockResolvedValue(undefined);
+    const { container } = render(
+      <IpamView data={data} onRegisterIp={onRegisterIp} saveDisabled />,
+    );
+    fireEvent.click(cellByOctet(container, "50", "is-free"));
+    fireEvent.click(screen.getByRole("button", { name: "登録" }));
+    await waitFor(() => expect(onRegisterIp).not.toHaveBeenCalled());
+  });
+
+  it("opens the owning interface from a used cell", () => {
+    const onOpenInterface = vi.fn();
+    const { container } = render(
+      <IpamView data={data} onOpenInterface={onOpenInterface} />,
     );
     fireEvent.click(cellByOctet(container, "1", "is-used"));
-    expect(
-      screen.getByRole("heading", { name: "デバイスを編集" }),
-    ).toBeTruthy();
-    expect(
-      (screen.getByLabelText("ホスト名") as HTMLInputElement).value,
-    ).toBe("fortigate");
-    expect(
-      (screen.getByLabelText("IPアドレス 1") as HTMLInputElement).value,
-    ).toBe("192.168.0.1");
+    expect(onOpenInterface).toHaveBeenCalledWith("d1", "i1");
   });
 });

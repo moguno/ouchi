@@ -63,6 +63,7 @@ export function createApp(
         options.pluginApiBaseUrl ??
         process.env.OUCHI_API_BASE_URL ??
         "http://ouchi-portal:3000",
+      deliveryHost: process.env.OUCHI_PLUGIN_HOST || undefined,
     });
   // Inbound consumers: a join event fills the plugin's registry
   // row; a notify event carrying a message becomes a notice the
@@ -151,7 +152,7 @@ export function createApp(
   registerInterfacesRoutes(app, database);
   registerServicesRoutes(app, database);
   registerRelationsRoutes(app, database);
-  registerPluginPropertyRoutes(app, database, eventApi);
+  registerPluginPropertyRoutes(app, database);
 
   app.notFound((context) =>
     context.json({ error: "APIエンドポイントが見つかりません" }, 404),

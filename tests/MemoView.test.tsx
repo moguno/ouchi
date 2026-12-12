@@ -49,8 +49,6 @@ const data: PortalDataV2 = {
       toServiceId: null,
       fromLabel: "プライマリ",
       toLabel: "レプリカ",
-      port: null,
-      protocol: null,
       properties: { 方式: "ストリーミング" },
       color: "#c2185b",
       lineStart: "none",

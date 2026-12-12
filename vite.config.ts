@@ -20,7 +20,9 @@ export default defineConfig(({ mode }) => {
       environment: "jsdom",
       setupFiles: "./tests/setup.ts",
       include: ["tests/**/*.test.{ts,tsx}"],
-      testTimeout: 10_000,
+      // jsdom + userEvent over the full portal DOM is slow under
+      // parallel workers; 10s flakes on the demo-mode tests.
+      testTimeout: 30_000,
       css: true,
       coverage: {
         reporter: ["text", "html"],

@@ -299,13 +299,13 @@ describe("REST API v1", () => {
       await app.request("/api/portal"),
     );
     expect(migrated.networks).toEqual([
-      expect.objectContaining({ name: "既存LAN", note: "legacy" }),
+      expect.objectContaining({ name: "既存LAN", description: "legacy" }),
     ]);
     expect(migrated.devices).toEqual([
       expect.objectContaining({
         hostname: "legacy-host",
         petname: "旧ホスト",
-        note: "preserve me",
+        description: "preserve me",
         properties: {},
       }),
     ]);
@@ -335,7 +335,7 @@ describe("REST API v1", () => {
         sshUser: null,
         sshPort: null,
         meterEnabled: false,
-        note: "preserve me",
+        description: "preserve me",
         properties: { migrated: "yes" },
       }),
     });
@@ -343,6 +343,43 @@ describe("REST API v1", () => {
     expect(
       (await json<PortalApiDevice>(update)).properties,
     ).toEqual({ migrated: "yes" });
+
+    // Migration compatibility (046): the old field name note is
+    // still accepted on input and read across to description,
+    // for both devices and networks.
+    const legacyNoteUpdate = await app.request("/api/devices/1", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        hostname: "legacy-host",
+        petname: "旧ホスト",
+        category: "physical",
+        sshUser: null,
+        sshPort: null,
+        meterEnabled: false,
+        note: "旧名で更新",
+        properties: { migrated: "yes" },
+      }),
+    });
+    expect(legacyNoteUpdate.status).toBe(200);
+    const legacyNoteDevice = await json<PortalApiDevice>(legacyNoteUpdate);
+    expect(legacyNoteDevice.description).toBe("旧名で更新");
+    expect(legacyNoteDevice).not.toHaveProperty("note");
+
+    const legacyNoteNetwork = await app.request("/api/networks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "旧名LAN",
+        cidr: "192.168.78.0/24",
+        accent: "blue",
+        note: "旧名で作成",
+      }),
+    });
+    expect(legacyNoteNetwork.status).toBe(201);
+    const createdNetwork = await json<PortalApiNetwork>(legacyNoteNetwork);
+    expect(createdNetwork.description).toBe("旧名で作成");
+    expect(createdNetwork).not.toHaveProperty("note");
   });
 
   it("migrates five tagged relations from the legacy schema into two relation names", async () => {
@@ -440,8 +477,6 @@ describe("REST API v1", () => {
       "from_label",
       "to_label",
       "properties",
-      "port",
-      "protocol",
       "project_id",
       "plugin_properties",
       "instruction_properties",
@@ -936,8 +971,6 @@ describe("REST API v1", () => {
       "to_service_id",
       "from_label",
       "to_label",
-      "port",
-      "protocol",
     ]);
   });
 
@@ -1019,7 +1052,7 @@ describe("REST API v1", () => {
     }
   });
 
-  it("stores a structured relation port, distinguishes duplicates by port, and exports it to YAML", async () => {
+  it("ignores the abolished relation port/protocol and exports neither", async () => {
     await app.request("/api/relation-names", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1039,20 +1072,16 @@ describe("REST API v1", () => {
           ...body,
         }),
       });
+    // Older clients may still send port/protocol; they are ignored,
+    // not an error, and never come back in the response.
     const created = await create({ port: 5432, protocol: "tcp" });
     expect(created.status).toBe(201);
-    expect(await created.json()).toEqual(
-      expect.objectContaining({ port: 5432, protocol: "tcp" }),
-    );
-    // The same endpoints under another port are a different relation.
-    expect((await create({ port: 6379, protocol: "tcp" })).status).toBe(201);
-    // An exact duplicate, port included, is rejected.
-    expect((await create({ port: 5432, protocol: "tcp" })).status).toBe(400);
-    // Port and protocol are a pair.
-    expect((await create({ port: 8080 })).status).toBe(400);
-    expect((await create({ protocol: "udp" })).status).toBe(400);
-    // Out-of-range ports are rejected.
-    expect((await create({ port: 70000, protocol: "tcp" })).status).toBe(400);
+    const createdBody = await created.json();
+    expect(createdBody).not.toHaveProperty("port");
+    expect(createdBody).not.toHaveProperty("protocol");
+    // The same endpoints are a duplicate regardless of any port.
+    expect((await create({ port: 6379, protocol: "tcp" })).status).toBe(400);
+    expect((await create({})).status).toBe(400);
 
     const exported = await app.request("/api/export?project=1");
     const document = parseYaml(await exported.text()) as {
@@ -1060,13 +1089,10 @@ describe("REST API v1", () => {
       relations: Array<Record<string, unknown>>;
     };
     expect(document.format).toBe("ouchi-ledger/21");
-    expect(document.relations).toContainEqual(
-      expect.objectContaining({
-        relationName: expect.any(Number),
-        port: 5432,
-        protocol: "tcp",
-      }),
-    );
+    for (const relation of document.relations) {
+      expect(relation).not.toHaveProperty("port");
+      expect(relation).not.toHaveProperty("protocol");
+    }
   });
 
   it("stores relation properties, preserves them on partial updates, and round-trips them through YAML", async () => {
@@ -1182,7 +1208,7 @@ describe("REST API v1", () => {
         name: "メモ確認LAN",
         cidr: "192.168.99.0/24",
         accent: "#4ba755",
-        note: null,
+        description: null,
         properties: { 方針: "検証用", 担当: "自分" },
       }),
     });
@@ -1202,7 +1228,7 @@ describe("REST API v1", () => {
           name: "メモ確認LAN",
           cidr: "192.168.99.0/24",
           accent: "#4ba755",
-          note: "補足",
+          description: "補足",
         }),
       },
     );
@@ -1221,7 +1247,7 @@ describe("REST API v1", () => {
           name: "メモ確認LAN",
           cidr: "192.168.99.0/24",
           accent: "#4ba755",
-          note: "補足",
+          description: "補足",
           properties: { 方針: "差し替え" },
         }),
       },
@@ -1348,7 +1374,7 @@ describe("REST API v1", () => {
         name: "DHCP確認LAN",
         cidr: "192.168.77.0/24",
         accent: "#4ba755",
-        note: null,
+        description: null,
         dhcpRanges: [{ start: "192.168.77.201", end: "192.168.77.254" }],
       }),
     });
@@ -1365,7 +1391,7 @@ describe("REST API v1", () => {
         name: "DHCP不正LAN",
         cidr: "192.168.78.0/24",
         accent: "#4ba755",
-        note: null,
+        description: null,
         dhcpRanges: [{ start: "192.168.79.10", end: "192.168.79.20" }],
       }),
     });
@@ -1380,7 +1406,7 @@ describe("REST API v1", () => {
           name: "DHCP確認LAN",
           cidr: "192.168.77.0/24",
           accent: "#4ba755",
-          note: "補足",
+          description: "補足",
         }),
       },
     );
@@ -1398,7 +1424,7 @@ describe("REST API v1", () => {
           name: "DHCP確認LAN",
           cidr: "192.168.77.0/24",
           accent: "#4ba755",
-          note: "補足",
+          description: "補足",
           dhcpRanges: [
             { start: "192.168.77.100", end: "192.168.77.110" },
             { start: "192.168.77.201", end: "192.168.77.254" },
@@ -1838,7 +1864,7 @@ describe("REST API v1", () => {
           name: "C-LAN",
           cidr: null,
           accent: "#123456",
-          note: null,
+          description: null,
           properties: {},
         },
       ],
@@ -2006,7 +2032,7 @@ describe("REST API v1", () => {
           sshUser: null,
           sshPort: null,
           meterEnabled: false,
-          note: null,
+          description: null,
         }),
       }),
     );
@@ -2137,7 +2163,91 @@ describe("REST API v1", () => {
     ).toBe(true);
   });
 
-  it("cascades device relations, services, and interfaces atomically", async () => {
+  it("round-trips interface kind through the API and YAML", async () => {
+    const device = await json<PortalApiDevice>(
+      await app.request("/api/devices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hostname: "iface-kind-host",
+          petname: null,
+          category: "physical",
+          sshUser: null,
+          sshPort: null,
+          meterEnabled: false,
+          description: null,
+        }),
+      }),
+    );
+    const post = (body: Record<string, unknown>) =>
+      app.request("/api/interfaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId: device.id, networkId: null, ip: null, mac: null, ...body }),
+      });
+
+    // Default is physical; an explicit kind sticks.
+    const plain = await json<PortalApiInterface>(
+      await post({ name: "eth0" }),
+    );
+    expect(plain.kind).toBe("physical");
+    const wg = await json<PortalApiInterface>(
+      await post({ name: "wg0", kind: "wireguard" }),
+    );
+    expect(wg.kind).toBe("wireguard");
+
+    // An unknown kind is rejected.
+    expect((await post({ name: "bad0", kind: "ethernet" })).status).toBe(400);
+
+    // An update without kind keeps it; with kind replaces it.
+    const put = (body: Record<string, unknown>) =>
+      app.request(`/api/interfaces/${wg.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: device.id,
+          name: "wg0",
+          networkId: null,
+          ip: null,
+          mac: null,
+          ...body,
+        }),
+      });
+    expect((await json<PortalApiInterface>(await put({}))).kind).toBe(
+      "wireguard",
+    );
+    expect(
+      (await json<PortalApiInterface>(await put({ kind: "vpn" }))).kind,
+    ).toBe("vpn");
+
+    // YAML emits kind only when non-physical, and import restores it.
+    const exported = await (await app.request("/api/export?project=1")).text();
+    expect(exported).toMatch(/kind: "?vpn"?/);
+    expect(exported).not.toMatch(/kind: "?physical"?/);
+    const fresh = createApp(
+      new PortalDatabase({ seedPath: fixtureSeedPath, filename: ":memory:" }),
+    );
+    const imported = await fresh.request("/api/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/yaml" },
+      body: exported,
+    });
+    expect(imported.status).toBe(200);
+    const freshData = await json<PortalApiData>(
+      await fresh.request("/api/portal"),
+    );
+    const freshDevice = freshData.devices.find(
+      (item) => item.hostname === "iface-kind-host",
+    );
+    expect(
+      freshDevice?.interfaces.map((iface) => [iface.name, iface.kind]),
+    ).toEqual([
+      ["eth0", "physical"],
+      ["wg0", "vpn"],
+    ]);
+  });
+
+  it("blocks device deletion while dependents remain", async () => {
     const deviceResponse = await app.request("/api/devices", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2148,7 +2258,7 @@ describe("REST API v1", () => {
         sshUser: null,
         sshPort: null,
         meterEnabled: false,
-        note: null,
+        description: null,
       }),
     });
     expect(deviceResponse.status).toBe(201);
@@ -2226,33 +2336,32 @@ describe("REST API v1", () => {
       VALUES (${device.id}, last_insert_rowid());
     `);
 
-    expect(database.deviceCascadeCounts(device.id)).toEqual({
+    expect(database.deviceDeletionBlockers(device.id)).toEqual({
       interfaces: 1,
       services: 1,
       relations: 2,
     });
 
-    database.database.exec(`
-      CREATE TRIGGER fail_device_cascade
-      BEFORE DELETE ON services
-      BEGIN
-        SELECT RAISE(ABORT, 'forced service cascade failure');
-      END;
-    `);
-    expect(() => database.deleteDevice(device.id)).toThrow(
-      /forced service cascade failure/,
-    );
+    const blocked = await app.request(`/api/devices/${device.id}`, {
+      method: "DELETE",
+    });
+    expect(blocked.status).toBe(409);
     expect(database.getDevice(device.id)).toBeDefined();
     expect(database.getRelation(relation.id)).toBeDefined();
-    expect(database.getRelation(inboundRelation.id)).toBeDefined();
     expect(database.getService(service.id)).toBeDefined();
     expect(database.getInterface(iface.id)).toBeDefined();
-    expect(
-      database.database
-        .prepare("SELECT COUNT(*) AS count FROM device_keys WHERE device_id = ?")
-        .get(device.id),
-    ).toEqual({ count: 1 });
-    database.database.exec("DROP TRIGGER fail_device_cascade");
+
+    // Dependents go first: relations, service, interface.
+    for (const path of [
+      `/api/relations/${relation.id}`,
+      `/api/relations/${inboundRelation.id}`,
+      `/api/services/${service.id}`,
+      `/api/interfaces/${iface.id}`,
+    ]) {
+      expect(
+        (await app.request(path, { method: "DELETE" })).status,
+      ).toBe(200);
+    }
 
     const deleted = await app.request(`/api/devices/${device.id}`, {
       method: "DELETE",
@@ -2261,18 +2370,6 @@ describe("REST API v1", () => {
     expect(await json(deleted)).toEqual({ ok: true });
     expect(
       (await app.request(`/api/devices/${device.id}`)).status,
-    ).toBe(404);
-    expect(
-      (await app.request(`/api/relations/${relation.id}`)).status,
-    ).toBe(404);
-    expect(
-      (await app.request(`/api/relations/${inboundRelation.id}`)).status,
-    ).toBe(404);
-    expect(
-      (await app.request(`/api/services/${service.id}`)).status,
-    ).toBe(404);
-    expect(
-      (await app.request(`/api/interfaces/${iface.id}`)).status,
     ).toBe(404);
     expect(
       database.database
@@ -2301,7 +2398,7 @@ describe("REST API v1", () => {
         sshUser: null,
         sshPort: null,
         meterEnabled: false,
-        note: null,
+        description: null,
       }),
     });
     expect(childlessResponse.status).toBe(201);
@@ -2323,7 +2420,7 @@ describe("REST API v1", () => {
         name: "検証ネットワーク",
         cidr: "10.44.0.0/24",
         accent: "green",
-        note: "CRUD",
+        description: "CRUD",
       }),
     });
     expect(networkResponse.status).toBe(201);
@@ -2339,7 +2436,7 @@ describe("REST API v1", () => {
         sshUser: "monitor",
         sshPort: 22,
         meterEnabled: true,
-        note: null,
+        description: null,
       }),
     });
     expect(deviceResponse.status).toBe(201);
@@ -2356,7 +2453,7 @@ describe("REST API v1", () => {
         sshUser: "monitor",
         sshPort: 22,
         meterEnabled: true,
-        note: null,
+        description: null,
       }),
     });
     expect(deviceUpdate.status).toBe(200);
@@ -2374,7 +2471,7 @@ describe("REST API v1", () => {
         sshUser: "monitor",
         sshPort: 22,
         meterEnabled: true,
-        note: null,
+        description: null,
       }),
     });
     expect(clearPetname.status).toBe(200);
@@ -2454,14 +2551,28 @@ describe("REST API v1", () => {
           method: "DELETE",
         })
       ).status,
+    ).toBe(409);
+    expect(
+      (
+        await app.request(`/api/services/${createdService.id}`, {
+          method: "DELETE",
+        })
+      ).status,
     ).toBe(200);
-
     expect(
-      (await app.request(`/api/services/${createdService.id}`)).status,
-    ).toBe(404);
+      (
+        await app.request(`/api/interfaces/${iface.id}`, {
+          method: "DELETE",
+        })
+      ).status,
+    ).toBe(200);
     expect(
-      (await app.request(`/api/interfaces/${iface.id}`)).status,
-    ).toBe(404);
+      (
+        await app.request(`/api/devices/${device.id}`, {
+          method: "DELETE",
+        })
+      ).status,
+    ).toBe(200);
     expect(
       (
         await app.request(`/api/networks/${network.id}`, {
@@ -2479,7 +2590,7 @@ describe("REST API v1", () => {
       sshUser: null,
       sshPort: null,
       meterEnabled: false,
-      note: null,
+      description: null,
     };
     const createDeviceResponse = await app.request("/api/devices", {
       method: "POST",
@@ -2640,7 +2751,7 @@ describe("REST API v1", () => {
       sshUser: null,
       sshPort: null,
       meterEnabled: false,
-      note: null,
+      description: null,
     };
     const invalidPropertyCases = [
       { "   ": "value" },
@@ -3106,7 +3217,7 @@ describe("REST API v1", () => {
     );
   });
 
-  it("supports service relation endpoints, follows services on re-home, and cascades on service delete", async () => {
+  it("supports service relation endpoints, follows services on re-home, and blocks service delete with relations", async () => {
     const postJson = (path: string, body: unknown) =>
       app.request(path, {
         method: "POST",
@@ -3258,7 +3369,32 @@ describe("REST API v1", () => {
     );
     expect(pinned?.fromDeviceId).toBe(1);
 
-    // Deleting the service removes its endpoint relations only.
+    // A service with endpoint relations cannot be deleted.
+    const blocked = await app.request("/api/services/1", {
+      method: "DELETE",
+    });
+    expect(blocked.status).toBe(409);
+    const afterBlocked = await json<PortalApiData>(
+      await app.request("/api/portal"),
+    );
+    expect(
+      afterBlocked.relations.some(
+        (relation) =>
+          relation.fromServiceId === 1 || relation.toServiceId === 1,
+      ),
+    ).toBe(true);
+    for (const relation of afterBlocked.relations.filter(
+      (relation) =>
+        relation.fromServiceId === 1 || relation.toServiceId === 1,
+    )) {
+      expect(
+        (
+          await app.request(`/api/relations/${relation.id}`, {
+            method: "DELETE",
+          })
+        ).status,
+      ).toBe(200);
+    }
     const deleted = await app.request("/api/services/1", {
       method: "DELETE",
     });
@@ -3266,12 +3402,6 @@ describe("REST API v1", () => {
     const afterDelete = await json<PortalApiData>(
       await app.request("/api/portal"),
     );
-    expect(
-      afterDelete.relations.some(
-        (relation) =>
-          relation.fromServiceId === 1 || relation.toServiceId === 1,
-      ),
-    ).toBe(false);
     expect(
       afterDelete.relations.some(
         (relation) => relation.fromLabel === "DB接続",
@@ -3573,7 +3703,7 @@ describe("REST API v1", () => {
     }
   });
 
-  it("supports ssh / rdp / none services with a username (migration 025)", async () => {
+  it("supports ssh / rdp / none services with a sshUsername (migration 025)", async () => {
     const device = await json<PortalApiDevice>(
       await app.request("/api/devices", {
         method: "POST",
@@ -3618,26 +3748,26 @@ describe("REST API v1", () => {
       petname: "box-ssh",
       port: 22,
       scheme: "ssh",
-      username: "root",
+      sshUsername: "root",
     });
     expect(sshResponse.status).toBe(201);
     const ssh = await json<PortalApiService>(sshResponse);
     expect(ssh.url).toBe("ssh://root@10.9.0.2:22");
     expect(ssh.monitorUrl).toBeNull();
-    expect(ssh.username).toBe("root");
+    expect(ssh.sshUsername).toBe("root");
 
     const rdpResponse = await post({
       ...base,
       petname: "box-rdp",
       port: 3389,
       scheme: "rdp",
-      username: "moguno",
+      sshUsername: "moguno",
     });
     expect(rdpResponse.status).toBe(201);
     const rdp = await json<PortalApiService>(rdpResponse);
     expect(rdp.url).toBeNull();
     expect(rdp.monitorUrl).toBeNull();
-    expect(rdp.username).toBe("moguno");
+    expect(rdp.sshUsername).toBe("moguno");
 
     // scheme none could not be persisted before migration 025
     // (the base schema CHECK only allowed http/https).
@@ -3646,7 +3776,7 @@ describe("REST API v1", () => {
       petname: "box-none",
       port: 5432,
       scheme: "none",
-      username: null,
+      sshUsername: null,
     });
     expect(noneResponse.status).toBe(201);
 
@@ -3655,13 +3785,28 @@ describe("REST API v1", () => {
       petname: "box-bad",
       port: 22,
       scheme: "ssh",
-      username: "bad user",
+      sshUsername: "bad user",
     });
     expect(badUsername.status).toBe(400);
 
+    // Migration compatibility (045): the old field name is still
+    // accepted on input and read across to sshUsername.
+    const legacyResponse = await post({
+      ...base,
+      petname: "box-legacy",
+      port: 22,
+      scheme: "ssh",
+      username: "legacy",
+    });
+    expect(legacyResponse.status).toBe(201);
+    const legacy = await json<PortalApiService>(legacyResponse);
+    expect(legacy.sshUsername).toBe("legacy");
+    expect(legacy).not.toHaveProperty("username");
+
     const exported = await (await app.request("/api/export?project=1")).text();
-    expect(exported).toContain('username: "root"');
-    expect(exported).toContain('username: "moguno"');
+    expect(exported).toContain('sshUsername: "root"');
+    expect(exported).toContain('sshUsername: "moguno"');
+    expect(exported).not.toContain('username: "');
   });
 
   it("orders devices, services, networks and relation names by display order and renumbers them (migration 026)", async () => {
@@ -3717,7 +3862,7 @@ describe("REST API v1", () => {
         sshUser: third.sshUser,
         sshPort: third.sshPort,
         meterEnabled: third.meterEnabled,
-        note: third.note,
+        description: third.description,
         properties: third.properties,
         sortOrder: 5,
       }),

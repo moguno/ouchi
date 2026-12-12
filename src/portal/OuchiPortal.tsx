@@ -34,10 +34,14 @@ import {
 } from "./projectSelection";
 import {
   PortalApiError,
+  createDevice,
+  createInterface,
   createProject,
   fetchStatus,
   updateProject,
 } from "./apiClient";
+import { uniqueName } from "./manage3/Manage3Pane";
+import type { IpamRegisterChoice } from "./IpamRegisterDialog";
 import {
   NO_NETWORK_KEY,
   statusBubbleMaps,
@@ -81,7 +85,6 @@ const MANAGE_TABS: readonly ManageTab[] = [
   "services",
   "relations",
   "settings",
-  "monitoring",
   "plugins",
   "utility",
 ];
@@ -107,12 +110,12 @@ function parseViewHash(
     // the status view's warning can deep-link to the monitoring
     // tab: "#/manage?project=2&tab=monitoring" (2026-12-06).
     const tabParam = params.get("tab");
-    if (
-      name === "manage" &&
-      tabParam &&
-      (MANAGE_TABS as readonly string[]).includes(tabParam)
-    ) {
-      tab = tabParam as ManageTab;
+    if (name === "manage" && tabParam) {
+      // The old monitoring tab merged into common settings.
+      const normalized = tabParam === "monitoring" ? "settings" : tabParam;
+      if ((MANAGE_TABS as readonly string[]).includes(normalized)) {
+        tab = normalized as ManageTab;
+      }
     }
   }
   return { view: name as PortalNavView, projectId, tab };
@@ -165,7 +168,7 @@ function projectIdFromHash(): string | undefined {
     return undefined;
   }
 }
-import type { EntityKind, ManageTab } from "./managementTypes";
+import type { EntityKind, ManageSelection, ManageTab } from "./managementTypes";
 import {
   type OuchiPortalProps,
   type PortalDevice,
@@ -188,7 +191,6 @@ import {
   PluginActionDialogHost,
   configurePluginActions,
 } from "./PluginActionMenu";
-import { configureRegistryReset } from "./registryReset";
 import {
   deleteKindLabel,
   usePortalActions,
@@ -301,7 +303,6 @@ export function OuchiPortal({
       enabled: !demoMode,
       projectId: activeProject ? Number(activeProject.id) : null,
     });
-    configureRegistryReset(!demoMode);
   }, [demoMode, activeProject]);
   // A project is one whole ouchi and shares nothing with the
   // others: every view below works on the active project's slice.
@@ -456,6 +457,7 @@ export function OuchiPortal({
     }
   });
   const [manageTab, setManageTab] = useState<ManageTab>("networks");
+  const [manageSelection, setManageSelection] = useState<ManageSelection>();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [relationDialog, setRelationDialog] = useState<{
     editingId?: string;
@@ -538,25 +540,78 @@ export function OuchiPortal({
     };
   }, [manageOpen, selectedDeviceId, selectedServiceId]);
 
-  function openAdd(kind: EntityKind) {
-    setManageTab(
-      kind === "network"
-        ? "networks"
-        : kind === "device"
-          ? "devices"
-          : "services",
-    );
-    setDialog({ kind });
-    setMessage(undefined);
-  }
 
-  function openEdit(kind: EntityKind, id: string) {
-    setDialog({ kind, editingId: id });
-    setMessage(undefined);
-  }
 
   function openManagement() {
     navigate("manage");
+  }
+
+  // IPAM hands over to the 3-pane management screen: devices tab,
+  // the interface selected (its device expanded by the pane).
+  function openManageInterface(interfaceId: string) {
+    setManageSelection({ kind: "interface", id: interfaceId });
+    applyView("manage");
+    setManageTab("devices");
+    pushViewHash("manage", activeProject?.id, "devices");
+  }
+
+  // Register a free IPAM address immediately (same defaults and
+  // naming as the 3-pane add buttons), then open the created
+  // interface in the management screen. Failures reject so the
+  // IPAM view can stay and show the reason.
+  async function handleIpamRegister(
+    choice: IpamRegisterChoice,
+    ipText: string,
+    networkId: string,
+  ): Promise<void> {
+    if (demoMode) {
+      return;
+    }
+    try {
+      let deviceId: string;
+      let ownNames: string[];
+      let ownCount: number;
+      if (choice.mode === "new") {
+        const hostname = uniqueName(
+          "new-device",
+          scopedData.devices.map((device) => device.name),
+        );
+        const created = (await createDevice(apiBaseUrl, {
+          projectId: activeProject ? Number(activeProject.id) : undefined,
+          hostname,
+          category: "physical",
+          meterEnabled: false,
+        })) as { id: number };
+        deviceId = String(created.id);
+        ownNames = [];
+        ownCount = 0;
+      } else {
+        deviceId = choice.deviceId;
+        const own = scopedData.interfaces.filter(
+          (iface) => iface.deviceId === deviceId,
+        );
+        ownNames = own.map((iface) => iface.name);
+        ownCount = own.length;
+      }
+      const createdInterface = (await createInterface(apiBaseUrl, {
+        projectId: activeProject ? Number(activeProject.id) : undefined,
+        deviceId: Number(deviceId),
+        name: uniqueName(`eth${ownCount}`, ownNames, true),
+        networkId: Number(networkId),
+        ip: ipText,
+      })) as { id: number };
+      await reload();
+      openManageInterface(String(createdInterface.id));
+    } catch (cause) {
+      if (cause instanceof PortalApiError && cause.issues.length > 0) {
+        throw new Error(
+          cause.issues.map((issue) => issue.message).join(" / "),
+        );
+      }
+      throw cause instanceof Error
+        ? cause
+        : new Error("登録に失敗しました");
+    }
   }
 
   // Switching projects switches the whole ouchi: the selection
@@ -629,54 +684,13 @@ export function OuchiPortal({
     }
   }
 
-  function openAddRelation() {
-    setRelationDialog({});
-    setMessage(undefined);
-  }
 
-  function openEditRelation(id: string) {
-    setRelationDialog({ editingId: id });
-    setMessage(undefined);
-  }
 
-  function requestDelete(kind: EntityKind, id: string) {
-    setMessage(undefined);
-    if (kind === "network") {
-      const childCount = portalData.interfaces.filter(
-        (iface) => iface.networkId === id,
-      ).length;
-      if (childCount > 0) {
-        setMessage(
-          `インターフェースが${childCount}件登録されています。先にデバイスを編集してください。`,
-        );
-        return;
-      }
-    }
 
-    setConfirm({ type: "delete", kind, id });
-  }
 
-  function requestDeleteRelation(id: string) {
-    setMessage(undefined);
-    setConfirm({ type: "delete", kind: "relation", id });
-  }
-
-  function requestDeleteRelationName(id: string) {
-    setMessage(undefined);
-    const relationName = portalData.relationNames.find(
-      (candidate) => candidate.id === id,
-    );
-    if (relationName && relationName.relationCount > 0) {
-      setMessage(
-        `関係名「${relationName.name}」は${relationName.relationCount}件の関係で使用中です。先に関係を削除してください。`,
-      );
-      return;
-    }
-    setConfirm({ type: "delete", kind: "relationName", id });
-  }
 
   function entityName(
-    kind: EntityKind | "relation" | "relationName" | "project",
+    kind: EntityKind | "interface" | "relation" | "relationName" | "project",
     id: string,
   ) {
     if (kind === "project") {
@@ -710,39 +724,73 @@ export function OuchiPortal({
     const service = portalData.services.find((item) => item.id === id);
     return service ? serviceName(service) : "";
   }
+  /** Dependents that block deletion; nothing cascades. */
+  function deleteBlockers(
+    kind: EntityKind | "interface" | "relation" | "relationName" | "project",
+    id: string,
+  ): string[] {
+    const relationsTouching = (
+      interfaceIds: Set<string>,
+      serviceIds: Set<string>,
+    ) =>
+      portalData.relations.filter(
+        (r) =>
+          (r.fromInterfaceId && interfaceIds.has(r.fromInterfaceId)) ||
+          (r.toInterfaceId && interfaceIds.has(r.toInterfaceId)) ||
+          (r.fromServiceId && serviceIds.has(r.fromServiceId)) ||
+          (r.toServiceId && serviceIds.has(r.toServiceId)),
+      ).length;
+    const parts: string[] = [];
+    if (kind === "device") {
+      const ifaces = portalData.interfaces.filter(
+        (iface) => iface.deviceId === id,
+      );
+      const services = portalData.services.filter((service) =>
+        ifaces.some((iface) => iface.id === service.interfaceId),
+      );
+      const relations = relationsTouching(
+        new Set(ifaces.map((iface) => iface.id)),
+        new Set(services.map((service) => service.id)),
+      );
+      if (ifaces.length) parts.push(`I/F ${ifaces.length}`);
+      if (services.length) parts.push(`サービス ${services.length}`);
+      if (relations) parts.push(`関係 ${relations}`);
+    } else if (kind === "service") {
+      const relations = relationsTouching(new Set(), new Set([id]));
+      if (relations) parts.push(`関係 ${relations}`);
+    } else if (kind === "interface") {
+      const services = portalData.services.filter(
+        (service) => service.interfaceId === id,
+      ).length;
+      const relations = relationsTouching(new Set([id]), new Set());
+      if (services) parts.push(`サービス ${services}`);
+      if (relations) parts.push(`関係 ${relations}`);
+    } else if (kind === "network") {
+      const ifaces = portalData.interfaces.filter(
+        (iface) => iface.networkId === id,
+      ).length;
+      if (ifaces) parts.push(`I/F ${ifaces}`);
+    } else if (kind === "relationName") {
+      const relations = portalData.relations.filter(
+        (r) => r.relationNameId === id,
+      ).length;
+      if (relations) parts.push(`関係 ${relations}`);
+    }
+    return parts;
+  }
   function deleteConfirmationDescription(
-    kind: EntityKind | "relation" | "relationName" | "project",
+    kind: EntityKind | "interface" | "relation" | "relationName" | "project",
     id: string,
   ) {
     const target = `「${entityName(kind, id)}」を削除します。`;
     if (kind === "project") {
       return `${target}中のネットワーク・デバイス・サービス・関係もすべて削除されます。この操作は元に戻せません。`;
     }
-    if (kind !== "device") {
-      return `${target}この操作は元に戻せません。`;
+    const blockers = deleteBlockers(kind, id);
+    if (blockers.length > 0) {
+      return `${blockers.join("・")} が紐づくため削除できません。先にそちらを削除してください。`;
     }
-
-    const interfaceIds = new Set(
-      portalData.interfaces
-        .filter((iface) => iface.deviceId === id)
-        .map((iface) => iface.id),
-    );
-    const serviceCount = portalData.services.filter((service) =>
-      interfaceIds.has(service.interfaceId),
-    ).length;
-    const relationCount = portalData.relations.filter(
-      (relation) =>
-        relation.fromDeviceId === id || relation.toDeviceId === id,
-    ).length;
-    const cascaded = [
-      serviceCount > 0 ? `サービス${serviceCount}件` : "",
-      relationCount > 0 ? `関係${relationCount}件` : "",
-    ].filter(Boolean);
-    const cascadeNotice =
-      cascaded.length > 0
-        ? `${cascaded.join("・")}も一緒に削除されます。`
-        : "";
-    return `${target}${cascadeNotice}この操作は元に戻せません。`;
+    return `${target}この操作は元に戻せません。`;
   }
   const {
     handleDelete,
@@ -828,7 +876,10 @@ export function OuchiPortal({
 
       {canOpenManage && confirm?.type === "delete" && (
         <ConfirmDialog
-          confirmDisabled={demoMode}
+          confirmDisabled={
+            demoMode ||
+            deleteBlockers(confirm.kind, confirm.id).length > 0
+          }
           description={deleteConfirmationDescription(
             confirm.kind,
             confirm.id,
@@ -932,7 +983,10 @@ export function OuchiPortal({
           {sidebar}
           <IpamView
             data={scopedData}
-            onSaveEntity={handleSave}
+            onOpenInterface={(_deviceId, interfaceId) =>
+              openManageInterface(interfaceId)
+            }
+            onRegisterIp={handleIpamRegister}
             saveDisabled={demoMode}
           />
         </div>
@@ -980,23 +1034,20 @@ export function OuchiPortal({
         <div className="ouchi-portal-body">
           {sidebar}
           <ManageView
+          externalSelection={manageSelection}
           activeProjectId={activeProject ? Number(activeProject.id) : null}
+          apiBaseUrl={apiBaseUrl}
+          onReloadData={async () => {
+            await reload();
+          }}
           activeTab={manageTab}
           data={scopedData}
           message={message}
-          onAdd={openAdd}
-          onAddRelation={openAddRelation}
-          onDelete={requestDelete}
           onRenumberDisplayOrder={handleRenumberDisplayOrder}
-          onDeleteRelation={requestDeleteRelation}
-          onDeleteRelationName={requestDeleteRelationName}
-          onEdit={openEdit}
-          onEditRelation={openEditRelation}
           onExportLedger={handleExportLedger}
           onImportLedger={handleImportLedger}
           onSavePortalTitle={handleSavePortalTitle}
           onSaveStatusTimeout={handleSaveStatusTimeout}
-          onSaveRelationName={handleSaveRelationName}
           savingDisabled={demoMode}
           onTabChange={(tab) => {
             setManageTab(tab);

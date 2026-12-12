@@ -19,6 +19,8 @@ interface UtilityTabProps {
   transferBusy: boolean;
   transferError?: string;
   transferNotice?: string;
+  /** The 3-pane screen renumbers on drag-and-drop instead. */
+  hideRenumber?: boolean;
 }
 
 const RENUMBER_KINDS = [
@@ -39,6 +41,7 @@ export function UtilityTab({
   transferBusy,
   transferError,
   transferNotice,
+  hideRenumber = false,
 }: UtilityTabProps) {
   const [stepText, setStepText] = useState("10");
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -59,6 +62,7 @@ export function UtilityTab({
 
   return (
     <>
+    {!hideRenumber && (
     <section aria-labelledby="ouchi-utility-heading" className="ouchi-utility-section">
       <h2 id="ouchi-utility-heading">表示順の振りなおし</h2>
       <p className="ouchi-manage-note">
@@ -135,6 +139,7 @@ export function UtilityTab({
         </ManageDialog>
       )}
     </section>
+    )}
 
     <section aria-labelledby="ouchi-ledger-transfer" className="ouchi-utility-section">
       <h2 id="ouchi-ledger-transfer">設定のエクスポート／インポート</h2>
