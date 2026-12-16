@@ -47,6 +47,7 @@ export function toDeviceInput(device: PortalDevice): PortalDeviceInput {
     managementInterfaceId: device.managementInterfaceId
       ? Number(device.managementInterfaceId)
       : null,
+    jumpDeviceId: device.jumpDeviceId ?? null,
   };
 }
 
@@ -65,6 +66,9 @@ export function toRelationInput(
     relationName: relation.relationName.trim(),
     fromLabel: relation.fromLabel?.trim() ?? "",
     toLabel: relation.toLabel?.trim() ?? "",
+    ...(relation.sortOrder !== undefined
+      ? { sortOrder: relation.sortOrder }
+      : {}),
     ...(properties !== undefined ? { properties } : {}),
     ...(instructionProperties !== undefined
       ? { instructionProperties }

@@ -18,6 +18,7 @@
 //
 // 応答は即座に返し、サイクルの実行は呼び出し側が応答後に行う
 // （handleEvent は cycleDue フラグだけを返す）。
+import { buildPropertySchema } from "./properties.js";
 
 /** ouchi の tick 間隔（秒）。契約で固定。 */
 export const TICK_SECONDS = 5;
@@ -30,25 +31,9 @@ export function buildJoinEvent(settingsPort) {
     displayName: "pochi.local",
     description: "デバイスの死活監視と情報収集を行うプラグイン",
     settings: { port: settingsPort, path: "/" },
-    propertySchema: {
-      devices: [
-        {
-          name: "log.files",
-          displayName: "ログファイル",
-          type: "array",
-          placeholder: "/var/log/...",
-          description:
-            "ログとして宣言するファイル（末尾300行、テーリング表示）",
-        },
-        {
-          name: "file.files",
-          displayName: "ファイル",
-          type: "array",
-          placeholder: "/etc/...",
-          description: "ファイルとして宣言するファイル（全文）",
-        },
-      ],
-    },
+    // projects 向け表示3値（display.*）と devices 向けファイル
+    // 指定・警報しきい値（threshold.*）。組み立ては properties.js。
+    propertySchema: buildPropertySchema(),
   };
 }
 

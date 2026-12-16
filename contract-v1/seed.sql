@@ -27,9 +27,9 @@ INSERT INTO relation_names (id, project_id, name, color, sort_order) VALUES
 
 INSERT INTO relations
   (project_id, from_interface_id, to_interface_id, relation_name_id,
-   from_label, to_label)
+   from_label, to_label, sort_order)
 VALUES
-  (2, 1, 2, 1, '始点', '終点');
+  (2, 1, 2, 1, '始点', '終点', 10);
 
 INSERT INTO services (project_id, interface_id, petname, description, port, protocol, scheme, top_path, monitor_path, icon_key, sort_order) VALUES
   (2, 1, 'サンプルサービス1', NULL, 80, 'tcp', 'http', '', '/', NULL, 10),

@@ -38,7 +38,9 @@
 .ouchi-status-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 14px;
+  /* Row gap clears the alarm bubble popping 18px above its card
+     (plus its 3px bob), like the map view's category gap. */
+  gap: 26px 14px;
 }
 
 /* Network sections with category groups inside, like the map
@@ -104,7 +106,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 12px;
+  /* 24px so the first row's alarm bubble clears the title. */
+  margin: 0 0 24px;
   color: #626b75;
   font-size: 15px;
   font-weight: 850;
@@ -144,6 +147,8 @@
 }
 
 .ouchi-status-card {
+  /* Anchor for the alarm bubble above the card's top edge. */
+  position: relative;
   background: #fff;
   border: 1.5px solid #e0e5eb;
   border-radius: 13px;
@@ -163,8 +168,18 @@
   border-color: #6259d8;
 }
 
-.ouchi-status-card.is-stale {
+/* A stale card dims, but its alarm bubble (the timeout purple)
+   stays at full strength so the unknown state still reads. */
+.ouchi-status-card.is-stale:not(.is-unmonitored)
+  > :not(.ouchi-status-bubble) {
   opacity: 0.6;
+}
+
+/* Monitoring-off devices read as out of scope: the whole card
+   thins and desaturates (2026-12-14). */
+.ouchi-status-card.is-unmonitored {
+  opacity: 0.55;
+  filter: saturate(0.35);
 }
 
 .ouchi-status-card header,
@@ -180,72 +195,80 @@
   font-size: 15px;
 }
 
-.ouchi-status-chip {
-  margin-left: auto;
-  font-size: 10.5px;
-  font-weight: 700;
-  border-radius: 999px;
-  padding: 3px 9px;
-  color: #fff;
-  white-space: nowrap;
-}
-
-.ouchi-status-chip--ok { background: #4da257; }
-.ouchi-status-chip--warning { background: #f5b921; color: #4d3800; }
-.ouchi-status-chip--alert { background: #e5484d; }
-.ouchi-status-chip--timeout { background: #6259d8; }
-.ouchi-status-chip--none { background: #aab4bf; }
-
 .ouchi-status-card-sub {
   margin: 2px 0 0;
   color: #889;
   font-size: 11px;
 }
 
-.ouchi-status-metrics,
-.ouchi-status-props {
+/* Stacked property layout (2026-12-12): small gray title over
+   the value, values right-aligned, no rules between rows.
+   Array lines keep their label + value + meter on one line. */
+.ouchi-status-metrics {
   margin: 0;
 }
 
-.ouchi-status-metric-row,
-.ouchi-status-prop-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 5px 0;
-  border-top: 1px solid #f0f3f6;
-  font-size: 12.5px;
+.ouchi-status-metric-row {
+  padding: 8px 0 6px;
 }
 
-.ouchi-status-metric-row:first-child,
-.ouchi-status-prop-row:first-child {
-  margin-top: 9px;
+.ouchi-status-metric-row:first-child {
+  margin-top: 4px;
 }
 
-.ouchi-status-metric-row dt,
-.ouchi-status-prop-row dt {
-  color: #667;
-  font-weight: 600;
-  font-size: 11.5px;
-  width: 84px;
-  flex: none;
+.ouchi-status-metric-row dt {
+  color: #7a8794;
+  font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ouchi-status-metric-row dd,
-.ouchi-status-prop-row dd {
-  margin: 0;
+.ouchi-status-metric-row dd {
+  margin: 1px 0 0;
+  font-size: 15px;
   font-variant-numeric: tabular-nums;
 }
 
-/* Metric lines: the value is right-aligned so its position
-   never depends on the label before it. Long strings truncate
-   with an ellipsis instead of wrapping on cards; the full text
-   is on the tooltip (the detail popup unwraps them below). */
+/* Alarmed property (2026-12-12): the value area tints amber
+ * for warning, red for err and above. The negative side
+ * margins keep the value column where it was. */
+.ouchi-status-metric-row dd.ouchi-status-metric-alarm--warning,
+.ouchi-status-metric-row dd.ouchi-status-metric-alarm--alert {
+  margin: 1px -6px 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.ouchi-status-metric-row dd.ouchi-status-metric-alarm--warning {
+  background: #fdf3e0;
+}
+
+.ouchi-status-metric-row dd.ouchi-status-metric-alarm--alert {
+  background: #fdecec;
+}
+
 .ouchi-status-metric-item {
   display: block;
+}
+
+/* An alarmed array element (2026-12-14): its own line tints,
+ * the same amber / red as a whole-property alarm. The negative
+ * side margins keep the value column where it was. */
+.ouchi-status-metric-item.ouchi-status-metric-alarm--warning,
+.ouchi-status-metric-item.ouchi-status-metric-alarm--alert {
+  margin-left: -6px;
+  margin-right: -6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.ouchi-status-metric-item.ouchi-status-metric-alarm--warning {
+  background: #fdf3e0;
+}
+
+.ouchi-status-metric-item.ouchi-status-metric-alarm--alert {
+  background: #fdecec;
 }
 
 .ouchi-status-metric-item + .ouchi-status-metric-item {
@@ -256,6 +279,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  /* Tight line box so the value glyphs and the gauge share a
+     center (the inherited 1.45 leading pushed them apart). */
+  line-height: 1;
 }
 
 .ouchi-status-metric-label {
@@ -264,28 +290,27 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #889;
-  font-size: 11px;
-  font-weight: 600;
+  color: #5b6b7a;
 }
 
 .ouchi-status-metric-text {
   flex: 0 1 auto;
-  min-width: 0;
   margin-left: auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-align: right;
 }
 
-/* long-string values wrap to at most two lines instead of
-   truncating to one; the full text stays in the tooltip. */
+/* long-string values wrap across the full width instead of
+   truncating to one line; the full text stays in the tooltip. */
 .ouchi-status-metric-text--long {
+  text-align: right;
   white-space: normal;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  line-height: 1.45;
 }
 
 .ouchi-status-metric-icon {
@@ -295,32 +320,13 @@
   vertical-align: -2px;
 }
 
-.ouchi-status-metric-row dd,
-.ouchi-status-prop-row dd {
-  flex: 1;
-  min-width: 0;
-}
-
-/* Metric lines (2026-12-09): one row per line, with a text-height
-   segmented meter at the right edge instead of the full-width
-   bar. Five segments of 20%, the current one filled partway;
-   the segments stack bottom-up via column-reverse. */
-/* Keep the sub-label whole (up to 45% of the line) and give the
-   text the rest, so a wrapping long-string never crushes its
-   label to "s." in a narrow value column. */
-.ouchi-status-metric-label {
-  flex: none;
-  max-width: 45%;
-}
-
-.ouchi-status-metric-text {
-  flex: 1;
-}
-
+/* Segmented meter (2026-12-09): text-height, five segments of
+   20%, the current one filled partway; segments stack
+   bottom-up via column-reverse. It follows the value. */
 .ouchi-status-segmeter {
   flex: none;
   width: 7px;
-  height: 15px;
+  height: 0.78em;
   display: flex;
   flex-direction: column-reverse;
   gap: 1px;
@@ -531,16 +537,32 @@
   background: rgba(21, 31, 39, 0.42);
 }
 
+/* Scroll box (2026-12-13): the head (device name + close
+   button) stays fixed and only the body scrolls, so the close
+   button never scrolls away. Height caps at 80% of the
+   viewport. */
 .ouchi-status-detail-dialog {
+  display: flex;
+  flex-direction: column;
   width: min(440px, 100%);
-  max-height: calc(100vh - 36px);
-  overflow-y: auto;
-  padding: 22px;
+  max-height: min(80vh, calc(100vh - 36px));
+  overflow: hidden;
   color: #25303a;
   background: #fff;
   border-radius: 17px;
   box-shadow: 0 28px 70px rgba(21, 31, 39, 0.26);
   animation: ouchi-pop-in 170ms ease both;
+}
+
+.ouchi-status-detail-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 22px 22px;
+}
+
+.ouchi-status-detail-body > .ouchi-status-reach {
+  margin-top: 14px;
 }
 
 /* Two-column layout (2026-12-10): the popup widened so the
@@ -577,9 +599,12 @@
 }
 
 .ouchi-status-detail-head {
+  flex: none;
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  padding: 22px 22px 12px;
+  border-bottom: 1px solid #e3e9ee;
 }
 
 .ouchi-status-detail-title {
@@ -606,17 +631,21 @@
   cursor: pointer;
 }
 
+/* Section heads carry a rule under them (2026-12-13, mock A),
+   so each section reads as one table. */
 .ouchi-status-detail-section-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
-  margin: 20px 0 8px;
+  margin: 16px 0 0;
+  padding-bottom: 5px;
+  border-bottom: 2px solid #e3e9ee;
 }
 
 .ouchi-status-detail-section {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 
 .ouchi-status-detail-section-head .ouchi-status-detail-meta {
@@ -631,8 +660,105 @@
 
 .ouchi-status-detail-meta {
   margin: 0 0 8px;
-  font-size: 12px;
-  color: #7a8794;
+  font-size: 11px;
+  color: #9aa7b1;
+}
+
+/* Table-like detail rows (2026-12-13, mock A): name left and
+   value right on one line, hairlines between rows. A collection
+   property turns its name into a small group head and indents
+   its lines; an alarmed property tints the whole row. Cards
+   keep the stacked layout — this is popup-only. */
+.ouchi-status-detail-metrics {
+  font-size: 13px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.ouchi-status-detail-metrics .ouchi-status-metric-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 4.5px 6px;
+  border-bottom: 1px solid #f0f3f6;
+}
+
+.ouchi-status-detail-metrics .ouchi-status-metric-row:first-child {
+  margin-top: 0;
+}
+
+.ouchi-status-detail-metrics .ouchi-status-metric-row dt {
+  flex: none;
+  color: #5b6b7a;
+  font-size: 13px;
+}
+
+.ouchi-status-detail-metrics .ouchi-status-metric-row dd {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  color: #25303a;
+}
+
+/* A single labelled line (Fans: fan1) clusters label and value
+   at the right edge, like the mock. */
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-row:not(.is-collection)
+  .ouchi-status-metric-label {
+  margin-left: auto;
+}
+
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-row:not(.is-collection)
+  .ouchi-status-metric-label
+  + .ouchi-status-metric-text {
+  margin-left: 12px;
+}
+
+.ouchi-status-detail-metrics .ouchi-status-metric-row.is-collection {
+  display: block;
+  padding: 0;
+  border-bottom: none;
+}
+
+.ouchi-status-detail-metrics .ouchi-status-metric-row.is-collection dt {
+  padding: 9px 6px 0;
+  color: #8a97a3;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* Only collection lines carry their own hairline; a plain row's
+   single item sits inside dd and the row border is the one line. */
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-row.is-collection
+  .ouchi-status-metric-item {
+  padding: 4.5px 6px 4.5px 18px;
+  border-bottom: 1px solid #f0f3f6;
+}
+
+.ouchi-status-detail-metrics .ouchi-status-metric-item + .ouchi-status-metric-item {
+  margin-top: 0;
+}
+
+/* In the popup the row already carries the side padding, so an
+ * alarmed element line tints in place and reads bold, like an
+ * alarmed row. */
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-item.ouchi-status-metric-alarm--warning,
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-item.ouchi-status-metric-alarm--alert {
+  margin-left: 0;
+  margin-right: 0;
+  font-weight: 700;
+}
+
+.ouchi-status-detail-metrics .ouchi-status-metric-label {
+  color: #5b6b7a;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
 }
 
 .ouchi-status-detail-metrics .ouchi-status-metric-text {
@@ -640,6 +766,7 @@
   overflow: visible;
   text-overflow: clip;
   word-break: break-word;
+  text-align: right;
 }
 
 .ouchi-status-detail-metrics .ouchi-status-metric-text--long {
@@ -647,10 +774,37 @@
   -webkit-line-clamp: none;
 }
 
-.ouchi-status-detail-metrics .ouchi-status-metric-label {
-  overflow: visible;
-  text-overflow: clip;
-  white-space: normal;
+/* The alarm tint covers the whole row, name included. */
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-row.ouchi-status-metric-alarm--warning {
+  background: #fdf3e0;
+  border-radius: 6px;
+}
+
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-row.ouchi-status-metric-alarm--alert {
+  background: #fdecec;
+  border-radius: 6px;
+}
+
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-row.ouchi-status-metric-alarm--warning
+  dt {
+  color: #8a5a00;
+  font-weight: 700;
+}
+
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-row.ouchi-status-metric-alarm--alert
+  dt {
+  color: #8a1f1f;
+  font-weight: 700;
+}
+
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-row[class*="ouchi-status-metric-alarm--"]
+  dd {
+  font-weight: 700;
 }
 
 /* Reachability bands in the detail popup: the bubble colours as
@@ -711,6 +865,10 @@
   color: #55606a;
 }
 
+.ouchi-status-detail-dialog .ouchi-status-reach-line {
+  margin-top: 8px;
+}
+
 .ouchi-status-reach-row {
   display: flex;
   gap: 8px;
@@ -739,7 +897,21 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 7px 0;
+  padding: 7px 6px;
+  border-bottom: 1px solid #f0f3f6;
+  font-size: 13px;
+}
+
+.ouchi-status-file-row.ouchi-status-metric-alarm--warning {
+  background: #fdf3e0;
+  border-radius: 6px;
+  font-weight: 700;
+}
+
+.ouchi-status-file-row.ouchi-status-metric-alarm--alert {
+  background: #fdecec;
+  border-radius: 6px;
+  font-weight: 700;
 }
 
 .ouchi-status-file-glyph {
@@ -748,21 +920,21 @@
 }
 
 .ouchi-status-file-name {
-  font-size: 14.5px;
+  font-size: 13px;
   font-weight: 700;
   color: #20252c;
 }
 
 .ouchi-status-file-dir {
-  font-size: 12.5px;
-  color: #93a1ad;
+  font-size: 11px;
+  color: #9aa7b1;
 }
 
 .ouchi-status-file-open {
   flex: none;
   margin-left: auto;
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -779,14 +951,14 @@
 }
 
 .ouchi-status-file-group-label {
-  padding: 7px 0 1px;
-  font-size: 13.5px;
+  padding: 9px 6px 0;
+  font-size: 11px;
   font-weight: 700;
-  color: #33404c;
+  color: #8a97a3;
 }
 
 .ouchi-status-file-group .ouchi-status-file-row {
-  padding-left: 28px;
+  padding-left: 18px;
 }
 
 /* The file viewer: a wide read-only modal over the detail
@@ -889,4 +1061,50 @@
 
 .ouchi-file-viewer-text {
   white-space: pre;
+}
+
+/* Range-array folded form (2026-12-13): the element gauges in
+   a row at the right edge; the detail header carries the
+   fold toggle, expanded elements indent under it. */
+.ouchi-status-range-map-gauges {
+  display: flex;
+  gap: 3px;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+/* The folded header's dd holds gauges only — no text baseline —
+   so the row's baseline alignment would drop them to the bottom
+   edge. Center this row instead, and make the toggle block-level
+   so dt keeps the plain rows' height. */
+.ouchi-status-detail-metrics .ouchi-status-metric-row.is-range-map {
+  align-items: center;
+}
+
+.ouchi-status-range-map-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ouchi-status-range-map-tri {
+  width: 12px;
+  font-size: 10px;
+  color: #7a8794;
+  text-align: center;
+}
+
+.ouchi-status-detail-metrics
+  .ouchi-status-metric-row.is-range-map-item
+  dt {
+  padding-left: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

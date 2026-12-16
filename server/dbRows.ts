@@ -61,6 +61,7 @@ export type DeviceRow = {
   instruction_properties: string | null;
   sort_order: number;
   management_interface_id: number | null;
+  jump_device_id: number | null;
 };
 
 export type InterfaceRow = {
@@ -123,6 +124,7 @@ export type RelationRow = {
   properties: string;
   plugin_properties: string | null;
   instruction_properties: string | null;
+  sort_order: number;
   color: string;
 };
 
@@ -280,6 +282,8 @@ export function toApiDevice(
     instructionProperties: parseProperties(row.instruction_properties),
     sortOrder: asNumber(row.sort_order),
     managementInterfaceId,
+    jumpDeviceId:
+      row.jump_device_id === null ? null : asNumber(row.jump_device_id),
     interfaces,
   };
 }
@@ -342,6 +346,7 @@ export function toApiRelation(row: RelationRow): PortalApiRelation {
     properties: parseProperties(row.properties),
     pluginProperties: parseProperties(row.plugin_properties),
     instructionProperties: parseProperties(row.instruction_properties),
+    sortOrder: asNumber(row.sort_order),
     color: row.color,
     lineStart: row.line_start,
     lineEnd: row.line_end,
@@ -371,7 +376,7 @@ export const RELATION_SELECT = `
          r.from_service_id, r.to_service_id,
          fs.petname AS from_service_name,
          ts.petname AS to_service_name,
-         r.from_label, r.to_label, r.properties, r.plugin_properties, r.instruction_properties
+         r.from_label, r.to_label, r.properties, r.plugin_properties, r.instruction_properties, r.sort_order
   FROM relations r
   JOIN relation_names n ON n.id = r.relation_name_id
   LEFT JOIN interfaces fi ON fi.id = r.from_interface_id

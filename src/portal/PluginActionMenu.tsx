@@ -1,4 +1,5 @@
 import {
+  type RefObject,
   useEffect,
   useRef,
   useState,
@@ -172,6 +173,125 @@ function groupsFor(
   return groups;
 }
 
+function ActionGroups({
+  groups,
+  target,
+  onPick,
+}: {
+  groups: { plugin: PluginViewData; actions: PluginActionView[] }[];
+  target: PluginActionTargetInput;
+  onPick: () => void;
+}) {
+  return (
+    <>
+      {groups.map(({ plugin, actions }) => (
+        <div className="ouchi-plugin-action-group" key={plugin.id}>
+          <div className="ouchi-plugin-action-heading">
+            {plugin.name ?? pluginLabel(plugin)}
+          </div>
+          {actions.map((action) => (
+            <button
+              key={action.id}
+              onClick={() => {
+                onPick();
+                press(plugin, action, target);
+              }}
+              role="menuitem"
+              type="button"
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** Whether any plugin declares actions for the target kind. */
+export function useHasPluginActions(
+  targetType: PluginActionTargetInput["type"],
+): boolean {
+  const plugins = useSyncExternalStore(
+    subscribe,
+    () => getStore().plugins,
+  );
+  return groupsFor(plugins ?? [], targetType).length > 0;
+}
+
+/**
+ * The project action menu (2026-12-13): opened by pressing the
+ * already-selected project's rail icon again. Anchored to the
+ * right of that icon; closes on outside pointer-down, Escape,
+ * resize, and after an item is picked.
+ */
+export function ProjectActionMenu({
+  anchorRef,
+  onClose,
+}: {
+  anchorRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+}) {
+  const plugins = useSyncExternalStore(
+    subscribe,
+    () => getStore().plugins,
+  );
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [position] = useState(() => {
+    const rect = anchorRef.current?.getBoundingClientRect();
+    return rect
+      ? { top: rect.top, left: rect.right + 8 }
+      : { top: 0, left: 0 };
+  });
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const node = event.target as Node | null;
+      if (
+        node &&
+        !anchorRef.current?.contains(node) &&
+        !menuRef.current?.contains(node)
+      ) {
+        onClose();
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onClose);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [anchorRef, onClose]);
+
+  const groups = groupsFor(plugins ?? [], "project");
+  if (groups.length === 0) {
+    return null;
+  }
+  return createPortal(
+    <div
+      className="ouchi-plugin-action-menu"
+      onClick={(event) => event.stopPropagation()}
+      ref={menuRef}
+      role="menu"
+      style={{ top: position.top, left: position.left }}
+    >
+      <ActionGroups
+        groups={groups}
+        onPick={onClose}
+        target={{ type: "project" }}
+      />
+    </div>,
+    document.body,
+  );
+}
+
 export function PluginActionMenuButton({
   target,
   label,
@@ -292,26 +412,11 @@ export function PluginActionMenuButton({
             role="menu"
             style={{ top: position.top, left: position.left }}
           >
-            {groups.map(({ plugin, actions }) => (
-              <div className="ouchi-plugin-action-group" key={plugin.id}>
-                <div className="ouchi-plugin-action-heading">
-                  {plugin.name ?? pluginLabel(plugin)}
-                </div>
-                {actions.map((action) => (
-                  <button
-                    key={action.id}
-                    onClick={() => {
-                      setOpen(false);
-                      press(plugin, action, target);
-                    }}
-                    role="menuitem"
-                    type="button"
-                  >
-                    {action.label}
-                  </button>
-                ))}
-              </div>
-            ))}
+            <ActionGroups
+              groups={groups}
+              onPick={() => setOpen(false)}
+              target={target}
+            />
           </div>,
           document.body,
         )}

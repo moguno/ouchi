@@ -110,6 +110,8 @@ export interface PortalDevice {
   resources?: PortalDeviceResources;
   /** Information-retrieval interface (client-side string id). */
   managementInterfaceId?: string | null;
+  /** Jump (bastion) device id, or null for a direct connection. */
+  jumpDeviceId?: number | null;
 }
 
 /** What sort of interface this is (migration 041). */
@@ -185,6 +187,7 @@ export interface PortalRelation {
   properties?: PortalProperties;
   pluginProperties?: PortalProperties;
   instructionProperties?: PortalProperties;
+  sortOrder?: number;
   color: string;
   lineStart: PortalLineEndpointShape;
   lineEnd: PortalLineEndpointShape;
@@ -365,6 +368,8 @@ export interface PortalApiDevice {
    * from. How it fetches them is the checker's business; ouchi
    * holds only the reference. Null when not configured. */
   managementInterfaceId: number | null;
+  /** Jump (bastion) device in the same project; null = direct. */
+  jumpDeviceId: number | null;
   interfaces: PortalApiInterface[];
 }
 
@@ -399,6 +404,7 @@ export interface PortalApiRelation {
   properties: PortalProperties;
   pluginProperties: PortalProperties;
   instructionProperties: PortalProperties;
+  sortOrder: number;
   color: string;
   lineStart: PortalLineEndpointShape;
   lineEnd: PortalLineEndpointShape;
@@ -484,6 +490,7 @@ export interface PortalDeviceInput {
   description?: string | null;
   sortOrder?: number;
   managementInterfaceId?: number | null;
+  jumpDeviceId?: number | null;
 }
 
 export interface PortalInterfaceInput {
@@ -510,6 +517,7 @@ export interface PortalRelationInput {
   toLabel?: string;
   properties?: PortalProperties;
   instructionProperties?: PortalProperties;
+  sortOrder?: number;
 }
 
 export interface PortalRelationNameInput {

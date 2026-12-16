@@ -53,14 +53,22 @@ function fakeClient({
   reachability = [],
   registryFiles = null,
   registryError = null,
+  registryEntity = null,
+  pluginPropertyError = null,
+  projectEntity = null,
+  projectError = null,
 } = {}) {
   const statusReports = [];
   const specReports = [];
   const activeReports = [];
+  const pluginPropertyWrites = [];
+  const projectFetches = [];
   return {
     statusReports,
     specReports,
     activeReports,
+    pluginPropertyWrites,
+    projectFetches,
     async fetchTargets() {
       return {
         reachability,
@@ -96,6 +104,45 @@ function fakeClient({
       const resolved = typeof registryFiles === "function" ? registryFiles() : registryFiles;
       return resolved ?? { filePaths: [], logPaths: [] };
     },
+    // レジストリ2層を含むエンティティ。registryEntity を渡した
+    // ときだけ生やす（渡さない場合は従来のファイル指定経路）。
+    ...(registryEntity !== null
+      ? {
+          async fetchDeviceRegistry() {
+            if (registryError) throw registryError;
+            return typeof registryEntity === "function"
+              ? registryEntity()
+              : registryEntity;
+          },
+        }
+      : {}),
+    // プロジェクトエンティティ（表示3値の読み取り用）。
+    // projectEntity / projectError を渡したときだけ生やす。
+    ...(projectEntity !== null || projectError !== null
+      ? {
+          async fetchProject(projectId) {
+            projectFetches.push(projectId);
+            const error =
+              typeof projectError === "function" ? projectError() : projectError;
+            if (error) throw error;
+            return typeof projectEntity === "function"
+              ? projectEntity(projectId)
+              : projectEntity;
+          },
+        }
+      : {}),
+    // プラグイン層への種書き込み。書いた値はエンティティ側にも
+    // 反映し、次周期の差分判定が効くようにする。
+    async setPluginProperty(deviceId, key, value) {
+      if (pluginPropertyError) throw pluginPropertyError;
+      pluginPropertyWrites.push({ deviceId, key, value });
+      const entity =
+        typeof registryEntity === "function" ? registryEntity() : registryEntity;
+      if (entity) {
+        entity.pluginProperties = { ...entity.pluginProperties, [key]: value };
+      }
+      return { ok: true, status: 200 };
+    },
   };
 }
 
@@ -119,7 +166,7 @@ test("createPochi: 稼働系は status、素性は spec（Hostname を含む）�
   assert.equal(client.statusReports.length, 1);
   const statusProperties = client.statusReports[0].properties;
   // status には稼働系だけが入る（fixture に CPU 使用率は無い）
-  assert.equal(statusProperties.Memory.type, "range-int");
+  assert.equal(statusProperties.Memory.type, "range-double");
   assert.equal(statusProperties.OS, undefined);
   assert.equal(statusProperties.Kernel, undefined);
   assert.equal(statusProperties["CPU model"], undefined);
@@ -142,7 +189,7 @@ test("createPochi: 稼働系は status、素性は spec（Hostname を含む）�
     value: "ARMv8 Processor rev 4 (v8l)",
   });
   assert.deepEqual(spec.Threads, { type: "int", value: 2 });
-  assert.deepEqual(spec.Hostname, { type: "string", value: "host-a" });
+  assert.deepEqual(spec.Hostname, { type: "short-string", value: "host-a" });
   assert.equal(spec.Memory, undefined);
   assert.equal(spec.CPU, undefined);
   assert.equal(spec.Disks, undefined);
@@ -243,14 +290,21 @@ test("createPochi: Temp / Fans は status に入り、温度しきい値で警�
   assert.deepEqual(Object.keys(report).sort(), ["description", "properties"]);
   // Temp / Fans は稼働系として status に入り、属性（spec）には行かない
   // （Temp は既定で重要フラグがオンなので important: true が付き、
-  // 92℃ は warning（85℃以上）なので alarm も付く）
+  // 92℃ は warning（85℃以上）なのでトップレベルと要素の両方に
+  // alarm が付く）
   assert.deepEqual(report.properties.Temp, {
-    type: "map",
+    type: "range-map-int",
     important: true,
     alarm: { level: "warning", message: "温度 92℃" },
-    items: {
-      "platform_coretemp_0 temp1": { type: "range-int", current: 92, max: 100, unit: "℃", icon: "iconify:mdi:thermometer" },
-    },
+    value: [
+      {
+        label: "platform_coretemp_0 temp1",
+        current: 92,
+        max: 100,
+        unit: "℃",
+        alarm: { level: "warning", message: "温度 platform_coretemp_0 temp1 92℃" },
+      },
+    ],
   });
   assert.deepEqual(report.properties.Fans, {
     type: "map",
@@ -284,10 +338,9 @@ function makePochiWithSettings(client, valuesSource, settings, extraDeps = {}) {
   });
 }
 
-test("createPochi: 無効な項目は送られず、重要フラグは設定どおりに付く", async () => {
+test("createPochi: 無効な項目は送られず、important フラグは項目の重要既定で付く", async () => {
   const settings = defaultSettings();
   settings.items.OS.enabled = false; // OS は送らない
-  settings.items.Memory.important = false; // 既定オンをオフにする
   settings.items.Hostname.enabled = false; // Hostname も送らない
   const client = fakeClient();
   await makePochiWithSettings(client, VALUES_WITH_OS, settings).runCycle();
@@ -297,13 +350,13 @@ test("createPochi: 無効な項目は送られず、重要フラグは設定ど�
   assert.equal(spec.Hostname, undefined);
   // status 側にも OS は混ざらない
   assert.equal(client.statusReports[0].properties.OS, undefined);
-  // 重要フラグを切った Memory には important が付かない
-  assert.equal(client.statusReports[0].properties.Memory.important, undefined);
+  // important フラグは項目の重要既定どおり（表示は ouchi 側の
+  // display.* が正で、フラグは移行期間の互換用）
+  assert.equal(client.statusReports[0].properties.Memory.important, true);
 });
 
-test("createPochi: 重要フラグを切っても警報計算には影響しない（Temp）", async () => {
+test("createPochi: Temp の警報はしきい値で決まる", async () => {
   const settings = defaultSettings();
-  settings.items.Temp.important = false; // カード表示から外しても警報は効く
   const client = fakeClient();
   const pochi = createPochi(
     { ...CONFIG, tempThresholds: { warn: 85, err: 95 } },
@@ -320,9 +373,8 @@ test("createPochi: 重要フラグを切っても警報計算には影響しな�
   const report = client.statusReports[0];
   // 92℃ の警報は Temp の alarm として付くまま
   assert.deepEqual(report.properties.Temp.alarm, { level: "warning", message: "温度 92℃" });
-  // Temp は status に残り、important だけが付かない
   assert.ok(report.properties.Temp);
-  assert.equal(report.properties.Temp.important, undefined);
+  assert.equal(report.properties.Temp.important, true);
   assert.equal(client.specReports.length, 0);
 });
 
@@ -404,27 +456,31 @@ test("createPochi: SSH の iowait は IOWait として送られ、無効化す�
 test("createPochi: saveSettings は検証して保存し、現在値へ反映する。不正な入力は例外", async () => {
   const saved = [];
   const client = fakeClient();
-  const pochi = makePochiWithSettings(client, VALUES_WITH_OS, defaultSettings(), {
+  const initial = defaultSettings();
+  initial.thresholds.Temp = { warn: 80, err: 90 }; // 種の元の現行値
+  const pochi = makePochiWithSettings(client, VALUES_WITH_OS, initial, {
     saveSettings: async (settings) => {
       saved.push(settings);
     },
   });
   const normalized = await pochi.saveSettings({
     items: { CPU: { enabled: false }, Fans: { important: true } },
-    thresholds: { Temp: { warn: 80, err: 90 } },
+    thresholds: { Temp: { warn: 70, err: 80 } },
   });
   assert.equal(saved.length, 1);
   assert.equal(normalized.items.CPU.enabled, false);
-  assert.equal(normalized.items.Fans.important, true);
   assert.equal(pochi.getSettings().items.CPU.enabled, false);
+  // important / thresholds は ouchi 側へ移行済みで入力では変わらない。
+  // しきい値は種の元の現在値が保持される
+  assert.deepEqual(normalized.items.Fans, { enabled: true });
   assert.deepEqual(pochi.getSettings().thresholds.Temp, { warn: 80, err: 90 });
   await assert.rejects(
-    () => pochi.saveSettings({ items: { OS: { important: true } } }),
-    /重要フラグはありません/,
+    () => pochi.saveSettings({ items: { Nope: { enabled: true } } }),
+    /未知の項目/,
   );
   await assert.rejects(
-    () => pochi.saveSettings({ thresholds: { CPU: { warn: 95, err: 85 } } }),
-    /warning < err/,
+    () => pochi.saveSettings({ items: { CPU: { enabled: "yes" } } }),
+    /真偽値/,
   );
   // 失敗した保存は現在値を変えない
   assert.equal(saved.length, 1);
@@ -892,4 +948,248 @@ test("createPochi: saveSettings は sshUser を検証して反映し、不正な
   // 失敗した保存は現在値を変えない
   assert.equal(saved.length, 1);
   assert.equal(pochi.getSettings().sshUser, "monitor");
+});
+
+test("createPochi: しきい値はデバイスの指示層が優先され、種はプラグイン層へ差分だけ書く", async () => {
+  const settings = defaultSettings();
+  settings.thresholds.Temp = { warn: 80, err: 96 }; // 種の元の現行値
+  const entity = {
+    // 指示層で Temp の警告を 93℃ に上げている（92℃ では警報なし。
+    // err は種の 96℃ で補われる）
+    instructionProperties: { "pochi.threshold.temp.warning": "93" },
+    pluginProperties: {},
+  };
+  const client = fakeClient({ registryEntity: entity });
+  const pochi = makePochiWithSettings(client, VALUES_WITH_HWMON, settings);
+  await pochi.runCycle();
+  const report = client.statusReports[0];
+  assert.equal(report.properties.Temp.alarm, undefined);
+  // 種は10キー全部がプラグイン層へ書かれる（指示層には触らない）
+  assert.equal(client.pluginPropertyWrites.length, 10);
+  assert.deepEqual(
+    client.pluginPropertyWrites.find(
+      (w) => w.key === "pochi.threshold.temp.warning",
+    ),
+    { deviceId: 1, key: "pochi.threshold.temp.warning", value: "80" },
+  );
+  assert.equal(entity.instructionProperties["pochi.threshold.temp.warning"], "93");
+  // 次周期は一致しているので書き直さない
+  await pochi.runCycle();
+  assert.equal(client.pluginPropertyWrites.length, 10);
+});
+
+test("createPochi: 種書き込みが失敗しても収集・報告は止まらない", async () => {
+  const entity = { instructionProperties: {}, pluginProperties: {} };
+  const client = fakeClient({
+    registryEntity: entity,
+    pluginPropertyError: new Error("boom"),
+  });
+  const pochi = makePochiWithSettings(
+    client,
+    VALUES_WITH_HWMON,
+    defaultSettings(),
+  );
+  await pochi.runCycle();
+  assert.equal(client.statusReports.length, 1);
+  // 92℃ は既定しきい値（85/95）で警告のまま
+  assert.deepEqual(client.statusReports[0].properties.Temp.alarm, {
+    level: "warning",
+    message: "温度 92℃",
+  });
+});
+
+// スペック項目の表示3値（プロジェクト指示層の pochi.display.*）。
+// hidden のスペック項目は pochi が収集・送信自体を省く。
+const DEVICE_IN_PROJECT = {
+  projectId: 7,
+  pluginProperties: {},
+  instructionProperties: {},
+};
+
+test("createPochi: display が hidden のスペック項目は送られず、important / normal / 未設定は送られる", async () => {
+  const client = fakeClient({
+    registryEntity: DEVICE_IN_PROJECT,
+    projectEntity: {
+      id: 7,
+      instructionProperties: {
+        "pochi.display.os": "hidden",
+        "pochi.display.kernel": "important",
+        "pochi.display.hostname": "normal",
+        // CPU model / Threads は未設定
+      },
+    },
+  });
+  const pochi = makePochi(client, VALUES_WITH_OS);
+  await pochi.runCycle();
+  assert.deepEqual(client.projectFetches, [7]);
+  assert.equal(client.specReports.length, 1);
+  assert.equal("OS" in client.specReports[0], false);
+  assert.equal("Kernel" in client.specReports[0], true);
+  assert.equal("Hostname" in client.specReports[0], true);
+  assert.equal("CPU model" in client.specReports[0], true);
+  assert.equal("Threads" in client.specReports[0], true);
+  // ステータス報告は通常どおり送られる
+  assert.equal(client.statusReports.length, 1);
+});
+
+test("createPochi: ステータス項目が hidden でも pochi は送る（ouchi 側が出し分ける）", async () => {
+  const client = fakeClient({
+    registryEntity: DEVICE_IN_PROJECT,
+    projectEntity: {
+      id: 7,
+      instructionProperties: {
+        "pochi.display.memory": "hidden",
+        "pochi.display.os": "hidden",
+      },
+    },
+  });
+  const pochi = makePochi(client, VALUES_WITH_OS);
+  await pochi.runCycle();
+  assert.equal("Memory" in client.statusReports[0].properties, true);
+  assert.equal("OS" in client.specReports[0], false);
+});
+
+test("createPochi: プロジェクト表示設定が読めない周期は全て送る（fail-open）", async () => {
+  const client = fakeClient({
+    registryEntity: DEVICE_IN_PROJECT,
+    projectError: new Error("HTTP 500"),
+  });
+  const pochi = makePochi(client, VALUES_WITH_OS);
+  await pochi.runCycle();
+  assert.equal("OS" in client.specReports[0], true);
+  assert.equal(client.statusReports.length, 1);
+});
+
+test("createPochi: プロジェクト表示設定の読み取り失敗時は直前に読めた設定を使う", async () => {
+  let fail = false;
+  const client = fakeClient({
+    registryEntity: DEVICE_IN_PROJECT,
+    projectEntity: {
+      id: 7,
+      instructionProperties: { "pochi.display.os": "hidden" },
+    },
+    projectError: () => (fail ? new Error("HTTP 500") : null),
+  });
+  const pochi = makePochi(client, VALUES_WITH_OS);
+  await pochi.runCycle();
+  assert.equal("OS" in client.specReports[0], false);
+  fail = true;
+  await pochi.runCycle();
+  // 読めない周期も直前の設定で抑制が続く。報告自体は止まらない
+  assert.equal(client.specReports.length, 2);
+  assert.equal("OS" in client.specReports[1], false);
+  assert.equal(client.statusReports.length, 2);
+});
+
+test("createPochi: 同じプロジェクトのデバイスが複数あってもプロジェクト取得は周期に1回", async () => {
+  const client = fakeClient({
+    info: [
+      { deviceId: 1, deviceName: "host-a", ip: "192.0.2.10" },
+      { deviceId: 2, deviceName: "host-b", ip: "192.0.2.11" },
+    ],
+    registryEntity: DEVICE_IN_PROJECT,
+    projectEntity: {
+      id: 7,
+      instructionProperties: { "pochi.display.os": "hidden" },
+    },
+  });
+  const pochi = makePochi(client, VALUES_WITH_OS);
+  await pochi.runCycle();
+  assert.deepEqual(client.projectFetches, [7]);
+  assert.equal(client.specReports.length, 2);
+  for (const spec of client.specReports) {
+    assert.equal("OS" in spec, false);
+  }
+});
+
+// ---- 踏み台経路（jumpRoute） ----
+
+const JUMP_ROUTE = [
+  { deviceId: 3, deviceName: "host-c", ip: "192.0.2.12", sshPort: 2200 },
+  { deviceId: 2, deviceName: "host-b", ip: "192.0.2.11", sshPort: null },
+];
+
+test("createPochi: targets の jumpRoute が SSH 収集へ伝わる", async () => {
+  const calls = [];
+  const pochi = createPochi(CONFIG, {
+    client: fakeClient({
+      info: [{ deviceId: 1, deviceName: "host-a", ip: "192.0.2.10", jumpRoute: JUMP_ROUTE }],
+    }),
+    ping: async () => ({ kind: "result", lossPercent: 0 }),
+    keypair: null,
+    sshCollect: async (ip, _osIcons, _enabled, _sshPort, _sshUser, jumpRoute) => {
+      calls.push({ ip, jumpRoute });
+      return { properties: {}, percents: {} };
+    },
+    loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+  });
+  await pochi.runCycle();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].jumpRoute, JUMP_ROUTE);
+});
+
+test("createPochi: 踏み台経由で届かなければ ping せず active: false を送る", async () => {
+  let pingCalls = 0;
+  const client = fakeClient({
+    info: [{ deviceId: 1, deviceName: "host-a", ip: "192.0.2.10", jumpRoute: JUMP_ROUTE }],
+    // reachability 側にも同じデバイスが居る（通常の形）。
+    // info 側の jumpRoute が上書きで消えないことも合わせて見る。
+    reachability: [{ deviceId: 1, deviceName: "host-a", ip: "192.0.2.10" }],
+  });
+  const pochi = makePochiForActive(client, {
+    pingImpl: async () => {
+      pingCalls += 1;
+      return { kind: "result", lossPercent: 0 };
+    },
+    sshCollect: SSH_FAIL,
+  });
+  await pochi.runCycle();
+  assert.equal(pingCalls, 0);
+  assert.equal(client.statusReports.length, 0);
+  assert.equal(client.activeReports.length, 1);
+  assert.deepEqual(client.activeReports[0].report, {
+    active: false,
+    message: "踏み台経由で到達できません",
+  });
+  assert.ok(client.activeReports[0].report.message.length <= 100);
+});
+
+test("createPochi: 不正な jumpRoute は無視して従来どおり ping に落とす", async () => {
+  let pingCalls = 0;
+  const client = fakeClient({
+    info: [{ deviceId: 1, deviceName: "host-a", ip: "192.0.2.10", jumpRoute: [{ deviceId: 2 }] }],
+  });
+  const pochi = makePochiForActive(client, {
+    pingImpl: async () => {
+      pingCalls += 1;
+      return { kind: "result", lossPercent: 0 };
+    },
+    sshCollect: SSH_FAIL,
+  });
+  await pochi.runCycle();
+  assert.equal(pingCalls, 1);
+  assert.deepEqual(client.activeReports[0].report, { active: true });
+});
+
+test("createPochi: コールバック取得は宣言時に保持した jumpRoute を使う", async () => {
+  const client = fakeClient({
+    info: [{ deviceId: 1, deviceName: "host-a", ip: "192.0.2.10", jumpRoute: JUMP_ROUTE }],
+    registryFiles: { filePaths: ["/var/log/messages"], logPaths: [] },
+  });
+  const calls = [];
+  const pochi = makePochiWithFiles(client, {
+    sshFilesCollect: async (ip, requests, sshPort, sshUser, jumpRoute) => {
+      calls.push({ ip, requests, sshPort, sshUser, jumpRoute });
+      return requests.map((request) => ({
+        path: request.path,
+        mode: request.mode,
+        content: Buffer.from("via jump"),
+      }));
+    },
+  });
+  await pochi.runCycle();
+  const file = await pochi.serveFileCallback("/file/1/var/log/messages");
+  assert.deepEqual(file, { status: 200, content: "via jump" });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].jumpRoute, JUMP_ROUTE);
 });

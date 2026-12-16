@@ -135,12 +135,6 @@ export function buildPage({ publicKey, fingerprint, state = null, settingsData =
   table.stable td.nm { font-weight: 600; }
   table.stable tbody tr.off td { opacity: 0.45; }
   table.stable input[type="checkbox"] { width: 16px; height: 16px; accent-color: #6259d8; }
-  /* しきい値の入力欄と単位は1行に収める（折り返すと行高が崩れる）。
-     入力欄は border-box で幅を確定させ、列幅（82px - 左右 padding
-     12px = 70px）の中に 52px + 単位が入る寸法にしてある。 */
-  table.stable td.th { white-space: nowrap; }
-  table.stable input[type="number"] { box-sizing: border-box; width: 52px; font-family: inherit; font-size: 12.5px; padding: 4px 6px; border-radius: 6px; border: 1px solid #d8d8e4; color: #222; vertical-align: middle; }
-  table.stable .unit { font-size: 12px; color: #777; margin-left: 3px; vertical-align: middle; }
   .sactions { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
   button.save { background: #6259d8; color: #fff; border: none; border-radius: 8px; padding: 7px 18px; font-size: 13px; font-family: inherit; cursor: pointer; }
   button.reset { background: #f6f6fa; color: #222; border: 1px solid #d8d8e4; border-radius: 8px; padding: 7px 14px; font-size: 13px; font-family: inherit; cursor: pointer; }
@@ -200,8 +194,8 @@ ${buildStateRows(state)}
 
     <h2>ステータス</h2>
     <table class="stable" id="stable-status">
-      <colgroup><col style="width:150px"><col style="width:52px"><col style="width:52px"><col style="width:82px"><col style="width:82px"><col></colgroup>
-      <thead><tr><th>項目</th><th>送る</th><th>重要</th><th>警告</th><th>異常</th><th></th></tr></thead>
+      <colgroup><col style="width:150px"><col style="width:52px"><col></colgroup>
+      <thead><tr><th>項目</th><th>送る</th><th></th></tr></thead>
       <tbody id="srows-status"></tbody>
     </table>
 
@@ -248,7 +242,6 @@ ${buildStateRows(state)}
 
   // 設定タブ
   var DATA = JSON.parse(document.getElementById('pochi-settings-data').textContent);
-  var UNITS = { percent: '%', temp: '℃' };
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
   var state = clone(DATA.current);
   var statusRowsEl = document.getElementById('srows-status');
@@ -260,12 +253,6 @@ ${buildStateRows(state)}
   sshUserEl.value = state.sshUser || '';
   sshUserEl.addEventListener('input', function () { state.sshUser = sshUserEl.value; });
 
-  function numInput(val, disabled, onchange) {
-    var inp = document.createElement('input');
-    inp.type = 'number'; inp.value = val; inp.disabled = disabled;
-    inp.addEventListener('change', function () { onchange(Number(inp.value)); });
-    return inp;
-  }
   function checkbox(checked, disabled, onchange) {
     var cb = document.createElement('input');
     cb.type = 'checkbox'; cb.checked = checked; cb.disabled = disabled;
@@ -292,34 +279,10 @@ ${buildStateRows(state)}
         item.enabled = v; renderSettings();
       }));
       row.appendChild(sendCell);
+      row.appendChild(cell(''));
       if (def.group === 'status') {
-        var impCell = cell();
-        impCell.appendChild(checkbox(!!item.important, !item.enabled, function (v) {
-          item.important = v;
-        }));
-        row.appendChild(impCell);
-        if (def.threshold) {
-          var th = state.thresholds[name];
-          var unitText = UNITS[def.threshold] || '';
-          var thresholdCell = function (value, onchange) {
-            var td = cell();
-            td.className = 'th';
-            td.appendChild(numInput(value, !item.enabled, onchange));
-            var unit = document.createElement('span');
-            unit.className = 'unit'; unit.textContent = unitText;
-            td.appendChild(unit);
-            return td;
-          };
-          row.appendChild(thresholdCell(th.warn, function (v) { th.warn = v; }));
-          row.appendChild(thresholdCell(th.err, function (v) { th.err = v; }));
-        } else {
-          row.appendChild(cell(''));
-          row.appendChild(cell(''));
-        }
-        row.appendChild(cell(''));
         statusRowsEl.appendChild(row);
       } else {
-        row.appendChild(cell(''));
         specRowsEl.appendChild(row);
       }
     });
@@ -333,16 +296,6 @@ ${buildStateRows(state)}
   document.getElementById('ssave').addEventListener('click', function () {
     if (!/^[a-z][a-z0-9_-]{0,31}$/.test(state.sshUser || '')) {
       showMessage('SSH ユーザー名は英小文字で始まる英数字・_・-（32文字まで）で指定してください', true);
-      return;
-    }
-    var bad = null;
-    DATA.items.forEach(function (def) {
-      if (!def.threshold) return;
-      var th = state.thresholds[def.name];
-      if (state.items[def.name].enabled && !(th.warn < th.err)) bad = def.name;
-    });
-    if (bad) {
-      showMessage(bad + ' のしきい値は warning < err にしてください', true);
       return;
     }
     fetch('/settings', {

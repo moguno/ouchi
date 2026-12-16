@@ -141,9 +141,6 @@ export function ServiceEntityDialog({
   const pluginPropertyEntries = pluginPropertyEntriesFrom(editing);
   const [instructionDrafts, setInstructionDrafts] =
     useState<PropertyDraft[]>(() => instructionDraftsFrom(editing));
-  const [sortOrder, setSortOrder] = useState(
-    editing?.sortOrder !== undefined ? String(editing.sortOrder) : "",
-  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formIssues, setFormIssues] = useState<ValidationIssue[]>([]);
   // 種類を切り替えたとき、ポートが前の種類の既定値のままなら
@@ -204,8 +201,8 @@ export function ServiceEntityDialog({
       serviceUrl: serviceUrl.trim() || undefined,
       sshUsername: effectiveSshUsername || undefined,
       iconKey,
-      sortOrder:
-        sortOrder.trim() === "" ? undefined : Number(sortOrder),
+      // 表示順はGUIに出さない。既存値をそのまま保持する。
+      sortOrder: editing?.sortOrder,
     };
     const issues = validateServiceInput(input, data);
     if (issues.length > 0) {
@@ -213,7 +210,7 @@ export function ServiceEntityDialog({
       setFormIssues(issues);
       // Base fields are validated first; anything else from this
       // validator (link kind onward, icon) lives on the launcher tab.
-      const basePaths = new Set(["petname", "interfaceId", "sortOrder"]);
+      const basePaths = new Set(["petname", "interfaceId"]);
       setActiveTab(
         issues.some((issue) => basePaths.has(issue.path))
           ? "base"
@@ -253,8 +250,7 @@ export function ServiceEntityDialog({
       sshUsername: effectiveSshUsername || undefined,
       monitorEnabled,
       iconKey,
-      sortOrder:
-        sortOrder.trim() === "" ? undefined : Number(sortOrder),
+      sortOrder: editing?.sortOrder,
     });
   }
 
@@ -385,29 +381,6 @@ export function ServiceEntityDialog({
         </FieldError>
       </label>
 
-      <label className="ouchi-field">
-        <span>表示順</span>
-        <input
-          aria-describedby={
-            errors.sortOrder
-              ? "service-sort-order-error"
-              : "service-sort-order-hint"
-          }
-          aria-invalid={Boolean(errors.sortOrder)}
-          inputMode="numeric"
-          min={0}
-          onChange={(event) => setSortOrder(event.target.value)}
-          placeholder="例: 10"
-          type="number"
-          value={sortOrder}
-        />
-        <small id="service-sort-order-hint">
-          小さいほど上に表示されます。同値のときは名前順です。
-        </small>
-        <FieldError id="service-sort-order-error">
-          {errors.sortOrder}
-        </FieldError>
-      </label>
         </>
       </SettingsPane>
       <SettingsPane active={activeTab === "launcher"}>

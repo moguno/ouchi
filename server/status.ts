@@ -61,8 +61,11 @@ export function worstStatusLevel(
 /** An alarm declared on a status property (2026-12-10 user
  * decision): the reporter's threshold judgement for that key —
  * a warning-or-worse level and a one-line message for the
- * bubble. Alarms live on the top-level keys only (a map's alarm
- * covers the whole map; elements never carry one), and they
+ * bubble. Alarms live on the top-level keys — with exceptions
+ * since 2026-12-13: range-map elements may each carry one,
+ * and array (2026-12-14) and map elements followed (user
+ * decisions, the same rule spread); the worst element alarm
+ * speaks for the whole key. They
  * are the status's only severity signal: the report body has
  * no level of its own anymore. The schema validates the shape
  * wherever the shared property shape is used, but alarms
@@ -89,7 +92,7 @@ export const ALARM_LEVELS: readonly string[] = [
 // device status card". The schema accepts it on any property —
 // the shared StructuredProperties shape — but it carries display
 // meaning only for the device status's top-level keys; the
-// detail popup always shows every key. A string kind joined
+// detail popup always shows every key. A short-string kind (named string until 2026-12-13) joined
 // on 2026-12-06 (user decision) for short reported facts that are
 // not metrics — OS name / version and the like — and a long-string
 // kind followed the same day for facts the sender knows are long
@@ -110,9 +113,9 @@ export type StatusPropertyScalar =
    * 100 characters — the same cap as message. The optional icon
    * is an ouchi icon identifier (iconify:<prefix>:<name>, the
    * service-icon reference form) shown beside the text. */
-  | { type: "string"; value: string; icon?: string; important?: boolean; alarm?: StatusAlarm }
+  | { type: "short-string"; value: string; icon?: string; important?: boolean; alarm?: StatusAlarm }
   /** A longer reported fact (e.g. a CPU model name). Same value
-   * and icon rules as string, but the display wraps it to at
+   * and icon rules as short-string, but the display wraps it to at
    * most two lines instead of truncating it to one (2026-12-06:
    * the sender declares length semantics through the type,
    * never through a style-like option). */
@@ -234,15 +237,48 @@ export type StatusPropertyValue =
    * mount point). Keys are the labels — unique, meaningful
    * identifiers — and insertion order is the display order.
    * Scalars only: a file is not a measurement and never appears
-   * here. */
+   * here. Items may carry their own alarm (2026-12-14, like
+   * array elements); the worst item alarm is the key's alarm
+   * for the bubble and the aggregate. */
   | { type: "map"; items: Record<string, StatusPropertyScalar>; important?: boolean; alarm?: StatusAlarm }
   /** An ordered list of leaf values with no labels (e.g. the
    * product names of attached USB devices, or a set of log
    * files). Duplicates are allowed; the order is the display
    * order. Split from map on 2026-12-06 (user decision):
    * enumeration data does not meet the map premise of unique,
-   * meaningful keys. Neither nests. */
-  | { type: "array"; value: StatusPropertyLeaf[]; important?: boolean; alarm?: StatusAlarm };
+   * meaningful keys. Neither nests. Elements may carry their
+   * own alarm (2026-12-14, like range-map elements); the
+   * worst element alarm is the key's alarm for the bubble
+   * and the aggregate. */
+  | { type: "array"; value: StatusPropertyLeaf[]; important?: boolean; alarm?: StatusAlarm }
+  /** An ordered list of short tokens (2026-12-13, e.g. listening
+   * ports "22/tcp"): typed short-string elements like array's,
+   * but no icons — the portal renders them inline,
+   * comma-separated, on one line instead of one row per
+   * element. A collection like map / array: top level only,
+   * never nested. */
+  | { type: "short-array"; value: Array<{ type: "short-string"; value: string }>; important?: boolean; alarm?: StatusAlarm }
+  /** A labelled set of ranges (2026-12-13, e.g. disks by mount
+   * point or per-core usage): like a map of range-int /
+   * range-double, but the label rides each element and the
+   * portal folds it — folded, only the element gauges stand in
+   * a row; expanded, one labelled line per element. Elements
+   * may carry their own alarm (a nested-alarm exception);
+   * the worst element alarm is the key's alarm for the bubble
+   * and the aggregate. A collection like map / array: top
+   * level only, never nested. */
+  | { type: "range-map-int"; value: RangeMapElement[]; important?: boolean; alarm?: StatusAlarm }
+  | { type: "range-map-double"; value: RangeMapElement[]; important?: boolean; alarm?: StatusAlarm };
+
+/** One range-map element: a labelled range with an optional
+ * alarm of its own. */
+export interface RangeMapElement {
+  label: string;
+  current: number;
+  max: number;
+  unit?: string;
+  alarm?: StatusAlarm;
+}
 
 export type StatusProperties = Record<string, StatusPropertyValue>;
 
@@ -253,19 +289,22 @@ const STATUS_PROPERTY_TYPES = new Set([
   "range-double",
   "timestamp",
   "duration",
-  "string",
+  "short-string",
   "long-string",
   "file",
   "logfile",
   "map",
   "array",
+  "short-array",
+  "range-map-int",
+  "range-map-double",
 ]);
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-/** The icon on a string / long-string value must be an ouchi icon
+/** The icon on a short-string / long-string value must be an ouchi icon
  * identifier in the service-icon reference form,
  * iconify:<prefix>:<name> with Iconify name parts (mirrors the
  * portal's iconCatalog rules). */
@@ -304,9 +343,10 @@ function unitIssue(value: Record<string, unknown>): string | null {
 }
 
 /** The alarm on one property value, validated: an alarm sits on
- * a top-level key only (nested values — map items, array
- * elements — never carry one: the key's alarm speaks for the
- * whole value), its level is warning or worse, and its message
+ * a top-level key or on a map / array / range-map element
+ * (short-array elements never carry one: the key's alarm
+ * speaks for the whole value), its level is warning or
+ * worse, and its message
  * is the bubble one-liner of at most 100 characters. */
 function alarmIssue(
   record: Record<string, unknown>,
@@ -316,7 +356,7 @@ function alarmIssue(
     return null;
   }
   if (nested) {
-    return "alarm はトップレベルのキーにだけ付けられます";
+    return "alarm はトップレベルのキーと map / array / range-map の要素にだけ付けられます";
   }
   const alarm = record.alarm;
   if (typeof alarm !== "object" || alarm === null || Array.isArray(alarm)) {
@@ -345,8 +385,9 @@ function alarmIssue(
 
 /** Validate one structured property value; returns an error message
  * or null when the shape matches its declared type. `nested`
- * marks values inside a map / array, which follow the leaf
- * restrictions (no alarm of their own). */
+ * marks values inside a collection that may not nest further;
+ * map items and array elements are validated un-nested, since
+ * they may carry an alarm. */
 export function statusPropertyIssue(
   value: unknown,
   nested = false,
@@ -359,7 +400,7 @@ export function statusPropertyIssue(
     typeof record.type !== "string" ||
     !STATUS_PROPERTY_TYPES.has(record.type)
   ) {
-    return "type は int / double / range-int / range-double / timestamp / duration / string / long-string / file / map / array のいずれかで指定してください";
+    return "type は int / double / range-int / range-double / timestamp / duration / short-string / long-string / file / logfile / map / array / short-array / range-map-int / range-map-double のいずれかで指定してください";
   }
   if (
     record.important !== undefined &&
@@ -411,7 +452,7 @@ export function statusPropertyIssue(
         return "duration の seconds は0以上の数値（秒）で指定してください";
       }
       return null;
-    case "string":
+    case "short-string":
     case "long-string":
       if (typeof record.value !== "string") {
         return `${record.type} の value は文字列で指定してください`;
@@ -472,11 +513,17 @@ export function statusPropertyIssue(
           typeof item === "object" &&
           item !== null &&
           ((item as Record<string, unknown>).type === "array" ||
-            (item as Record<string, unknown>).type === "map")
+            (item as Record<string, unknown>).type === "map" ||
+            (item as Record<string, unknown>).type === "short-array" ||
+            (item as Record<string, unknown>).type === "range-map-int" ||
+            (item as Record<string, unknown>).type === "range-map-double")
         ) {
-          return "map の中には map / array を入れられません";
+          return "map の中には map / array / short-array / range-map-int / range-map-double を入れられません";
         }
-        const issue = statusPropertyIssue(item, true);
+        // Items may carry their own alarm (2026-12-14), so
+        // they validate like top-level scalars; collections
+        // and files were already rejected above.
+        const issue = statusPropertyIssue(item, false);
         if (issue) {
           return `map.${label}: ${issue}`;
         }
@@ -496,13 +543,99 @@ export function statusPropertyIssue(
           typeof item === "object" &&
           item !== null &&
           ((item as Record<string, unknown>).type === "array" ||
-            (item as Record<string, unknown>).type === "map")
+            (item as Record<string, unknown>).type === "map" ||
+            (item as Record<string, unknown>).type === "short-array" ||
+            (item as Record<string, unknown>).type === "range-map-int" ||
+            (item as Record<string, unknown>).type === "range-map-double")
         ) {
-          return "array の中には map / array を入れられません";
+          return "array の中には map / array / short-array / range-map-int / range-map-double を入れられません";
         }
-        const issue = statusPropertyIssue(item, true);
+        // Elements may carry their own alarm (2026-12-14), so
+        // they validate like top-level leaves; collections
+        // were already rejected above, so nothing nests.
+        const issue = statusPropertyIssue(item, false);
         if (issue) {
           return `array[${index}]: ${issue}`;
+        }
+      }
+      return null;
+    }
+    case "short-array": {
+      const list = record.value;
+      if (!Array.isArray(list)) {
+        return "short-array の value は配列で指定してください";
+      }
+      if (list.length === 0 || list.length > 16) {
+        return "short-array の value は1〜16件で指定してください";
+      }
+      for (const [index, item] of list.entries()) {
+        if (
+          typeof item !== "object" ||
+          item === null ||
+          Array.isArray(item) ||
+          (item as Record<string, unknown>).type !== "short-string" ||
+          typeof (item as Record<string, unknown>).value !== "string" ||
+          ((item as Record<string, unknown>).value as string).length > 32
+        ) {
+          return `short-array[${index}] は {type: "short-string", value: 32文字以内の文字列} で指定してください`;
+        }
+        if ((item as Record<string, unknown>).icon !== undefined) {
+          return `short-array[${index}] に icon は付けられません`;
+        }
+        if ((item as Record<string, unknown>).alarm !== undefined) {
+          return "alarm はトップレベルのキーと map / array / range-map の要素にだけ付けられます";
+        }
+      }
+      return null;
+    }
+    case "range-map-int":
+    case "range-map-double": {
+      if (nested) {
+        return `${record.type} はトップレベルにだけ置けます`;
+      }
+      const list = record.value;
+      if (!Array.isArray(list)) {
+        return `${record.type} の value は配列で指定してください`;
+      }
+      if (list.length === 0 || list.length > 16) {
+        return `${record.type} の value は1〜16件で指定してください`;
+      }
+      const integer = record.type === "range-map-int";
+      for (const [index, item] of list.entries()) {
+        if (
+          typeof item !== "object" ||
+          item === null ||
+          Array.isArray(item)
+        ) {
+          return `${record.type}[${index}] は {label, current, max} のオブジェクトで指定してください`;
+        }
+        const element = item as Record<string, unknown>;
+        if (
+          typeof element.label !== "string" ||
+          element.label === "" ||
+          element.label.length > 64
+        ) {
+          return `${record.type}[${index}] の label は64文字以内の文字列で指定してください`;
+        }
+        const numbersOk = integer
+          ? Number.isInteger(element.current) &&
+            Number.isInteger(element.max)
+          : isFiniteNumber(element.current) &&
+            isFiniteNumber(element.max);
+        if (!numbersOk) {
+          return `${record.type}[${index}] の current / max は${integer ? "整数" : "数値"}で指定してください`;
+        }
+        if ((element.max as number) <= 0) {
+          return `${record.type}[${index}] の max は0より大きくしてください`;
+        }
+        const unit = unitIssue(element);
+        if (unit) {
+          return `${record.type}[${index}]: ${unit}`;
+        }
+        // An element alarm is validated like a top-level one.
+        const elementAlarm = alarmIssue(element, false);
+        if (elementAlarm) {
+          return `${record.type}[${index}]: ${elementAlarm}`;
         }
       }
       return null;
@@ -533,10 +666,26 @@ export function worstAlarmLevel(
   properties: StatusProperties,
 ): StatusLevel | null {
   let worst: StatusLevel | null = null;
-  for (const value of Object.values(properties)) {
-    const level = value.alarm?.level;
+  const consider = (level: StatusAlarm["level"] | undefined) => {
     if (level && (worst === null || SEVERITY[level] > SEVERITY[worst])) {
       worst = level;
+    }
+  };
+  for (const value of Object.values(properties)) {
+    consider(value.alarm?.level);
+    if (value.type === "map") {
+      for (const item of Object.values(value.items)) {
+        consider(item.alarm?.level);
+      }
+    }
+    if (
+      value.type === "array" ||
+      value.type === "range-map-int" ||
+      value.type === "range-map-double"
+    ) {
+      for (const element of value.value) {
+        consider(element.alarm?.level);
+      }
     }
   }
   return worst;

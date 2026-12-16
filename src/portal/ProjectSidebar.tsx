@@ -1,6 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./styles/project-sidebar.css";
 import { GridIcon, IpamIcon, LauncherIcon, MapIcon, MemoIcon, SettingsIcon, StatusIcon } from "./icons";
+import {
+  ProjectActionMenu,
+  useHasPluginActions,
+} from "./PluginActionMenu";
 import type { PortalProject } from "./types";
 
 export type PortalNavView = "board" | "launcher" | "memo" | "status" | "ipam" | "manage";
@@ -68,6 +72,20 @@ export function ProjectSidebar({
   const [menuProjectId, setMenuProjectId] = useState<string | undefined>(
     undefined,
   );
+  // Project plugin actions (2026-12-13): only the selected
+  // project's rail icon carries a … badge, and pressing it again
+  // opens the action menu instead of re-selecting. With no
+  // project actions declared there is no badge and no menu.
+  const hasProjectActions = useHasPluginActions("project");
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const activeRailRef = useRef<HTMLButtonElement | null>(null);
+  const closeProjectMenu = useCallback(
+    () => setProjectMenuOpen(false),
+    [],
+  );
+  useEffect(() => {
+    setProjectMenuOpen(false);
+  }, [activeProjectId, collapsed]);
   useEffect(() => {
     if (menuProjectId === undefined) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -144,22 +162,62 @@ export function ProjectSidebar({
 
       {collapsed ? (
         <div className="ouchi-project-rail">
-          {projects.map((project) => (
-            <button
-              aria-label={project.name}
-              aria-pressed={project.id === activeProjectId}
-              className={`ouchi-project-rail-icon${
-                project.id === activeProjectId ? " is-active" : ""
-              }`}
-              key={project.id}
-              onClick={() => onSelect(project.id)}
-              style={{ background: project.color }}
-              title={project.name}
-              type="button"
-            >
-              {projectInitial(project.name)}
-            </button>
-          ))}
+          {projects.map((project) => {
+            const active = project.id === activeProjectId;
+            const showBadge = active && hasProjectActions;
+            return (
+              <button
+                aria-expanded={showBadge ? projectMenuOpen : undefined}
+                aria-haspopup={showBadge ? "menu" : undefined}
+                aria-label={project.name}
+                aria-pressed={active}
+                className={`ouchi-project-rail-icon${
+                  active ? " is-active" : ""
+                }`}
+                key={project.id}
+                onClick={() => {
+                  if (showBadge) {
+                    setProjectMenuOpen((value) => !value);
+                  } else {
+                    onSelect(project.id);
+                  }
+                }}
+                ref={active ? activeRailRef : undefined}
+                style={{ background: project.color }}
+                title={project.name}
+                type="button"
+              >
+                {projectInitial(project.name)}
+                {showBadge && (
+                  <span
+                    aria-hidden="true"
+                    className="ouchi-project-rail-badge"
+                  >
+                    <svg
+                      fill="none"
+                      height="9"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2.4"
+                      viewBox="0 0 24 24"
+                      width="9"
+                    >
+                      <path d="M4 7h16" />
+                      <path d="M4 12h16" />
+                      <path d="M4 17h16" />
+                    </svg>
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {projectMenuOpen && hasProjectActions && (
+            <ProjectActionMenu
+              anchorRef={activeRailRef}
+              onClose={closeProjectMenu}
+            />
+          )}
           <button
             aria-label="プロジェクトを追加"
             className="ouchi-project-rail-add"

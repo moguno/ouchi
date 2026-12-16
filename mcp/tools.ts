@@ -145,6 +145,12 @@ const deviceInputProperties = {
   },
   sshUser: { type: ["string", "null"] },
   sshPort: { type: ["integer", "null"] },
+  jumpDeviceId: {
+    type: ["integer", "null"],
+    description:
+      "踏み台デバイスのID（同じプロジェクトのデバイス。null = 直接接続）。" +
+      "自分自身・別プロジェクト・循環は400。更新時に省略すると既存値を保持します。",
+  },
   meterEnabled: { type: "boolean" },
   description: { type: ["string", "null"] },
   properties: propertiesSchema,
@@ -800,6 +806,7 @@ const TOOLS: McpTool[] = [
         "category",
         "sshUser",
         "sshPort",
+        "jumpDeviceId",
         "meterEnabled",
         "description",
         "sortOrder",
@@ -1390,6 +1397,9 @@ function deviceBody(args: ToolArguments): PortalDeviceInput {
       args.category as PortalDeviceInput["category"],
     sshUser: args.sshUser as string | null | undefined,
     sshPort: args.sshPort as number | null | undefined,
+    ...(Object.hasOwn(args, "jumpDeviceId")
+      ? { jumpDeviceId: args.jumpDeviceId as number | null }
+      : {}),
     meterEnabled: args.meterEnabled as boolean,
     description: args.description as string | null | undefined,
     sortOrder: args.sortOrder as number | undefined,

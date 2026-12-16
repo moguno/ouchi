@@ -6,6 +6,7 @@ import {
   buildReportFromValues,
   splitProperties,
   alarmsForItems,
+  elementAlarmsForItems,
   applyAlarms,
   describeReport,
 } from "../src/metrics.js";
@@ -39,15 +40,91 @@ test("buildReportFromValues: Memory と Disks を構造化する", () => {
     ],
   });
   assert.deepEqual(properties.CPU, { type: "range-double", current: 42.3, max: 100, unit: "%" });
-  assert.equal(properties.Memory.type, "range-int");
-  assert.equal(properties.Memory.max, 16384);
-  assert.equal(properties.Memory.current, 8192);
+  assert.deepEqual(properties.Memory, {
+    type: "range-double",
+    current: 8,
+    max: 16,
+    unit: "GB",
+  });
   assert.equal(percents.memory, 50);
   const disks = properties.Disks;
-  assert.equal(disks.type, "map");
-  assert.deepEqual(Object.keys(disks.items), ["/"]);
-  assert.equal(disks.items["/"].unit, "GB");
-  assert.equal(disks.items["/"].max, 240);
+  assert.equal(disks.type, "range-map-int");
+  assert.deepEqual(disks.value, [{ label: "/", current: 192, max: 240, unit: "GB" }]);
+  // 要素警報の材料（要素と同順の使用率）も percents に入る
+  assert.deepEqual(percents.diskElements, [{ label: "/", percent: 80 }]);
+});
+
+test("buildReportFromValues: Memory は GB の小数1桁で、警報判定は使用率のまま", () => {
+  const gib = 1024 * 1024 * 1024;
+  // 総量 16 GiB、使用量 7.3 GiB → 7.3 / 16.0 GB
+  const { properties } = buildReportFromValues({
+    memTotalBytes: 16 * gib,
+    memAvailableBytes: 16 * gib - Math.round(7.3 * gib),
+  });
+  assert.deepEqual(properties.Memory, {
+    type: "range-double",
+    current: 7.3,
+    max: 16,
+    unit: "GB",
+  });
+  // 使用率 90% は表示が GB になっても従来どおり warning
+  const busy = buildReportFromValues({
+    memTotalBytes: 16 * gib,
+    memAvailableBytes: Math.round(1.6 * gib),
+  });
+  assert.equal(busy.properties.Memory.current, 14.4);
+  assert.ok(Math.abs(busy.percents.memory - 90) < 0.01);
+  assert.deepEqual(
+    alarmsForItems(busy.percents, { memory: { warn: 85, err: 95 } }),
+    { Memory: { level: "warning", message: "メモリ 90.0%" } },
+  );
+  // 総量が小さく max が 0.0 に丸まる場合はキーごと省く
+  // （使用率は description 用に残る）
+  const tiny = buildReportFromValues({
+    memTotalBytes: 32 * 1024 * 1024,
+    memAvailableBytes: 16 * 1024 * 1024,
+  });
+  assert.equal(tiny.properties.Memory, undefined);
+  assert.equal(tiny.percents.memory, 50);
+});
+
+test("buildReportFromValues: Swap は GB の小数1桁で、総量0では省き、警報は使用率で判定する", () => {
+  const gib = 1024 * 1024 * 1024;
+  // 総量 4 GiB、使用量 1.5 GiB → 1.5 / 4.0 GB、使用率 37.5%
+  const { properties, percents } = buildReportFromValues({
+    swapTotalBytes: 4 * gib,
+    swapFreeBytes: Math.round(2.5 * gib),
+  });
+  assert.deepEqual(properties.Swap, {
+    type: "range-double",
+    current: 1.5,
+    max: 4,
+    unit: "GB",
+  });
+  assert.ok(Math.abs(percents.swap - 37.5) < 0.01);
+  // description には含めない
+  assert.equal(describeReport(percents), "指標なし");
+  // スワップ総量が0の機器では項目自体を出さない
+  const none = buildReportFromValues({ swapTotalBytes: 0, swapFreeBytes: 0 });
+  assert.equal(none.properties.Swap, undefined);
+  assert.equal(none.percents.swap, undefined);
+  // 取れなかった周期・無効化した項目も省く
+  assert.equal(buildReportFromValues({}).properties.Swap, undefined);
+  const disabled = buildReportFromValues(
+    { swapTotalBytes: 4 * gib, swapFreeBytes: 0 },
+    new Set(["Memory"]),
+  );
+  assert.equal(disabled.properties.Swap, undefined);
+  assert.equal(disabled.percents.swap, undefined);
+  // 閾値境界: 85% で warning、95% で err（既定 85 / 95）
+  const thresholds = { swap: { warn: 85, err: 95 } };
+  assert.deepEqual(alarmsForItems({ swap: 84.9 }, thresholds), {});
+  assert.deepEqual(alarmsForItems({ swap: 85 }, thresholds), {
+    Swap: { level: "warning", message: "スワップ 85.0%" },
+  });
+  assert.deepEqual(alarmsForItems({ swap: 95 }, thresholds), {
+    Swap: { level: "err", message: "スワップ 95.0%" },
+  });
 });
 
 test("buildReportFromValues: iowait を渡すと IOWait が付き、渡さなければ省く", () => {
@@ -104,7 +181,7 @@ test("buildReportFromValues: OS の icon はそのまま付き、取れない項
   assert.deepEqual(properties.Cores, { type: "int", value: 2 });
   assert.deepEqual(properties.Threads, { type: "int", value: 4 });
   // ホスト名は FQDN 形式なら分離せずそのまま入れる
-  assert.deepEqual(properties.Hostname, { type: "string", value: "host.example.jp" });
+  assert.deepEqual(properties.Hostname, { type: "short-string", value: "host.example.jp" });
   assert.equal(properties.Domain, undefined);
 
   // icon が無い OS は icon なし、取れない項目は省く
@@ -260,7 +337,7 @@ test("splitProperties: 稼働系は status、素性（識別情報を含む）�
     "USB",
   ]);
   assert.deepEqual(specProperties.Machine, { type: "long-string", value: "Some Machine" });
-  assert.deepEqual(specProperties.Hostname, { type: "string", value: "somehost.example.jp" });
+  assert.deepEqual(specProperties.Hostname, { type: "short-string", value: "somehost.example.jp" });
 });
 
 test("splitProperties: 空でも落ちない", () => {
@@ -269,10 +346,8 @@ test("splitProperties: 空でも落ちない", () => {
   assert.deepEqual(splitProperties(undefined), empty);
 });
 
-test("splitProperties: 重要フラグがオンのステータス項目にだけ important: true が付く", () => {
+test("splitProperties: important フラグは項目の重要既定に基づき付く（移行期間）", () => {
   const settings = defaultSettings();
-  settings.items.Fans.important = true; // 既定オフの項目をオンにする
-  settings.items.CPU.important = false; // 既定オンの項目をオフにする
   const { properties } = buildReportFromValues({
     cpuUsage: 12.3,
     memTotalBytes: 16 * 1024 * 1024 * 1024,
@@ -281,13 +356,12 @@ test("splitProperties: 重要フラグがオンのステータス項目にだけ
     hostname: "somehost.example.jp",
   });
   const { statusProperties, specProperties } = splitProperties(properties, settings);
-  // 既定オン（Memory）は付く
+  // 重要既定の項目（CPU / Memory）には付く
+  assert.equal(statusProperties.CPU.important, true);
   assert.equal(statusProperties.Memory.important, true);
-  // 設定でオンにした Fans にも付く
+  // 既定で通常の項目（Fans）には付かない
   assert.equal(statusProperties.Fans.items.fan1.value, 1200);
-  assert.equal(statusProperties.Fans.important, true);
-  // 設定でオフにした CPU には付かない
-  assert.equal(statusProperties.CPU.important, undefined);
+  assert.equal(statusProperties.Fans.important, undefined);
   // spec には付かない
   assert.equal(specProperties.Hostname.important, undefined);
   // 元の property オブジェクトは書き換えない
@@ -308,7 +382,7 @@ test("splitProperties: 無効な項目はどちらの送り先にも入らない
   assert.equal(specProperties.Hostname, undefined);
 });
 
-test("buildReportFromValues: 温度・ファンの読み取り値を Temp / Fans の map にする", () => {
+test("buildReportFromValues: 温度は Temp の range-map-int、ファンは Fans の map にする", () => {
   const { properties, percents } = buildReportFromValues({
     temps: [
       { label: "platform_coretemp_0 temp1", celsius: 92 },
@@ -320,13 +394,18 @@ test("buildReportFromValues: 温度・ファンの読み取り値を Temp / Fans
     ],
   });
   assert.deepEqual(properties.Temp, {
-    type: "map",
-    items: {
-      // 47.5℃ は range-int 用に 48 へ丸める
-      "platform_coretemp_0 temp1": { type: "range-int", current: 92, max: 100, unit: "℃", icon: "iconify:mdi:thermometer" },
-      "platform_coretemp_0 temp2": { type: "range-int", current: 48, max: 100, unit: "℃", icon: "iconify:mdi:thermometer" },
-    },
+    type: "range-map-int",
+    value: [
+      { label: "platform_coretemp_0 temp1", current: 92, max: 100, unit: "℃" },
+      // 47.5℃ は整数に丸めて 48
+      { label: "platform_coretemp_0 temp2", current: 48, max: 100, unit: "℃" },
+    ],
   });
+  // 要素警報の材料（要素と同順の温度）も percents に入る
+  assert.deepEqual(percents.tempElements, [
+    { label: "platform_coretemp_0 temp1", celsius: 92 },
+    { label: "platform_coretemp_0 temp2", celsius: 48 },
+  ]);
   assert.deepEqual(properties.Fans, {
     type: "map",
     items: {
@@ -344,13 +423,14 @@ test("buildReportFromValues: 温度・ファンの読み取り値を Temp / Fans
 
 test("buildReportFromValues: Temp / Fans は16件で打ち切り、同名ラベルは最初の値を残す", () => {
   const temps = Array.from({ length: 20 }, (_, i) => ({ label: `sensor ${i}`, celsius: 40 + i }));
-  temps.push({ label: "sensor 0", celsius: 99 }); // 同名は map では最初の値が残る
+  temps.push({ label: "sensor 0", celsius: 99 }); // 同名は最初の値が残る
   const { properties, percents } = buildReportFromValues({
     temps,
     fans: [{ label: "fan1", rpm: 1000.4 }],
   });
-  assert.equal(Object.keys(properties.Temp.items).length, 16);
-  assert.equal(properties.Temp.items["sensor 0"].current, 40);
+  assert.equal(properties.Temp.value.length, 16);
+  assert.equal(properties.Temp.value[0].label, "sensor 0");
+  assert.equal(properties.Temp.value[0].current, 40);
   // tempMax は16件に収まらなかった分（最大 99）も含めて判定に使う
   assert.equal(percents.tempMax, 99);
   assert.deepEqual(properties.Fans.items.fan1, { type: "int", value: 1000, icon: "iconify:mdi:fan" });
@@ -358,6 +438,101 @@ test("buildReportFromValues: Temp / Fans は16件で打ち切り、同名ラベ�
   assert.equal(buildReportFromValues({ temps: [], fans: [] }).properties.Temp, undefined);
   assert.equal(buildReportFromValues({ temps: [], fans: [] }).properties.Fans, undefined);
   assert.equal(buildReportFromValues({}).percents.tempMax, undefined);
+});
+
+test("buildReportFromValues: 物理 NIC を NIC の map にする（up は速度/duplex、down は状態のみ）", () => {
+  const { properties, percents } = buildReportFromValues({
+    nics: [
+      { name: "eth0", operstate: "up", speedMbps: 1000, duplex: "full" },
+      { name: "eth1", operstate: "down", speedMbps: 1000, duplex: "full" },
+      { name: "wlan0", operstate: "up" },
+      { name: "eth2", operstate: "up", duplex: "half" },
+      { name: "eth3", operstate: "up", speedMbps: 100 },
+      { name: "eth4", operstate: "dormant" },
+    ],
+  });
+  assert.deepEqual(properties.NIC, {
+    type: "map",
+    items: {
+      eth0: { type: "short-string", value: "1000 Mbps / full", icon: "iconify:mdi:ethernet" },
+      // down は速度が取れていても出さない
+      eth1: { type: "short-string", value: "down", icon: "iconify:mdi:ethernet" },
+      // 速度・duplex 不明（Wi-Fi 等）は up のみ
+      wlan0: { type: "short-string", value: "up", icon: "iconify:mdi:ethernet" },
+      eth2: { type: "short-string", value: "up / half", icon: "iconify:mdi:ethernet" },
+      eth3: { type: "short-string", value: "100 Mbps", icon: "iconify:mdi:ethernet" },
+      // up/down 以外の operstate はそのまま
+      eth4: { type: "short-string", value: "dormant", icon: "iconify:mdi:ethernet" },
+    },
+  });
+  // 表示のみで警報の材料にはしない
+  assert.deepEqual(percents, {});
+  // 物理 NIC が無ければキーごと省く
+  assert.equal(buildReportFromValues({ nics: [] }).properties.NIC, undefined);
+  assert.equal(buildReportFromValues({}).properties.NIC, undefined);
+  // 設定で無効化した場合は出さない
+  const disabled = buildReportFromValues(
+    { nics: [{ name: "eth0", operstate: "up", speedMbps: 1000, duplex: "full" }] },
+    new Set(["CPU"]),
+  );
+  assert.equal(disabled.properties.NIC, undefined);
+});
+
+test("buildReportFromValues: NIC は16件で打ち切り、同名は最初の値を残す", () => {
+  const nics = Array.from({ length: 20 }, (_, i) => ({
+    name: `eth${i}`,
+    operstate: "up",
+    speedMbps: 1000,
+    duplex: "full",
+  }));
+  nics.push({ name: "eth0", operstate: "down" }); // 同名は map では最初の値が残る
+  const { properties } = buildReportFromValues({ nics });
+  assert.equal(Object.keys(properties.NIC.items).length, 16);
+  assert.equal(properties.NIC.items.eth0.value, "1000 Mbps / full");
+});
+
+test("buildReportFromValues: 開いているポートを TCP / UDP 分けて short-array にする（昇順・番号のみ）", () => {
+  // 名前解決はしない。番号だけを short-string 要素で並べる
+  const { properties, percents } = buildReportFromValues({
+    tcpPorts: [8006, 22, 12345, 22],
+    udpPorts: [51820, 53],
+  });
+  assert.deepEqual(properties["TCP ports"], {
+    type: "short-array",
+    value: [
+      { type: "short-string", value: "22" },
+      { type: "short-string", value: "8006" },
+      { type: "short-string", value: "12345" },
+    ],
+  });
+  assert.deepEqual(properties["UDP ports"], {
+    type: "short-array",
+    value: [
+      { type: "short-string", value: "53" },
+      { type: "short-string", value: "51820" },
+    ],
+  });
+  // 表示のみで警報の材料にはしない
+  assert.deepEqual(percents, {});
+  // 0件・未指定ではキーごと省く
+  assert.equal(buildReportFromValues({ tcpPorts: [], udpPorts: [] }).properties["TCP ports"], undefined);
+  assert.equal(buildReportFromValues({}).properties["UDP ports"], undefined);
+  // 設定で無効化した場合は出さない
+  const disabled = buildReportFromValues(
+    { tcpPorts: [22], udpPorts: [53] },
+    new Set(["CPU", "UDP ports"]),
+  );
+  assert.equal(disabled.properties["TCP ports"], undefined);
+  assert.ok(disabled.properties["UDP ports"]);
+});
+
+test("buildReportFromValues: ポートは16件で打ち切り、小さい順に残す", () => {
+  const tcpPorts = Array.from({ length: 20 }, (_, i) => 20000 - i * 100);
+  const { properties } = buildReportFromValues({ tcpPorts });
+  assert.equal(properties["TCP ports"].value.length, 16);
+  // 昇順に並び、大きい方（20000 等）が落ちる
+  assert.equal(properties["TCP ports"].value[0].value, "18100");
+  assert.equal(properties["TCP ports"].value[15].value, "19600");
 });
 
 test("alarmsForItems: 温度は℃のしきい値で判定し、Temp キーの警報になる", () => {
@@ -391,15 +566,26 @@ test("describeReport: 温度は description に入れない", () => {
   assert.equal(describeReport({ tempMax: 97 }), "指標なし");
 });
 
-test("splitProperties: Temp / Fans は spec ではなく status 行き", () => {
+test("splitProperties: Temp / Fans / NIC / ポートは spec ではなく status 行き", () => {
   const { properties } = buildReportFromValues({
     temps: [{ label: "Core 0", celsius: 55 }],
     fans: [{ label: "fan1", rpm: 1200 }],
+    nics: [{ name: "eth0", operstate: "up", speedMbps: 1000, duplex: "full" }],
+    tcpPorts: [22],
+    udpPorts: [53],
     os: { name: "Debian GNU/Linux 12 (bookworm)" },
   });
   const { statusProperties, specProperties } = splitProperties(properties);
-  assert.deepEqual(Object.keys(statusProperties).sort(), ["Fans", "Temp"]);
+  assert.deepEqual(Object.keys(statusProperties).sort(), [
+    "Fans",
+    "NIC",
+    "TCP ports",
+    "Temp",
+    "UDP ports",
+  ]);
   assert.deepEqual(Object.keys(specProperties), ["OS"]);
+  // ポートは重要既定でないので important フラグは付かない
+  assert.equal(statusProperties["TCP ports"].important, undefined);
 });
 
 test("alarmsForItems: 項目ごとのしきい値で判定する", () => {
@@ -433,20 +619,70 @@ test("alarmsForItems: しきい値が null の項目は判定から外れる", (
   assert.deepEqual(alarmsForItems({ cpu: 99, memory: 10, diskMax: 99, tempMax: 99 }, thresholds), {});
 });
 
-test("applyAlarms: トップレベルのキーにだけ付け、important と両立する", () => {
+test("elementAlarmsForItems: しきい値を超えた要素だけに警報が付く", () => {
+  const thresholds = {
+    disk: { warn: 85, err: 95 },
+    temp: { warn: 85, err: 95 },
+  };
+  const percents = {
+    diskMax: 96,
+    diskElements: [
+      { label: "/", percent: 96 },
+      { label: "/data", percent: 90 },
+      { label: "/boot", percent: 40 },
+    ],
+    tempMax: 92,
+    tempElements: [
+      { label: "Core 0", celsius: 92 },
+      { label: "Core 1", celsius: 50 },
+    ],
+  };
+  assert.deepEqual(elementAlarmsForItems(percents, thresholds), {
+    Disks: [
+      { level: "err", message: "ディスク / 96.0%" },
+      { level: "warning", message: "ディスク /data 90.0%" },
+      null,
+    ],
+    Temp: [{ level: "warning", message: "温度 Core 0 92℃" }, null],
+  });
+  // トップレベルは従来どおり最悪値で付く
+  assert.deepEqual(alarmsForItems(percents, thresholds), {
+    Disks: { level: "err", message: "ディスク 96.0%" },
+    Temp: { level: "warning", message: "温度 92℃" },
+  });
+  // 全要素がしきい値未満・しきい値なし・材料なしでは何も付かない
+  assert.deepEqual(
+    elementAlarmsForItems({ diskElements: [{ label: "/", percent: 10 }] }, thresholds),
+    {},
+  );
+  assert.deepEqual(elementAlarmsForItems(percents, { disk: null, temp: null }), {});
+  assert.deepEqual(elementAlarmsForItems({}, thresholds), {});
+});
+
+test("applyAlarms: トップレベルと range-map 要素に付け、important と両立する", () => {
   const properties = {
     CPU: { type: "range-double", current: 96, max: 100, unit: "%", important: true },
     Disks: {
-      type: "map",
-      items: { "/": { type: "range-int", current: 96, max: 100, unit: "%" } },
+      type: "range-map-int",
+      value: [
+        { label: "/", current: 96, max: 100, unit: "GB" },
+        { label: "/data", current: 40, max: 100, unit: "GB" },
+      ],
     },
     Fans: { type: "map", items: { fan1: { type: "int", value: 1200 } } },
   };
-  const result = applyAlarms(properties, {
-    CPU: { level: "err", message: "CPU 96.0%" },
-    Disks: { level: "err", message: "ディスク 96.0%" },
-    Temp: { level: "warning", message: "温度 90℃" },
-  });
+  const result = applyAlarms(
+    properties,
+    {
+      CPU: { level: "err", message: "CPU 96.0%" },
+      Disks: { level: "err", message: "ディスク 96.0%" },
+      Temp: { level: "warning", message: "温度 90℃" },
+    },
+    {
+      Disks: [{ level: "err", message: "ディスク / 96.0%" }, null],
+      Temp: [{ level: "warning", message: "温度 Core 0 90℃" }],
+    },
+  );
   // important は残り、alarm が重なる
   assert.deepEqual(result.CPU, {
     type: "range-double",
@@ -456,16 +692,18 @@ test("applyAlarms: トップレベルのキーにだけ付け、important と両
     important: true,
     alarm: { level: "err", message: "CPU 96.0%" },
   });
-  // map はキー自体に付き、要素には付かない
+  // range-map はキー自体にも、警報のある要素にも付く
   assert.deepEqual(result.Disks.alarm, { level: "err", message: "ディスク 96.0%" });
-  assert.equal(result.Disks.items["/"].alarm, undefined);
+  assert.deepEqual(result.Disks.value[0].alarm, { level: "err", message: "ディスク / 96.0%" });
+  assert.equal(result.Disks.value[1].alarm, undefined);
   // 対象外のキーには付かない
   assert.equal(result.Fans.alarm, undefined);
-  // properties に無いキーの警報は捨てられる
+  // properties に無いキーの警報は捨てられる（要素警報も）
   assert.equal(result.Temp, undefined);
   // 元のオブジェクトは書き換えない
   assert.equal(properties.CPU.alarm, undefined);
   assert.equal(properties.Disks.alarm, undefined);
+  assert.equal(properties.Disks.value[0].alarm, undefined);
 });
 
 test("splitProperties: 行き先はキーで固定で、設定では動かせない。無効な項目は落とす", () => {
@@ -474,7 +712,7 @@ test("splitProperties: 行き先はキーで固定で、設定では動かせな
   const properties = {
     CPU: { type: "range-double", current: 1, max: 100, unit: "%" },
     OS: { type: "long-string", value: "Debian" },
-    Hostname: { type: "string", value: "host-a" },
+    Hostname: { type: "short-string", value: "host-a" },
     Fans: { type: "map", items: {} },
     FutureKey: { type: "int", value: 1 },
   };

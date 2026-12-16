@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  cardPropertyKeys,
+  displaySlug,
   formatStatusProperty,
+  isFilePropertyValue,
+  resolveDisplayModes,
+  statusAlarms,
   statusBubbleKind,
   statusBubbleMaps,
   statusBubbleStructure,
+  statusPropertyRows,
+  visibleStatusLevel,
+  type StatusDisplayContext,
 } from "../src/portal/statusPresentation";
 
 describe("formatStatusProperty for file-like leaves", () => {
@@ -22,6 +30,33 @@ describe("formatStatusProperty for file-like leaves", () => {
         path: "/log/3/var/log/messages",
       }).text,
     ).toBe("messages");
+  });
+
+  it("classifies file properties for the popup's file section", () => {
+    const file = {
+      type: "file",
+      name: "hosts",
+      path: "/file/3/etc/hosts",
+    } as const;
+    const log = {
+      type: "logfile",
+      name: "messages",
+      path: "/log/3/var/log/messages",
+    } as const;
+    expect(isFilePropertyValue(file)).toBe(true);
+    expect(isFilePropertyValue(log)).toBe(true);
+    expect(isFilePropertyValue({ type: "array", value: [file, log] })).toBe(
+      true,
+    );
+    // A mixed or empty array stays a generic resource row.
+    expect(
+      isFilePropertyValue({
+        type: "array",
+        value: [file, { type: "short-string", value: "x" }],
+      }),
+    ).toBe(false);
+    expect(isFilePropertyValue({ type: "array", value: [] })).toBe(false);
+    expect(isFilePropertyValue({ type: "short-string", value: "x" })).toBe(false);
   });
 });
 
@@ -314,13 +349,13 @@ describe("statusBubbleMaps", () => {
     ).toBe("13日");
     expect(
       formatStatusProperty({
-        type: "string",
+        type: "short-string",
         value: "Debian GNU/Linux 12",
       }),
     ).toEqual({ text: "Debian GNU/Linux 12", icon: undefined });
     expect(
       formatStatusProperty({
-        type: "string",
+        type: "short-string",
         value: "Debian GNU/Linux 12",
         icon: "iconify:simple-icons:debian",
       }),
@@ -367,7 +402,7 @@ describe("statusBubbleMaps", () => {
     expect(
       importantPropertyKeys({
         CPU: { type: "double", value: 1, important: true },
-        OS: { type: "string", value: "Debian" },
+        OS: { type: "short-string", value: "Debian" },
         Memory: { type: "double", value: 2, important: true },
         Fans: { type: "map", items: {}, important: false },
       }),
@@ -392,8 +427,8 @@ describe("statusBubbleMaps", () => {
     const listRows = statusPropertyRows({
       type: "array",
       value: [
-        { type: "string", value: "USB Flash Drive" },
-        { type: "string", value: "USB Flash Drive" },
+        { type: "short-string", value: "USB Flash Drive" },
+        { type: "short-string", value: "USB Flash Drive" },
       ],
     });
     expect(listRows.map((row) => row.label)).toEqual([undefined, undefined]);
@@ -401,6 +436,35 @@ describe("statusBubbleMaps", () => {
       "USB Flash Drive",
       "USB Flash Drive",
     ]);
+    // short-array stays one inline row, comma-separated.
+    expect(
+      statusPropertyRows({
+        type: "short-array",
+        value: [
+          { type: "short-string", value: "22" },
+          { type: "short-string", value: "80" },
+        ],
+      }),
+    ).toEqual([{ text: "22, 80" }]);
+    // range-map expands into labelled rows carrying each
+    // element's ratio and alarm level (2026-12-13).
+    const rangeRows = statusPropertyRows({
+      type: "range-map-int",
+      value: [
+        { label: "/", current: 49, max: 94, unit: "GB" },
+        {
+          label: "/data",
+          current: 182,
+          max: 200,
+          unit: "GB",
+          alarm: { level: "warning", message: "/data 91%" },
+        },
+      ],
+    });
+    expect(rangeRows.map((row) => row.label)).toEqual(["/", "/data"]);
+    expect(rangeRows[0].text).toBe("49 / 94 GB");
+    expect(rangeRows[1].ratio).toBeCloseTo(182 / 200);
+    expect(rangeRows[1].alarmLevel).toBe("warning");
     // Scalars stay a single unlabelled row.
     expect(statusPropertyRows({ type: "int", value: 3 })).toEqual([
       { text: "3" },
@@ -426,5 +490,287 @@ describe("statusBubbleMaps", () => {
     );
     expect(maps.byService.has("5")).toBe(false);
     expect(maps.byDeviceNetwork.size).toBe(0);
+  });
+});
+
+describe("display.* three-mode resolution (2026-12-13)", () => {
+  const plugin = {
+    id: 7,
+    name: "pochi",
+    propertySchema: {
+      projects: [
+        { name: "display.cpu", default: "important" },
+        { name: "display.memory", default: "important" },
+        { name: "display.temp", default: "normal" },
+      ],
+    },
+  };
+  const entry = {
+    reporter: { pluginId: 7, port: 8091 },
+    properties: {
+      CPU: { type: "int" as const, value: 10, important: true },
+      Memory: { type: "int" as const, value: 50 },
+      Temp: {
+        type: "int" as const,
+        value: 95,
+        alarm: { level: "err", message: "熱い" },
+      },
+      Uptime: { type: "duration" as const, seconds: 60 },
+    },
+  };
+
+  it("slugs keys: lowercase, non-alphanumerics to one dash, trimmed", () => {
+    expect(displaySlug("CPU")).toBe("cpu");
+    expect(displaySlug("Package id 0")).toBe("package-id-0");
+    expect(displaySlug("  Load (1m) ")).toBe("load-1m");
+    expect(displaySlug("温度")).toBe("");
+  });
+
+  it("resolves instruction > schema default > important flag > normal", () => {
+    const display: StatusDisplayContext = {
+      plugins: [plugin],
+      instructionProperties: { "pochi.display.cpu": "hidden" },
+    };
+    const modes = resolveDisplayModes(entry, display);
+    expect(modes.get("CPU")).toBe("hidden"); // instruction wins
+    expect(modes.get("Memory")).toBe("important"); // schema default
+    expect(modes.get("Temp")).toBe("normal"); // schema default
+    expect(modes.get("Uptime")).toBe("normal"); // undeclared, no flag
+    expect(cardPropertyKeys(entry.properties, modes)).toEqual([
+      "Memory",
+    ]);
+  });
+
+  it("falls back to the important flag without declarations", () => {
+    const modes = resolveDisplayModes(entry, {
+      plugins: [{ id: 7, name: "pochi", propertySchema: {} }],
+      instructionProperties: { "pochi.display.cpu": "hidden" },
+    });
+    expect(modes.get("CPU")).toBe("important");
+    expect(modes.get("Memory")).toBe("normal");
+    // No context at all: same flag behaviour.
+    expect(resolveDisplayModes(entry).get("CPU")).toBe("important");
+    // A reporter that is not a registered plugin: flag too.
+    expect(
+      resolveDisplayModes(
+        { ...entry, reporter: { pluginId: 99, port: null } },
+        { plugins: [plugin], instructionProperties: {} },
+      ).get("CPU"),
+    ).toBe("important");
+  });
+
+  it("ignores invalid stored values and falls through", () => {
+    const modes = resolveDisplayModes(entry, {
+      plugins: [plugin],
+      instructionProperties: { "pochi.display.cpu": "loud" },
+    });
+    expect(modes.get("CPU")).toBe("important"); // schema default
+  });
+
+  it("first declaration wins on a slug collision", () => {
+    const modes = resolveDisplayModes(entry, {
+      plugins: [
+        {
+          id: 7,
+          name: "pochi",
+          propertySchema: {
+            projects: [
+              { name: "display.CPU", default: "hidden" },
+              { name: "display.cpu", default: "important" },
+            ],
+          },
+        },
+      ],
+      instructionProperties: {},
+    });
+    expect(modes.get("CPU")).toBe("hidden");
+  });
+
+  it("hidden alarms leave the bubble, aggregate and alarm list", () => {
+    const display: StatusDisplayContext = {
+      plugins: [plugin],
+      instructionProperties: { "pochi.display.temp": "hidden" },
+    };
+    const modes = resolveDisplayModes(entry, display);
+    expect(statusAlarms(entry, modes)).toEqual([]);
+    expect(
+      visibleStatusLevel({ level: "err", properties: entry.properties }, modes),
+    ).toBe("healthy");
+    const structure = statusBubbleStructure({
+      interfaces: [{ id: 11, deviceId: 1, networkKey: "net-a" }],
+    });
+    const maps = statusBubbleMaps(
+      {
+        timeoutSeconds: 300,
+        devices: [
+          {
+            id: 1,
+            level: "err",
+            effectiveLevel: "err",
+            statusExpected: true,
+            ...entry,
+          },
+        ],
+        services: [],
+      },
+      structure,
+      display,
+    );
+    expect(maps.byDeviceNetwork.size).toBe(0);
+    // Without the hidden setting the same report bubbles red.
+    const loud = statusBubbleMaps(
+      {
+        timeoutSeconds: 300,
+        devices: [
+          {
+            id: 1,
+            level: "err",
+            effectiveLevel: "err",
+            statusExpected: true,
+            ...entry,
+          },
+        ],
+        services: [],
+      },
+      structure,
+      { plugins: [plugin], instructionProperties: {} },
+    );
+    expect(loud.byDeviceNetwork.get("1:net-a")).toEqual({
+      kind: "alert",
+      alarms: [{ key: "Temp", level: "err", message: "熱い" }],
+      level: "err",
+    });
+  });
+});
+
+describe("array element alarms (2026-12-14)", () => {
+  it("the worst element alarm speaks for the key", () => {
+    const entry = {
+      properties: {
+        Fans: {
+          type: "array" as const,
+          value: [
+            {
+              type: "int" as const,
+              value: 0,
+              alarm: { level: "warning", message: "fan1 低速" },
+            },
+            {
+              type: "int" as const,
+              value: 0,
+              alarm: { level: "err", message: "fan2 停止" },
+            },
+          ],
+        },
+        USB: {
+          type: "array" as const,
+          alarm: { level: "crit", message: "hot" },
+          value: [
+            {
+              type: "short-string" as const,
+              value: "hub",
+              alarm: { level: "warning" },
+            },
+          ],
+        },
+      },
+    };
+    expect(statusAlarms(entry)).toEqual([
+      { key: "Fans", level: "err", message: "fan2 停止" },
+      { key: "USB", level: "crit", message: "hot" },
+    ]);
+    // Element rows carry their own alarm level for tinting.
+    const rows = statusPropertyRows(entry.properties.Fans);
+    expect(rows.map((row) => row.alarmLevel)).toEqual([
+      "warning",
+      "err",
+    ]);
+  });
+});
+
+describe("range-map element alarms (2026-12-13)", () => {
+  it("the worst element alarm speaks for the key", () => {
+    const entry = {
+      properties: {
+        Disks: {
+          type: "range-map-int" as const,
+          value: [
+            {
+              label: "/",
+              current: 90,
+              max: 100,
+              alarm: { level: "warning", message: "/ 90%" },
+            },
+            {
+              label: "/data",
+              current: 99,
+              max: 100,
+              alarm: { level: "err", message: "/data 99%" },
+            },
+          ],
+        },
+        Cores: {
+          type: "range-map-double" as const,
+          alarm: { level: "crit", message: "hot" },
+          value: [
+            {
+              label: "cpu0",
+              current: 99,
+              max: 100,
+              alarm: { level: "warning" },
+            },
+          ],
+        },
+      },
+    };
+    expect(statusAlarms(entry)).toEqual([
+      { key: "Disks", level: "err", message: "/data 99%" },
+      { key: "Cores", level: "crit", message: "hot" },
+    ]);
+  });
+});
+
+describe("map element alarms (2026-12-14)", () => {
+  it("the worst item alarm speaks for the key", () => {
+    const entry = {
+      properties: {
+        Temp: {
+          type: "map" as const,
+          items: {
+            cpu: {
+              type: "double" as const,
+              value: 75,
+              alarm: { level: "warning", message: "cpu 75°C" },
+            },
+            nvme: {
+              type: "double" as const,
+              value: 82,
+              alarm: { level: "err", message: "nvme 82°C" },
+            },
+          },
+        },
+        Fans: {
+          type: "map" as const,
+          alarm: { level: "crit", message: "hot" },
+          items: {
+            fan1: {
+              type: "int" as const,
+              value: 1200,
+              alarm: { level: "warning" },
+            },
+          },
+        },
+      },
+    };
+    expect(statusAlarms(entry)).toEqual([
+      { key: "Temp", level: "err", message: "nvme 82°C" },
+      { key: "Fans", level: "crit", message: "hot" },
+    ]);
+    // Item rows carry their own alarm level for tinting.
+    const rows = statusPropertyRows(entry.properties.Temp);
+    expect(rows.map((row) => row.alarmLevel)).toEqual([
+      "warning",
+      "err",
+    ]);
   });
 });

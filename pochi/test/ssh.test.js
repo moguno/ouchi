@@ -17,12 +17,15 @@ import {
   formatStorageCapacity,
   parseNproc,
   parseHwmon,
+  parseNetworkInterfaces,
+  parseListeningPorts,
   parseProcessStatLine,
   parseProcessSection,
   topProcesses,
   buildSshReport,
   buildRemoteCommand,
   collectViaSsh,
+  buildJumpSpec,
   shellQuote,
   buildFileCommand,
   parseFileOutput,
@@ -41,11 +44,15 @@ test("parseCpuLine は cpu 行から total / idle / iowait を作る", () => {
 });
 
 test("parseMeminfo は kB をバイトへ変換する", () => {
-  const { memTotalBytes, memAvailableBytes } = parseMeminfo(
-    "MemTotal:        1015808 kB\nMemAvailable:     507904 kB\n",
-  );
+  const { memTotalBytes, memAvailableBytes, swapTotalBytes, swapFreeBytes } =
+    parseMeminfo(
+      "MemTotal:        1015808 kB\nMemAvailable:     507904 kB\n" +
+        "SwapTotal:       2097148 kB\nSwapFree:        1048576 kB\n",
+    );
   assert.equal(memTotalBytes, 1015808 * 1024);
   assert.equal(memAvailableBytes, 507904 * 1024);
+  assert.equal(swapTotalBytes, 2097148 * 1024);
+  assert.equal(swapFreeBytes, 1048576 * 1024);
 });
 
 test("parseDf は疑似FSを除き使用量を取る", () => {
@@ -78,9 +85,17 @@ test("buildSshReport は構造化 properties を作る", () => {
   // CPU: total差分 200, idle差分 100 → 使用率 50%
   assert.equal(properties.CPU.current, 50);
   assert.equal(percents.cpu, 50);
-  assert.equal(properties.Memory.max, Math.round((1000000 * 1024) / (1024 * 1024)));
-  assert.equal(properties.Disks.items["/"].max, 10);
-  assert.equal(properties.Disks.items["/"].current, 5);
+  // Memory は GB 単位の小数1桁（総量 1000000 kB ≒ 0.95 GiB → 1.0、
+  // 使用量はその半分 ≒ 0.48 GiB → 0.5）
+  assert.deepEqual(properties.Memory, {
+    type: "range-double",
+    current: 0.5,
+    max: 1,
+    unit: "GB",
+  });
+  assert.deepEqual(properties.Disks.value, [
+    { label: "/", current: 5, max: 10, unit: "GB" },
+  ]);
 });
 
 test("buildSshReport は /proc/stat の内訳から IOWait を出す", () => {
@@ -393,8 +408,8 @@ test("buildSshReport は USB を array で Board の後ろに付ける", () => {
   });
   const keys = Object.keys(properties);
   assert.ok(keys.indexOf("Board") < keys.indexOf("USB"));
-  // Disks は map 形式になっている
-  assert.equal(properties.Disks.type, "map");
+  // Disks は range-map-int 形式になっている
+  assert.equal(properties.Disks.type, "range-map-int");
 });
 
 // USB クラス付きのサンプル（__USBIF__ セクションでクラスを併記する）
@@ -818,7 +833,7 @@ test("buildSshReport は Machine / Hostname を Kernel と CPU model の間に�
     value: "Standard PC (i440FX + PIIX, 1996)",
   });
   // Hostname は FQDN を分離せず1つの値で出す。Domain キーは作らない
-  assert.deepEqual(properties.Hostname, { type: "string", value: "localhost.localdomain" });
+  assert.deepEqual(properties.Hostname, { type: "short-string", value: "localhost.localdomain" });
   assert.equal(properties.Domain, undefined);
   const keys = Object.keys(properties);
   assert.ok(keys.indexOf("Kernel") < keys.indexOf("Machine"));
@@ -830,7 +845,7 @@ test("buildSshReport はプレースホルダの機種名を省く", () => {
   const text = MACHINE_SAMPLE.replace("Standard PC (i440FX + PIIX, 1996)", "To be filled by O.E.M.");
   const { properties } = buildSshReport(text, {});
   assert.equal(properties.Machine, undefined);
-  assert.deepEqual(properties.Hostname, { type: "string", value: "localhost.localdomain" });
+  assert.deepEqual(properties.Hostname, { type: "short-string", value: "localhost.localdomain" });
 });
 
 test("buildSshReport は OS / Kernel / CPU model / Threads も構造化する", () => {
@@ -925,14 +940,14 @@ const HWMON_SAMPLE = [
   "/dev/sda1      ext4  10737418240 5368709120  5368709120  50% /",
 ].join("\n");
 
-test("buildSshReport は Temp / Fans を map で付け、tempMax を percents に入れる", () => {
+test("buildSshReport は Temp を range-map-int、Fans を map で付け、tempMax を percents に入れる", () => {
   const { properties, percents } = buildSshReport(HWMON_SAMPLE, {});
   assert.deepEqual(properties.Temp, {
-    type: "map",
-    items: {
-      "Core 0": { type: "range-int", current: 92, max: 100, unit: "℃", icon: "iconify:mdi:thermometer" },
-      "Core 1": { type: "range-int", current: 88, max: 100, unit: "℃", icon: "iconify:mdi:thermometer" },
-    },
+    type: "range-map-int",
+    value: [
+      { label: "Core 0", current: 92, max: 100, unit: "℃" },
+      { label: "Core 1", current: 88, max: 100, unit: "℃" },
+    ],
   });
   assert.deepEqual(properties.Fans, {
     type: "map",
@@ -950,10 +965,155 @@ test("buildSshReport は hwmon が無ければ Temp / Fans を省く", () => {
   assert.equal(percents.tempMax, undefined);
 });
 
+test("parseNetworkInterfaces は物理 NIC の行を読み、速度不明・duplex unknown を省く", () => {
+  const nics = parseNetworkInterfaces(
+    [
+      "eth0|up|1000|full",
+      "eth1|down|-1|unknown",
+      "wlan0|up||",
+      "eth2|up|2500|half",
+      "eth3||100|full",
+      "eth0|down||", // 同名の重複は先着を残す
+      "|up|1000|full", // 名前なしは読み捨てる
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(nics, [
+    { name: "eth0", operstate: "up", speedMbps: 1000, duplex: "full" },
+    // speed -1（不明）と duplex unknown は省く
+    { name: "eth1", operstate: "down" },
+    // speed / duplex が読めない（空欄）場合も行は残る
+    { name: "wlan0", operstate: "up" },
+    { name: "eth2", operstate: "up", speedMbps: 2500, duplex: "half" },
+    // operstate が読めなければ unknown として残す
+    { name: "eth3", operstate: "unknown", speedMbps: 100, duplex: "full" },
+  ]);
+  assert.deepEqual(parseNetworkInterfaces(""), []);
+  assert.deepEqual(parseNetworkInterfaces(undefined), []);
+});
+
+test("buildSshReport は __NIC__ セクションから NIC を出す。無効化・欠落時は省く", () => {
+  const text = `${SAMPLE}\n__NIC__\neth0|up|1000|full\neth1|down|-1|unknown\n`;
+  const { properties } = buildSshReport(text);
+  assert.deepEqual(properties.NIC, {
+    type: "map",
+    items: {
+      eth0: { type: "short-string", value: "1000 Mbps / full", icon: "iconify:mdi:ethernet" },
+      eth1: { type: "short-string", value: "down", icon: "iconify:mdi:ethernet" },
+    },
+  });
+  // 設定で無効化した場合は出さない
+  const disabled = buildSshReport(text, {}, new Set(["CPU", "Memory"]));
+  assert.equal(disabled.properties.NIC, undefined);
+  // セクションが無ければキーごと省く
+  assert.equal(buildSshReport(SAMPLE).properties.NIC, undefined);
+});
+
+test("parseListeningPorts: TCP は LISTEN のみ、lo 除外、v4/v6 重複は1つにまとめる", () => {
+  const text = [
+    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+    // 0.0.0.0:22 LISTEN
+    "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345 1 0000000000000000 100 0 0 10 0",
+    // 127.0.0.1:631 は lo 向けなので除外
+    "   1: 0100007F:0277 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12346 1 0000000000000000 100 0 0 10 0",
+    // 127.0.0.2:53 も 127.0.0.0/8 なので除外
+    "   2: 0200007F:0035 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12347 1 0000000000000000 100 0 0 10 0",
+    // 192.168.0.11:8006 実IPバインドは対象
+    "   3: 0B00A8C0:1F46 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12348 1 0000000000000000 100 0 0 10 0",
+    // ESTABLISHED（st=01）は LISTEN でないので除外
+    "   4: 0B00A8C0:9C40 0100A8C0:0050 01 00000000:00000000 00:00000000 00000000  1000        0 12349 1 0000000000000000 100 0 0 10 0",
+    "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+    // :::22 は IPv4 の 22 と重複するので1つにまとまる
+    "   0: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12350 1 0000000000000000 100 0 0 10 0",
+    // ::1:631 は lo 向けなので除外
+    "   1: 00000000000000000000000001000000:0277 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12351 1 0000000000000000 100 0 0 10 0",
+    // ::ffff:127.0.0.1:80 も lo 向けなので除外
+    "   2: 0000000000000000FFFF00000100007F:0050 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12352 1 0000000000000000 100 0 0 10 0",
+    // :::443
+    "   3: 00000000000000000000000000000000:01BB 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12353 1 0000000000000000 100 0 0 10 0",
+  ].join("\n");
+  assert.deepEqual(parseListeningPorts(text, "tcp"), [22, 443, 8006]);
+  assert.deepEqual(parseListeningPorts("", "tcp"), []);
+  assert.deepEqual(parseListeningPorts(undefined, "tcp"), []);
+});
+
+test("parseListeningPorts: UDP は接続先未指定のバインド済みのみ、lo 除外、重複統合", () => {
+  const text = [
+    "   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops",
+    // 0.0.0.0:53 バインド済み（接続先未指定）
+    "   0: 00000000:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 23456 2 0000000000000000 0",
+    // 127.0.0.1:53 は lo 向けなので除外
+    "   1: 0100007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 23457 2 0000000000000000 0",
+    // connect 済みクライアント（接続先 8.8.8.8:53）は除外
+    "   2: 0B00A8C0:14E9 08080808:0035 01 00000000:00000000 00:00000000 00000000  1000        0 23458 2 0000000000000000 0",
+    // 0.0.0.0:5353
+    "   3: 00000000:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 23459 2 0000000000000000 0",
+    "   sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops",
+    // :::53 は IPv4 の 53 と重複するので1つにまとまる
+    "   0: 00000000000000000000000000000000:0035 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 23460 2 0000000000000000 0",
+    // ::1:53 は lo 向けなので除外
+    "   1: 00000000000000000000000001000000:0035 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 23461 2 0000000000000000 0",
+    // :::51820
+    "   2: 00000000000000000000000000000000:CA6C 00000000000000000000000000000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 23462 2 0000000000000000 0",
+  ].join("\n");
+  assert.deepEqual(parseListeningPorts(text, "udp"), [53, 5353, 51820]);
+  assert.deepEqual(parseListeningPorts("", "udp"), []);
+});
+
+test("buildSshReport は __TCPPORTS__ / __UDPPORTS__ セクションからポートを出す。無効化・欠落時は省く", () => {
+  const text = [
+    SAMPLE,
+    "__TCPPORTS__",
+    "   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345 1 0000000000000000 100 0 0 10 0",
+    "__UDPPORTS__",
+    "   0: 00000000:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 23456 2 0000000000000000 0",
+  ].join("\n");
+  const { properties } = buildSshReport(text, {});
+  assert.deepEqual(properties["TCP ports"], {
+    type: "short-array",
+    value: [{ type: "short-string", value: "22" }],
+  });
+  assert.deepEqual(properties["UDP ports"], {
+    type: "short-array",
+    value: [{ type: "short-string", value: "53" }],
+  });
+  // 設定で無効化した場合は出さない（片方だけ切ることもできる）
+  const disabled = buildSshReport(text, {}, new Set(["CPU", "Memory", "UDP ports"]));
+  assert.equal(disabled.properties["TCP ports"], undefined);
+  assert.ok(disabled.properties["UDP ports"]);
+  // セクションが無ければキーごと省く
+  assert.equal(buildSshReport(SAMPLE).properties["TCP ports"], undefined);
+  assert.equal(buildSshReport(SAMPLE).properties["UDP ports"], undefined);
+});
+
+test("buildRemoteCommand: ポートは /proc/net を読み、オフなら省かれる", () => {
+  const tcp = buildRemoteCommand(new Set(["TCP ports"]));
+  assert.ok(tcp.includes("__TCPPORTS__"));
+  assert.ok(tcp.includes("cat /proc/net/tcp /proc/net/tcp6"));
+  assert.ok(!tcp.includes("__UDPPORTS__"));
+  const udp = buildRemoteCommand(new Set(["UDP ports"]));
+  assert.ok(udp.includes("__UDPPORTS__"));
+  assert.ok(udp.includes("cat /proc/net/udp /proc/net/udp6"));
+  assert.ok(!udp.includes("__TCPPORTS__"));
+  assert.ok(!buildRemoteCommand(new Set(["CPU"])).includes("__TCPPORTS__"));
+});
+
+test("buildRemoteCommand: NIC は device リンクのあるインターフェースだけを読み、オフなら省かれる", () => {
+  const command = buildRemoteCommand(new Set(["NIC"]));
+  assert.ok(command.includes("__NIC__"));
+  // 物理判定は device リンクの有無（bridge・veth 等の仮想を除外）
+  assert.ok(command.includes('[ -e "$d/device" ]'));
+  // speed / duplex が読めなくてもエラーにしない
+  assert.ok(command.includes('cat "$d/speed" 2>/dev/null'));
+  assert.ok(command.includes('cat "$d/duplex" 2>/dev/null'));
+  assert.ok(!buildRemoteCommand(new Set(["CPU"])).includes("__NIC__"));
+});
+
 test("buildRemoteCommand: 省略時は全面コマンドと一致し、無効な項目のセクションは省かれる", () => {
   assert.equal(buildRemoteCommand(), REMOTE_COMMAND);
   const all = new Set([
-    "CPU", "Memory", "Disks", "Temp", "Fans", "Top CPU", "Top Memory",
+    "CPU", "Memory", "Disks", "Temp", "Fans", "NIC", "Top CPU", "Top Memory",
+    "TCP ports", "UDP ports", "Package updates",
     "OS", "Kernel", "CPU model",
     "Cores", "Threads", "Board", "USB", "Storage", "Machine", "Hostname",
   ]);
@@ -1100,24 +1260,23 @@ const PROC_SAMPLE = [
   "MemAvailable:     524288 kB",
 ].join("\n");
 
-test("buildSshReport はプロセス Top3 を map で付け、警報の材料にはしない", () => {
+test("buildSshReport はプロセス Top3 を range-map-double で付け、警報の材料にはしない", () => {
   const { properties, percents } = buildSshReport(PROC_SAMPLE, {});
   // 全体差分 1000 に対して node Δ300 = 30%、postgres Δ100 = 10%
   assert.deepEqual(properties["Top CPU"], {
-    type: "map",
-    items: {
-      node: { type: "range-double", current: 30, max: 100, unit: "%" },
-      postgres: { type: "range-double", current: 10, max: 100, unit: "%" },
-    },
+    type: "range-map-double",
+    value: [
+      { label: "node", current: 30, max: 100, unit: "%" },
+      { label: "postgres", current: 10, max: 100, unit: "%" },
+    ],
   });
-  assert.deepEqual(Object.keys(properties["Top CPU"].items), ["node", "postgres"]);
   // RSS は MemTotal 1 GiB に対して node 200 MiB = 19.5%、postgres 100 MiB = 9.8%
   assert.deepEqual(properties["Top Memory"], {
-    type: "map",
-    items: {
-      node: { type: "range-double", current: 19.5, max: 100, unit: "%" },
-      postgres: { type: "range-double", current: 9.8, max: 100, unit: "%" },
-    },
+    type: "range-map-double",
+    value: [
+      { label: "node", current: 19.5, max: 100, unit: "%" },
+      { label: "postgres", current: 9.8, max: 100, unit: "%" },
+    ],
   });
   // Top3 は percents（警報判定の材料）には入らない
   assert.deepEqual(Object.keys(percents).sort(), ["cpu", "memory"]);
@@ -1289,4 +1448,93 @@ test("collectFilesViaSsh: ssh の引数（-p・ユーザー）とコマンドを
     },
   });
   assert.deepEqual(empty, []);
+});
+
+// ---- 踏み台経路（jumpRoute / ProxyJump） ----
+
+test("buildJumpSpec: 1段・多段・ポート有無を user@ip:port のカンマ区切りにする", () => {
+  // 1段、ポート未指定は既定22を明示する
+  assert.equal(
+    buildJumpSpec([{ deviceId: 2, deviceName: "host-b", ip: "192.0.2.11" }], "ouchi"),
+    "ouchi@192.0.2.11:22",
+  );
+  // 多段は接続順のまま、ポート指定ホップはそのポート
+  assert.equal(
+    buildJumpSpec(
+      [
+        { deviceId: 3, deviceName: "host-c", ip: "192.0.2.12", sshPort: 2200 },
+        { deviceId: 2, deviceName: "host-b", ip: "192.0.2.11" },
+      ],
+      "monitor",
+    ),
+    "monitor@192.0.2.12:2200,monitor@192.0.2.11:22",
+  );
+  // IPv6 は角括弧で囲む
+  assert.equal(buildJumpSpec([{ ip: "2001:db8::1" }], "ouchi"), "ouchi@[2001:db8::1]:22");
+});
+
+test("buildJumpSpec: 経路が無い・不正な形は null（直接接続に倒す）", () => {
+  assert.equal(buildJumpSpec(null, "ouchi"), null);
+  assert.equal(buildJumpSpec(undefined, "ouchi"), null);
+  assert.equal(buildJumpSpec([], "ouchi"), null);
+  assert.equal(buildJumpSpec("192.0.2.11", "ouchi"), null);
+  assert.equal(buildJumpSpec([{ deviceId: 2 }], "ouchi"), null);
+  assert.equal(buildJumpSpec([{ ip: 123 }], "ouchi"), null);
+});
+
+test("collectViaSsh: jumpRoute があると -J が付き、無い・不正なら付かない", async () => {
+  const captured = {};
+  await collectViaSsh("192.0.2.10", {
+    keyPath: "/tmp/key",
+    user: "monitor",
+    jumpRoute: [
+      { deviceId: 3, deviceName: "host-c", ip: "192.0.2.12", sshPort: 2200 },
+      { deviceId: 2, deviceName: "host-b", ip: "192.0.2.11" },
+    ],
+    exec: capturingExec(captured),
+  });
+  const at = captured.args.indexOf("-J");
+  assert.ok(at >= 0);
+  assert.equal(captured.args[at + 1], "monitor@192.0.2.12:2200,monitor@192.0.2.11:22");
+  assert.ok(captured.args.includes("monitor@192.0.2.10"));
+
+  for (const jumpRoute of [null, undefined, [], "x", [{ deviceId: 2 }]]) {
+    const plain = {};
+    await collectViaSsh("192.0.2.10", {
+      keyPath: "/tmp/key",
+      jumpRoute,
+      exec: capturingExec(plain),
+    });
+    assert.ok(!plain.args.includes("-J"), `jumpRoute=${JSON.stringify(jumpRoute)}`);
+  }
+});
+
+test("collectFilesViaSsh: jumpRoute があると -J が付く（コールバック取得も同じ経路）", async () => {
+  const captured = {};
+  const exec = (cmd, args, options, callback) => {
+    captured.cmd = cmd;
+    captured.args = args;
+    const text = [
+      "__POCHI_FILE_BEGIN_0__",
+      "__POCHI_FILE_OK_0__",
+      Buffer.from("hello").toString("base64"),
+      "__POCHI_FILE_END_0__",
+    ].join("\n");
+    callback(null, text, "");
+  };
+  const entries = await collectFilesViaSsh(
+    "192.0.2.10",
+    [{ path: "/var/log/messages", mode: "full" }],
+    {
+      keyPath: "/tmp/key",
+      user: "monitor",
+      jumpRoute: [{ deviceId: 2, deviceName: "host-b", ip: "192.0.2.11", sshPort: 2200 }],
+      exec,
+    },
+  );
+  const at = captured.args.indexOf("-J");
+  assert.ok(at >= 0);
+  assert.equal(captured.args[at + 1], "monitor@192.0.2.11:2200");
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].content.toString("utf8"), "hello");
 });

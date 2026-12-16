@@ -50,9 +50,6 @@ export function NetworkEntityDialog({
   const [name, setName] = useState(editing?.name ?? "");
   const [cidr, setCidr] = useState(editing?.cidr ?? "");
   const [accent, setAccent] = useState(editing?.accent ?? "#5b9bd6");
-  const [sortOrder, setSortOrder] = useState(
-    editing?.sortOrder !== undefined ? String(editing.sortOrder) : "",
-  );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formIssues, setFormIssues] = useState<ValidationIssue[]>([]);
   const [activeTab, setActiveTab] = useState("base");
@@ -82,8 +79,8 @@ export function NetworkEntityDialog({
     if (saveDisabled) {
       return;
     }
-    const parsedSortOrder =
-      sortOrder.trim() === "" ? undefined : Number(sortOrder);
+    // 表示順はGUIに出さない。既存値をそのまま保持する。
+    const parsedSortOrder = editing?.sortOrder;
     const input = {
       name,
       cidr: cidr.trim() || undefined,
@@ -215,29 +212,6 @@ export function NetworkEntityDialog({
         fieldClassName="ouchi-field"
       />
 
-      <label className="ouchi-field">
-        <span>表示順</span>
-        <input
-          aria-describedby={
-            errors.sortOrder
-              ? "network-sort-order-error"
-              : "network-sort-order-hint"
-          }
-          aria-invalid={Boolean(errors.sortOrder)}
-          inputMode="numeric"
-          min={0}
-          onChange={(event) => setSortOrder(event.target.value)}
-          placeholder="例: 10"
-          type="number"
-          value={sortOrder}
-        />
-        <small id="network-sort-order-hint">
-          小さいほど上に表示されます。同値のときは名前順です。
-        </small>
-        <FieldError id="network-sort-order-error">
-          {errors.sortOrder}
-        </FieldError>
-      </label>
         </>
       </SettingsPane>
       <SettingsPane active={activeTab === "dhcp"}>

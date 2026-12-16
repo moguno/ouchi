@@ -15,6 +15,7 @@ import {
   V19_LEDGER_FORMAT,
   V20_LEDGER_FORMAT,
   V21_LEDGER_FORMAT,
+  V22_LEDGER_FORMAT,
   V15_LEDGER_FORMAT,
   V2_LEDGER_FORMAT,
   V4_LEDGER_FORMAT,
@@ -874,4 +875,21 @@ export function upgradeV20LedgerDocument(
     ...renameInfoInterfaceKey(root),
     format: V21_LEDGER_FORMAT,
   };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/21: devices gain the
+ * optional jumpDevice key (the ledger id of a jump/bastion
+ * device in the same project; absent = direct connection).
+ * Nothing to rewrite — pre-/22 documents simply have no jump
+ * device — but the format advances so a pre-/22 reader does
+ * not silently drop jumpDevice on a round trip.
+ */
+export function upgradeV21LedgerDocument(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V21_LEDGER_FORMAT) {
+    return root;
+  }
+  return { ...root, format: V22_LEDGER_FORMAT };
 }

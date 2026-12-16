@@ -177,6 +177,21 @@ describe("Manage3Pane", () => {
     expect(reload).toHaveBeenCalled();
   });
 
+  it("hides the sortOrder row for every entity", () => {
+    renderPane();
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    expect(screen.queryByLabelText("表示順")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "ネットワーク" }));
+    fireEvent.click(screen.getByText("おうちLAN"));
+    expect(screen.queryByLabelText("表示順")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "サービス" }));
+    fireEvent.click(screen.getByText("Gitea"));
+    expect(screen.queryByLabelText("表示順")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "関係" }));
+    fireEvent.click(screen.getByText("接続"));
+    expect(screen.queryByLabelText("表示順")).toBeNull();
+  });
+
   it("reverts the editor and shows the reason on a validation error", async () => {
     renderPane();
     fireEvent.click(screen.getByText("NanoPi-R2S"));
@@ -203,7 +218,7 @@ describe("Manage3Pane", () => {
     fireEvent.click(screen.getByText("＋ 新規デバイス"));
     await waitFor(() => expect(api.createDevice).toHaveBeenCalled());
     expect(api.createDevice.mock.calls[0][1]).toMatchObject({
-      hostname: "new-device",
+      hostname: "新しいデバイス",
       category: "physical",
       projectId: 1,
     });

@@ -50,6 +50,8 @@ export type DbOptions = {
   pluginPortMigrationPath?: string;
   serviceSshUsernameMigrationPath?: string;
   deviceNetworkDescriptionMigrationPath?: string;
+  relationSortOrderMigrationPath?: string;
+  deviceJumpDeviceMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -892,6 +894,55 @@ export function applySchemaAndMigrations(
         }
       }
 
+      // Relations gain a display order (047, 2026-12-16), like
+      // the other entities. Existing rows are spaced by id
+      // within each project; the ledger YAML carries the order
+      // by array position only (ouchi-ledger/21 unchanged).
+      const relationColumnsFor047 = database
+        .prepare("PRAGMA table_info(relations)")
+        .all() as Array<{ name: string }>;
+      if (
+        !relationColumnsFor047.some(
+          (column) => column.name === "sort_order",
+        )
+      ) {
+        const relationSortOrderMigrationPath =
+          options.relationSortOrderMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "047_relation_sort_order.sql",
+          );
+        database.exec(
+          readFileSync(relationSortOrderMigrationPath, "utf8"),
+        );
+      }
+
+      // Devices gain a jump (bastion) device reference (048,
+      // 2026-12-16): jump_device_id, null = direct connection.
+      // Existing rows stay null.
+      const deviceColumnsFor048 = database
+        .prepare("PRAGMA table_info(devices)")
+        .all() as Array<{ name: string }>;
+      if (
+        !deviceColumnsFor048.some(
+          (column) => column.name === "jump_device_id",
+        )
+      ) {
+        const deviceJumpDeviceMigrationPath =
+          options.deviceJumpDeviceMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "048_device_jump_device.sql",
+          );
+        database.exec(
+          readFileSync(deviceJumpDeviceMigrationPath, "utf8"),
+        );
+      }
+
       // The seed is a first-run convenience only. Once a ledger has
       // been seeded (or populated), the 'seeded' marker keeps it from
       // ever coming back — even when the user deletes every project
@@ -904,6 +955,22 @@ export function applySchemaAndMigrations(
         .get() as { count: number };
       if (row.count === 0 && !seeded) {
         database.exec(readFileSync(seedPath, "utf8"));
+        // The seed runs after the color backfill above, so its
+        // project would keep the empty default until the next
+        // restart — and export an empty settings.color that the
+        // import then has to derive. Derive it here instead.
+        const seedColorlessProjects = database
+          .prepare("SELECT id, name FROM projects WHERE color = ''")
+          .all() as Array<{ id: number; name: string }>;
+        const seedBackfillColor = database.prepare(
+          "UPDATE projects SET color = ? WHERE id = ?",
+        );
+        for (const project of seedColorlessProjects) {
+          seedBackfillColor.run(
+            projectColorFromName(project.name),
+            project.id,
+          );
+        }
         // The bundled pochi is registered by default in the
         // initial database (port 8091, 2026-12-12). It is part
         // of the seed only: existing databases are untouched,

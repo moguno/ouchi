@@ -24,6 +24,7 @@ import {
   updateDevice,
   updateInterface,
   updateNetwork,
+  updateProject,
   updateRelation,
   updateRelationName,
   updateService,
@@ -50,6 +51,7 @@ import { PluginsTab } from "../PluginsTab";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { ManageDialog } from "../ManageDialog";
 import type { ChangeEvent } from "react";
+import { pluginPropertyRows } from "./pluginProperties";
 import {
   deviceRows,
   endpointList,
@@ -616,7 +618,7 @@ export function Manage3Pane({
 
   async function addDevice() {
     const hostname = uniqueName(
-      "new-device",
+      "新しいデバイス",
       data.devices.map((d) => d.name),
     );
     const created = (await mutate(() =>
@@ -627,6 +629,9 @@ export function Manage3Pane({
         meterEnabled: false,
       }),
     )) as { id: number };
+    // Open the new device's tree so the interface-add button
+    // is right there for the next step.
+    setExpanded((prev) => ({ ...prev, [String(created.id)]: true }));
     select("device", String(created.id));
     setFocus({ key: "hostname", nonce: Date.now() });
   }
@@ -759,6 +764,9 @@ export function Manage3Pane({
         lineEnd: "arrow",
       }),
     )) as { id: number };
+    // Same as a new device: open the tree so the relation-add
+    // button is visible right away.
+    setExpanded((prev) => ({ ...prev, [`rn:${created.id}`]: true }));
     select("relationName", String(created.id));
     setFocus({ key: "name", nonce: Date.now() });
   }
@@ -789,22 +797,48 @@ export function Manage3Pane({
 
   function gridForSelection(): { title: string; rows: PropertyRow[] } {
     if (tab === "settings") {
+      // Projects-target plugin declarations (display.* etc.)
+      // edit here, in the active project's instruction layer,
+      // as plugin-named categories under the common rows.
+      const project =
+        data.projects?.find(
+          (item) => item.id === String(activeProjectId),
+        ) ?? data.projects?.[0];
+      const pluginRows = project
+        ? pluginPropertyRows(
+            "projects",
+            plugins,
+            data,
+            project.instructionProperties ?? {},
+            (next) =>
+              mutate(() =>
+                updateProject(apiBaseUrl, project.id, {
+                  name: project.name,
+                  title: project.title,
+                  instructionProperties: next,
+                }),
+              ).then(() => undefined),
+          ).rows
+        : [];
       return {
         title: "共通設定",
-        rows: settingsRows(
-          portalTitle,
-          data.settings?.statusTimeoutSeconds ?? 300,
-          async (title) => {
-            await mutate(async () => {
-              await onSavePortalTitle?.(title);
-            });
-          },
-          async (seconds) => {
-            await mutate(async () => {
-              await onSaveStatusTimeout?.(seconds);
-            });
-          },
-        ),
+        rows: [
+          ...settingsRows(
+            portalTitle,
+            data.settings?.statusTimeoutSeconds ?? 300,
+            async (title) => {
+              await mutate(async () => {
+                await onSavePortalTitle?.(title);
+              });
+            },
+            async (seconds) => {
+              await mutate(async () => {
+                await onSaveStatusTimeout?.(seconds);
+              });
+            },
+          ),
+          ...pluginRows,
+        ],
       };
     }
     if (!selection) return { title: "プロパティ", rows: [] };

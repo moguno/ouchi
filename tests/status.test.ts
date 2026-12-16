@@ -297,20 +297,127 @@ describe("status API", () => {
         })
       ).status,
     ).toBe(400);
-    // An alarm belongs to a top-level key only: inside a map's
-    // items it is rejected.
+    // Array elements may carry their own alarm (2026-12-14,
+    // the range-map rule spread): the worst element alarm
+    // derives the level, and the shape rules still apply.
     expect(
       (
         await report({
-          Disks: {
+          Fans: {
+            type: "array",
+            value: [
+              { type: "int", value: 1200, unit: "rpm" },
+              {
+                type: "int",
+                value: 0,
+                unit: "rpm",
+                alarm: { level: "err", message: "fan2 停止" },
+              },
+            ],
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await readBack()).level).toBe("err");
+    expect(
+      (
+        await report({
+          Fans: {
+            type: "array",
+            value: [
+              {
+                type: "int",
+                value: 0,
+                alarm: { level: "notice", message: "x" },
+              },
+            ],
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await report({
+          Fans: {
+            type: "array",
+            value: [
+              {
+                type: "int",
+                value: 0,
+                alarm: { level: "warning", message: "あ".repeat(101) },
+              },
+            ],
+          },
+        })
+      ).status,
+    ).toBe(400);
+    // Map items may carry their own alarm too (2026-12-14,
+    // the array rule spread): the worst item alarm derives
+    // the level, and the shape rules still apply.
+    expect(
+      (
+        await report({
+          Temp: {
             type: "map",
             items: {
-              sda: {
-                type: "int",
-                value: 1,
-                alarm: { level: "err", message: "x" },
+              cpu: { type: "double", value: 55, unit: "°C" },
+              nvme: {
+                type: "double",
+                value: 82,
+                unit: "°C",
+                alarm: { level: "err", message: "nvme 82°C" },
               },
             },
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await readBack()).level).toBe("err");
+    expect(
+      (
+        await report({
+          Temp: {
+            type: "map",
+            items: {
+              cpu: {
+                type: "double",
+                value: 55,
+                alarm: { level: "notice", message: "x" },
+              },
+            },
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await report({
+          Temp: {
+            type: "map",
+            items: {
+              cpu: {
+                type: "double",
+                value: 55,
+                alarm: { level: "warning", message: "あ".repeat(101) },
+              },
+            },
+          },
+        })
+      ).status,
+    ).toBe(400);
+    // short-array elements still may not carry one.
+    expect(
+      (
+        await report({
+          Ports: {
+            type: "short-array",
+            value: [
+              {
+                type: "short-string",
+                value: "22/tcp",
+                alarm: { level: "err", message: "x" },
+              },
+            ],
           },
         })
       ).status,
@@ -498,7 +605,7 @@ describe("status API", () => {
       DiskUsed: { type: "range-double", current: 201.5, max: 240, unit: "GB" },
       LastBackup: { type: "timestamp", value: "2026-12-07T10:03:00Z" },
       Uptime: { type: "duration", seconds: 1_123_200 },
-      OS: { type: "string", value: "Debian GNU/Linux 12" },
+      OS: { type: "short-string", value: "Debian GNU/Linux 12" },
       Disks: {
         type: "map",
         items: {
@@ -508,13 +615,13 @@ describe("status API", () => {
       },
       Kernels: {
         type: "map",
-        items: { boot: { type: "string", value: "6.1.0-26-amd64" } },
+        items: { boot: { type: "short-string", value: "6.1.0-26-amd64" } },
       },
       USB: {
         type: "array",
         value: [
-          { type: "string", value: "USB Flash Drive" },
-          { type: "string", value: "USB Flash Drive" },
+          { type: "short-string", value: "USB Flash Drive" },
+          { type: "short-string", value: "USB Flash Drive" },
         ],
       },
     });
@@ -551,17 +658,204 @@ describe("status API", () => {
     expect((await put({ X: { type: "text", value: "hi" } })).status).toBe(
       400,
     );
+    // The string type was renamed short-string (2026-12-13,
+    // breaking, no compatibility period): the old name is a 400.
+    expect(
+      (await put({ OS: { type: "string", value: "Debian" } })).status,
+    ).toBe(400);
+    // short-array: typed short-string tokens, 1-16 of at most 32
+    // characters, no icons; a collection, so it never nests.
+    const ports = {
+      type: "short-array",
+      value: [
+        { type: "short-string", value: "22" },
+        { type: "short-string", value: "80" },
+      ],
+    };
+    expect((await put({ Ports: ports })).status).toBe(200);
+    expect(
+      (await put({ Ports: { type: "short-array", value: [] } })).status,
+    ).toBe(400);
+    expect(
+      (
+        await put({
+          Ports: {
+            type: "short-array",
+            value: Array.from({ length: 17 }, () => ({
+              type: "short-string",
+              value: "22",
+            })),
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await put({
+          Ports: {
+            type: "short-array",
+            value: [{ type: "short-string", value: "x".repeat(33) }],
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await put({ Ports: { type: "short-array", value: ["22"] } })).status,
+    ).toBe(400);
+    expect(
+      (
+        await put({
+          Ports: {
+            type: "short-array",
+            value: [
+              {
+                type: "short-string",
+                value: "22",
+                icon: "iconify:simple-icons:debian",
+              },
+            ],
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await put({ Ports: { type: "array", value: [ports] } })).status,
+    ).toBe(400);
+    expect(
+      (
+        await put({
+          Ports: { type: "map", items: { tcp: ports } },
+        })
+      ).status,
+    ).toBe(400);
+    // range-map-int / -double (2026-12-13): labelled ranges,
+    // 1-16 elements, element alarms allowed (the one nested
+    // exception); a collection, so it never nests.
+    const disks = {
+      type: "range-map-int",
+      value: [
+        { label: "/", current: 49, max: 94, unit: "GB" },
+        {
+          label: "/data",
+          current: 182,
+          max: 200,
+          unit: "GB",
+          alarm: { level: "warning", message: "/data 91%" },
+        },
+      ],
+    };
+    expect((await put({ Disks: disks })).status).toBe(200);
+    // The old range-array names are not accepted (renamed
+    // 2026-12-14, no compatibility period).
+    expect(
+      (
+        await put({
+          Disks: { ...disks, type: "range-array-int" },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await put({
+          Cores: {
+            type: "range-array-double",
+            value: [{ label: "cpu0", current: 87.1, max: 100, unit: "%" }],
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await put({
+          Cores: {
+            type: "range-map-double",
+            value: [{ label: "cpu0", current: 87.1, max: 100, unit: "%" }],
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await put({ Disks: { type: "range-map-int", value: [] } })).status,
+    ).toBe(400);
+    expect(
+      (
+        await put({
+          Disks: {
+            type: "range-map-int",
+            value: Array.from({ length: 17 }, (_, i) => ({
+              label: `d${i}`,
+              current: 1,
+              max: 2,
+            })),
+          },
+        })
+      ).status,
+    ).toBe(400);
+    // int elements reject fractional numbers; double accepts them.
+    expect(
+      (
+        await put({
+          Disks: {
+            type: "range-map-int",
+            value: [{ label: "/", current: 1.5, max: 94 }],
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await put({
+          Disks: {
+            type: "range-map-int",
+            value: [{ label: "/", current: 49, max: 0 }],
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await put({
+          Disks: {
+            type: "range-map-int",
+            value: [{ current: 49, max: 94 }],
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await put({
+          Disks: {
+            type: "range-map-int",
+            value: [
+              {
+                label: "/",
+                current: 49,
+                max: 94,
+                alarm: { level: "notice" },
+              },
+            ],
+          },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await put({ Disks: { type: "array", value: [disks] } })).status,
+    ).toBe(400);
+    expect(
+      (await put({ Disks: { type: "map", items: { d: disks } } })).status,
+    ).toBe(400);
     // Strings: the value must be a string of at most 100 characters
     // (the message cap), as with every other type's payload rules.
     expect(
-      (await put({ OS: { type: "string", value: 12 } })).status,
+      (await put({ OS: { type: "short-string", value: 12 } })).status,
     ).toBe(400);
     expect(
-      (await put({ OS: { type: "string", value: "x".repeat(101) } }))
+      (await put({ OS: { type: "short-string", value: "x".repeat(101) } }))
         .status,
     ).toBe(400);
     expect(
-      (await put({ OS: { type: "string", value: "x".repeat(100) } }))
+      (await put({ OS: { type: "short-string", value: "x".repeat(100) } }))
         .status,
     ).toBe(200);
     // The optional icon must be an ouchi icon identifier
@@ -570,7 +864,7 @@ describe("status API", () => {
       (
         await put({
           OS: {
-            type: "string",
+            type: "short-string",
             value: "Debian GNU/Linux 12",
             icon: "iconify:simple-icons:debian",
           },
@@ -586,10 +880,10 @@ describe("status API", () => {
       42,
     ]) {
       expect(
-        (await put({ OS: { type: "string", value: "x", icon } })).status,
+        (await put({ OS: { type: "short-string", value: "x", icon } })).status,
       ).toBe(400);
     }
-    // long-string follows the same value/icon rules as string.
+    // long-string follows the same value/icon rules as short-string.
     expect(
       (
         await put({
@@ -709,7 +1003,7 @@ describe("status API", () => {
     expect(
       (
         await put({
-          USB: { type: "array", items: { a: { type: "string", value: "x" } } },
+          USB: { type: "array", items: { a: { type: "short-string", value: "x" } } },
         })
       ).status,
     ).toBe(400);
@@ -972,7 +1266,7 @@ describe("status API", () => {
     // A /18 document (no switch keys at all) still imports,
     // with the devices sitting at the defaults.
     const legacyYaml = yaml
-      .replace("ouchi-ledger/21", "ouchi-ledger/18")
+      .replace("ouchi-ledger/22", "ouchi-ledger/18")
       .replace(/^.*(sshEnabled|sftpEnabled|monitorEnabled|adminWeb).*$/gm, "");
     const legacyImported = await app.request("/api/import", {
       method: "POST",
@@ -1224,8 +1518,8 @@ describe("status API", () => {
     const replaced = await putSpec({
       properties: {
         OS: { type: "long-string", value: "Debian 14" },
-        Machine: { type: "string", value: "qemu-test-machine" },
-        Hostname: { type: "string", value: "sandbox-identity-host" },
+        Machine: { type: "short-string", value: "qemu-test-machine" },
+        Hostname: { type: "short-string", value: "sandbox-identity-host" },
       },
     });
     expect(replaced.status).toBe(200);
@@ -1248,8 +1542,8 @@ describe("status API", () => {
     expect(device.spec).toEqual({
       properties: {
         OS: { type: "long-string", value: "Debian 14" },
-        Machine: { type: "string", value: "qemu-test-machine" },
-        Hostname: { type: "string", value: "sandbox-identity-host" },
+        Machine: { type: "short-string", value: "qemu-test-machine" },
+        Hostname: { type: "short-string", value: "sandbox-identity-host" },
       },
       lastModified: new Date(now).toISOString(),
     });

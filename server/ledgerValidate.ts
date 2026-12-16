@@ -179,7 +179,14 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     );
   }
 
-  if (isRecord(root.settings) && root.settings.color !== undefined) {
+  // An empty color counts as absent: the document builder derives
+  // it from the project name (the creation-time rule), so a ledger
+  // exported before the seed carried a color still imports.
+  if (
+    isRecord(root.settings) &&
+    root.settings.color !== undefined &&
+    root.settings.color !== ""
+  ) {
     const colorIssue = accentColorIssue(root.settings.color, "settings.color");
     if (colorIssue) {
       issues.push(colorIssue);
@@ -352,9 +359,66 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       interfaces.some((iface) => iface.id === item.managementInterface)
         ? { managementInterface: item.managementInterface }
         : {}),
+      // Jump device (ledger/22): kept as written here; the
+      // reference checks (existence, self, cycle) run after all
+      // devices are parsed, below.
+      ...(item.jumpDevice !== undefined
+        ? { jumpDevice: item.jumpDevice as number }
+        : {}),
       interfaces,
     });
   });
+
+  // Jump-device references (ledger/22): the target must be a
+  // device in this document, never the device itself, and the
+  // chain must not cycle back. Import rejects the document
+  // otherwise, like the write-time API checks.
+  {
+    const deviceIds = new Set(devices.map((device) => device.id));
+    const jumpById = new Map<number, number>();
+    devices.forEach((device, index) => {
+      if (device.jumpDevice === undefined) return;
+      const path = `devices[${index}].jumpDevice`;
+      if (
+        typeof device.jumpDevice !== "number" ||
+        !Number.isInteger(device.jumpDevice) ||
+        device.jumpDevice <= 0
+      ) {
+        issues.push({ path, message: "踏み台デバイスのIDが不正です" });
+        return;
+      }
+      if (device.jumpDevice === device.id) {
+        issues.push({
+          path,
+          message: "踏み台デバイスに自分自身は指定できません",
+        });
+        return;
+      }
+      if (!deviceIds.has(device.jumpDevice)) {
+        issues.push({
+          path,
+          message: "踏み台デバイスが台帳内に存在しません",
+        });
+        return;
+      }
+      jumpById.set(device.id, device.jumpDevice);
+    });
+    devices.forEach((device, index) => {
+      const seen = new Set<number>([device.id]);
+      let current = jumpById.get(device.id);
+      while (current !== undefined) {
+        if (seen.has(current)) {
+          issues.push({
+            path: `devices[${index}].jumpDevice`,
+            message: "踏み台デバイスが循環しています",
+          });
+          break;
+        }
+        seen.add(current);
+        current = jumpById.get(current);
+      }
+    });
+  }
 
   const relationNames: LedgerRelationName[] = [];
   arrayValue(root.relationNames).forEach((item, index) => {

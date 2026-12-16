@@ -258,18 +258,18 @@ export function deviceRows(
       device.description ?? "",
       (value) => save({ description: value || null }),
     ),
-    number(
-      "sortOrder",
-      "表示順",
-      "全般",
-      "表示順（小さいほど先）。",
-      device.sortOrder,
-      (value) => save({ sortOrder: value ?? undefined }),
+    booleanRow(
+      "monitorEnabled",
+      "監視",
+      "監視・管理",
+      "監視の対象にするかどうか。オフだと到達確認もステータスも期待されません。",
+      device.monitorEnabled ?? true,
+      (value) => save({ monitorEnabled: value }),
     ),
     selectRow(
       "managementInterfaceId",
       "管理インターフェース",
-      "ネットワーク",
+      "監視・管理",
       "管理インターフェース。pochi の収集先 IP とステータス期待の判定に使います。",
       device.managementInterfaceId ?? "",
       [
@@ -284,13 +284,23 @@ export function deviceRows(
           managementInterfaceId: value ? Number(value) : null,
         }),
     ),
-    booleanRow(
-      "monitorEnabled",
-      "監視",
+    selectRow(
+      "jumpDeviceId",
+      "踏み台デバイス",
       "監視・管理",
-      "監視の対象にするかどうか。オフだと到達確認もステータスも期待されません。",
-      device.monitorEnabled ?? true,
-      (value) => save({ monitorEnabled: value }),
+      "SSH 接続の踏み台にするデバイス。同じプロジェクトのデバイスだけ選べます。",
+      device.jumpDeviceId != null ? String(device.jumpDeviceId) : "",
+      [
+        { value: "", label: "（なし）" },
+        ...ctx.data.devices
+          .filter((candidate) => candidate.id !== device.id)
+          .map((candidate) => ({
+            value: String(candidate.id),
+            label: candidate.petname || candidate.name,
+          })),
+      ],
+      (value) =>
+        save({ jumpDeviceId: value ? Number(value) : null }),
     ),
     booleanRow(
       "sshEnabled",
@@ -557,14 +567,6 @@ export function serviceRows(
       service.sshUsername ?? "",
       (value) => save({ sshUsername: value || null }),
     ),
-    number(
-      "sortOrder",
-      "表示順",
-      "全般",
-      "表示順（小さいほど先）。",
-      service.sortOrder,
-      (value) => save({ sortOrder: value ?? undefined }),
-    ),
     booleanRow(
       "monitorEnabled",
       "監視",
@@ -632,14 +634,6 @@ export function networkRows(
       "自由記述の説明。",
       network.description ?? "",
       (value) => save({ description: value || null }),
-    ),
-    number(
-      "sortOrder",
-      "表示順",
-      "全般",
-      "表示順（小さいほど先）。",
-      network.sortOrder,
-      (value) => save({ sortOrder: value ?? undefined }),
     ),
     {
       key: "dhcpRanges",
@@ -796,14 +790,6 @@ export function relationNameRows(
       LINE_SHAPES,
       (value) =>
         save({ lineEnd: value as PortalRelationName["lineEnd"] }),
-    ),
-    number(
-      "sortOrder",
-      "表示順",
-      "全般",
-      "表示順（小さいほど先）。",
-      relationName.sortOrder,
-      (value) => save({ sortOrder: value ?? undefined }),
     ),
     readonly(
       "relationCount",

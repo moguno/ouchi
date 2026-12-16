@@ -6,7 +6,9 @@
 // 2. ping（死活のみ。ping は最低のフォールバック）
 // 情報が入手できた時点で打ち切る。SSH でアクセスできた
 // デバイスは生きているものとして扱い、到達確認は ping なしで
-// active: true にする。
+// active: true にする。踏み台（jumpDeviceId）が指定された
+// デバイスは targets の jumpRoute を受けて ProxyJump で多段接続
+// し、届かなければ直接 ping には落とさず到達不可として扱う。
 // 報告先は資源ごとに分かれる（2026-12-10 の API 分割）:
 // 到達確認はデバイス単位で PUT /api/devices/:id/active、稼働系
 // （CPU・Memory・Disks）は PUT /api/devices/:id/status、属性
@@ -33,6 +35,10 @@
 // src/files.js）。レジストリは毎周期、デバイスのエンティティ
 // 取得 API で読み直す。
 //
+// スペック項目の表示3値（プロジェクト指示層の pochi.display.*）が
+// hidden の項目は、pochi が収集・送信自体を省く（ステータス項目は
+// 全て送り、ouchi 側が出し分ける）。
+//
 // 対象は毎周期 ouchi から取得し直すので、台帳の変更に自動で追随する。
 // pochi は対象を管理しない: 永続化するのは SSH 鍵ペアと、ユーザーが
 // 編集できる OS→アイコン対応表（os-icons.yaml）、案内ページの設定
@@ -41,6 +47,7 @@
 import {
   splitProperties,
   alarmsForItems,
+  elementAlarmsForItems,
   applyAlarms,
   describeReport,
 } from "./metrics.js";
@@ -49,9 +56,15 @@ import { collectViaSsh, collectFilesViaSsh } from "./ssh.js";
 import {
   buildFileDeclarations,
   FileCallbackRegistry,
+  registryFilePaths,
   truncateUtf8,
   FILE_MAX_BYTES,
 } from "./files.js";
+import {
+  resolveThresholds,
+  thresholdSeedDiff,
+  hiddenSpecItemNames,
+} from "./properties.js";
 import { ensureKeypair } from "./keys.js";
 import { ensureOsIconsFile, loadOsIcons } from "./os-icons.js";
 import {
@@ -63,7 +76,7 @@ import {
   validateSettingsInput,
 } from "./settings.js";
 import { createWebServer } from "./web.js";
-import { OuchiClient } from "./ouchi.js";
+import { OuchiClient, parseJumpRoute } from "./ouchi.js";
 import { MailSlot, TICK_SECONDS } from "./slot.js";
 import path from "node:path";
 
@@ -118,7 +131,7 @@ export function createPochi(config, deps = {}) {
   const sshCollect =
     deps.sshCollect ??
     (keypair
-      ? (ip, osIcons, enabled, sshPort, sshUser) =>
+      ? (ip, osIcons, enabled, sshPort, sshUser, jumpRoute) =>
           collectViaSsh(ip, {
             keyPath: keypair.keyPath,
             knownHostsPath: path.join(config.dataDir, "known_hosts"),
@@ -127,6 +140,9 @@ export function createPochi(config, deps = {}) {
             // ユーザー名が変わっても pochi のものをそのまま使う。
             user: sshUser ?? config.sshUser,
             port: sshPort,
+            // 踏み台経路（targets の info.jumpRoute）。あれば
+            // ProxyJump で多段接続する。ユーザーと鍵は経路全体で共通。
+            jumpRoute,
             timeoutMs: config.sshTimeoutMs,
             osIcons,
             enabled,
@@ -138,12 +154,14 @@ export function createPochi(config, deps = {}) {
   const sshFilesCollect =
     deps.sshFilesCollect ??
     (keypair
-      ? (ip, requests, sshPort, sshUser) =>
+      ? (ip, requests, sshPort, sshUser, jumpRoute) =>
           collectFilesViaSsh(ip, requests, {
             keyPath: keypair.keyPath,
             knownHostsPath: path.join(config.dataDir, "known_hosts"),
             user: sshUser ?? config.sshUser,
             port: sshPort,
+            // 宣言時に保持した踏み台経路。情報収集と同じ経路を通す。
+            jumpRoute,
             timeoutMs: config.sshTimeoutMs,
           })
       : null);
@@ -208,6 +226,10 @@ export function createPochi(config, deps = {}) {
   // -> properties）。レジストリ取得に失敗した周期は、status 報告
   // に前回の宣言を維持するために使う。
   const lastFileDeclarations = new Map();
+  // 直近に成功したプロジェクト表示設定の読み取りによる、送信を
+  // 抑制するスペック項目（deviceId -> 項目名の Set）。読み取りに
+  // 失敗した周期はこれを使い、無ければ全て送る（fail-open）。
+  const lastHiddenSpecByDevice = new Map();
   // 今周期、情報取得に成功した deviceId -> 方式名。到達確認で使う。
   let aliveByInfo = new Map();
   let pingUnavailableWarned = false;
@@ -223,11 +245,26 @@ export function createPochi(config, deps = {}) {
    * （部分ロスは message で知らせる）、全ロスは active: false。
    * ping が実行できない環境では送らない（ouchi 側のタイムアウト
    * 判定に委ねる）。
+   * 踏み台経路（jumpRoute）のあるデバイスは直接 ping に落とさ
+   * ない: 経路の先にしか居ない前提なので、踏み台経由の SSH で
+   * 届かなければ対象も到達不可（active: false）として扱う。
+   * SSH 自体が使えない（鍵ペアを用意できなかった）場合は pochi
+   * 側の都合なので、従来どおり ping に倒す。
    */
   async function checkActive(target) {
     const aliveMethod = aliveByInfo.get(target.deviceId);
     if (aliveMethod) {
       const response = await client.reportDeviceActive(target, { active: true });
+      if (!response.ok && response.status !== 404) {
+        logError(`到達確認の報告に失敗しました (${target.deviceName}): HTTP ${response.status}`);
+      }
+      return;
+    }
+    if (sshCollect && parseJumpRoute(target.jumpRoute)) {
+      const response = await client.reportDeviceActive(target, {
+        active: false,
+        message: "踏み台経由で到達できません",
+      });
       if (!response.ok && response.status !== 404) {
         logError(`到達確認の報告に失敗しました (${target.deviceName}): HTTP ${response.status}`);
       }
@@ -297,33 +334,120 @@ export function createPochi(config, deps = {}) {
   }
 
   /**
-   * デバイスのレジストリからファイル系の指示（pochi.file.files /
-   * pochi.log.files）を毎周期読み直す。戻り値は成功時に
-   * {filePaths, logPaths}、取得に失敗した周期は null（呼び出し側は
-   * その周期、前回成功時の宣言を維持する）。取得の失敗で収集全体
-   * は落とさない。クライアントがレジストリ取得を持たない場合
-   * （テスト用の差し替え等）は指定なし（成功・空）として扱う。
+   * デバイスのレジストリを毎周期読み直す。ファイル系の指示
+   * （pochi.file.files / pochi.log.files）と警報しきい値
+   * （pochi.threshold.*）は同じエンティティ取得で読む。戻り値は
+   * 成功時に {entity, filePaths, logPaths}（entity はレジストリ
+   * 2層を含むデバイスそのもの。エンティティ取得を持たない
+   * クライアントでは null）、取得に失敗した周期は null（呼び出し
+   * 側はその周期、前回成功時のファイル宣言を維持し、しきい値は
+   * 種の値で判定する）。取得の失敗で収集全体は落とさない。
+   * クライアントがレジストリ取得を持たない場合（テスト用の
+   * 差し替え等）は指定なし（成功・空）として扱う。
    */
-  async function fetchRegistryFiles(target) {
+  async function fetchRegistry(target) {
     try {
+      if (typeof client.fetchDeviceRegistry === "function") {
+        const entity = await client.fetchDeviceRegistry(target.deviceId);
+        return { entity, ...registryFilePaths(entity) };
+      }
       if (typeof client.fetchDeviceRegistryFiles === "function") {
         const result = await client.fetchDeviceRegistryFiles(target.deviceId);
         return {
+          entity: null,
           filePaths: Array.isArray(result?.filePaths) ? result.filePaths : [],
           logPaths: Array.isArray(result?.logPaths) ? result.logPaths : [],
         };
       }
       if (typeof client.fetchDeviceFilePaths === "function") {
         const filePaths = await client.fetchDeviceFilePaths(target.deviceId);
-        return { filePaths: Array.isArray(filePaths) ? filePaths : [], logPaths: [] };
+        return {
+          entity: null,
+          filePaths: Array.isArray(filePaths) ? filePaths : [],
+          logPaths: [],
+        };
       }
-      return { filePaths: [], logPaths: [] };
+      return { entity: null, filePaths: [], logPaths: [] };
     } catch (error) {
       logError(
         `レジストリの取得に失敗しました (${target.deviceName}): ${error instanceof Error ? error.message : error}`,
       );
       return null;
     }
+  }
+
+  /**
+   * 警報しきい値の種（settings.yaml の現行値）をデバイスの
+   * プラグイン層へ書き込む。値が変わったキーだけを書き、指示層
+   * （利用者の編集）には触らない。書き込みの失敗はログに残す
+   * だけで、収集・報告は止めない（次周期に再試行される）。
+   */
+  async function seedThresholds(target, entity, settings) {
+    if (!entity || typeof client.setPluginProperty !== "function") return;
+    for (const entry of thresholdSeedDiff(entity, settings.thresholds)) {
+      try {
+        const response = await client.setPluginProperty(
+          target.deviceId,
+          entry.key,
+          entry.value,
+        );
+        if (response && !response.ok) {
+          logError(
+            `しきい値の種書き込みに失敗しました (${target.deviceName} ${entry.key}): HTTP ${response.status}`,
+          );
+        }
+      } catch (error) {
+        logError(
+          `しきい値の種書き込みに失敗しました (${target.deviceName} ${entry.key}): ${error instanceof Error ? error.message : error}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * プロジェクト指示層の表示3値（pochi.display.*）から、送信を
+   * 抑制するスペック項目名の集合を返す。デバイス→プロジェクトの
+   * 対応はデバイスエンティティの projectId で引く（targets は
+   * projectId を運ばない）。同じ周期に同じプロジェクトのデバイス
+   * が複数あっても、取得は周期内キャッシュ（projectCache:
+   * projectId -> Promise<Set|null>）で1回にまとめる。デバイスは
+   * 1つのプロジェクトにだけ属するので、収集はデバイス単位のまま
+   * プロジェクトごとに分かれる。
+   * 読み取りに失敗した周期（デバイス取得失敗で projectId が
+   * 分からない場合を含む）は、直前に読めた設定があればそれを
+   * 使い、無ければ空集合（全て送る、fail-open）。報告自体は
+   * 止めない。プロジェクト取得を持たないクライアント（テスト用
+   * の差し替え等）では指定なし（空集合）として扱う。
+   */
+  async function fetchHiddenSpecItems(target, entity, projectCache) {
+    const fallback = () =>
+      lastHiddenSpecByDevice.get(target.deviceId) ?? new Set();
+    const projectId = entity?.projectId;
+    if (
+      typeof client.fetchProject !== "function" ||
+      !Number.isInteger(projectId) ||
+      projectId <= 0
+    ) {
+      return fallback();
+    }
+    let pending = projectCache.get(projectId);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          return hiddenSpecItemNames(await client.fetchProject(projectId));
+        } catch (error) {
+          logError(
+            `プロジェクト表示設定の取得に失敗しました (project ${projectId}): ${error instanceof Error ? error.message : error}`,
+          );
+          return null;
+        }
+      })();
+      projectCache.set(projectId, pending);
+    }
+    const hidden = await pending;
+    if (hidden === null) return fallback();
+    lastHiddenSpecByDevice.set(target.deviceId, hidden);
+    return hidden;
   }
 
   /**
@@ -347,6 +471,9 @@ export function createPochi(config, deps = {}) {
         ip: target.ip,
         sshPort: target.sshPort ?? null,
         sshUser: settings.sshUser,
+        // 宣言時点の踏み台経路を保持し、コールバック取得でも
+        // 情報収集と同じ経路を通す。
+        jumpRoute: target.jumpRoute ?? null,
       })),
     );
     return properties;
@@ -388,6 +515,7 @@ export function createPochi(config, deps = {}) {
         [{ path: entry.originalPath, mode: entry.kind === "logs" ? "tail" : "full" }],
         entry.sshPort,
         entry.sshUser,
+        entry.jumpRoute ?? null,
       );
     } catch (error) {
       logError(
@@ -400,22 +528,40 @@ export function createPochi(config, deps = {}) {
     return { status: 200, content: truncateUtf8(found.content ?? "", FILE_MAX_BYTES) };
   }
 
-  async function collectInfo(target, osIcons, settings) {
+  async function collectInfo(target, osIcons, settings, projectCache) {
     // 設定で無効な項目は取得自体を省く（SSH はセクション単位で
     // 組み立てる）。
     const enabled = enabledItemNames(settings);
-    // レジストリのファイル指定は毎周期読み直す（変更は
-    // 次の周期から自然に効く）。取得に失敗した周期は null になり、
-    // その周期は file 報告を送らない。
-    const registryFiles = await fetchRegistryFiles(target);
+    // レジストリ（ファイル指定としきい値）は毎周期読み直す
+    // （変更は次の周期から自然に効く）。取得に失敗した周期は
+    // null になり、ファイル宣言は前回分を維持する。しきい値の
+    // 種書き込みは SSH の成否と無関係に行う。
+    const registry = await fetchRegistry(target);
+    if (registry) await seedThresholds(target, registry.entity, settings);
+    // スペック項目の表示3値が hidden のものは送信しない。項目
+    // オフと同じく収集自体も省く（有効集合から外すと SSH
+    // セクションが組み立てられず、結果にも入らない）。スペック
+    // のセクションはステータス項目と共有していないので、収集を
+    // 省いてもステータス側に影響しない。ステータス項目は値に
+    // よらず全て送る（ouchi 側が出し分ける）。
+    const hiddenSpec = await fetchHiddenSpecItems(
+      target,
+      registry?.entity,
+      projectCache,
+    );
+    const effectiveEnabled =
+      hiddenSpec.size === 0
+        ? enabled
+        : new Set([...enabled].filter((name) => !hiddenSpec.has(name)));
     if (sshCollect) {
       try {
         const { properties, percents } = await sshCollect(
           target.ip,
           osIcons,
-          enabled,
+          effectiveEnabled,
           target.sshPort,
           settings.sshUser,
+          target.jumpRoute ?? null,
         );
         aliveByInfo.set(target.deviceId, "SSH");
         // properties の送り先はキーで固定（稼働系は status、
@@ -423,30 +569,41 @@ export function createPochi(config, deps = {}) {
         // 紐づけ、属性の成否は影響させない。
         const { statusProperties, specProperties } = splitProperties(properties, settings);
         // 警報計算は項目が有効かどうかだけで決まる（ユーザー決定）。
-        // percents には有効な項目の値だけが入っている。深刻度は
-        // status 本体ではなく、該当キーの property に付けた
-        // alarm {level, message} が担う（ouchi 側の再設計）。
-        const alarms = alarmsForItems(percents, {
-          cpu: settings.thresholds.CPU,
-          memory: settings.thresholds.Memory,
-          disk: settings.thresholds.Disks,
-          temp: settings.thresholds.Temp,
-        });
+        // percents には有効な項目の値だけが入っている。しきい値は
+        // デバイスごとの threshold.*（指示層＞プラグイン層の種＞
+        // settings.yaml の値）で解決する。深刻度は status 本体では
+        // なく、該当キーの property に付けた alarm {level, message}
+        // が担う（ouchi 側の再設計）。
+        const thresholds = resolveThresholds(
+          registry?.entity,
+          settings.thresholds,
+        );
+        const itemThresholds = {
+          cpu: thresholds.CPU,
+          memory: thresholds.Memory,
+          swap: thresholds.Swap,
+          disk: thresholds.Disks,
+          temp: thresholds.Temp,
+        };
+        const alarms = alarmsForItems(percents, itemThresholds);
+        // Disks / Temp は range-map なので、要素ごとの警報も
+        // 同じしきい値で付ける（トップレベルは最悪値のまま）。
+        const elementAlarms = elementAlarmsForItems(percents, itemThresholds);
         // description は取れた項目だけで組み立てる（本体に必須）。
         const description = describeReport(percents);
         const report = {
           description,
-          properties: applyAlarms(statusProperties, alarms),
+          properties: applyAlarms(statusProperties, alarms, elementAlarms),
         };
         // レジストリ指定ファイルの宣言は status の properties に
         // 同梱する（警報計算には参加させない）。レジストリ取得に
-        // 失敗した周期（registryFiles が null）は前回成功時の
-        // 宣言を維持し、許可リストも前回のままにしておく。
-        if (registryFiles !== null) {
+        // 失敗した周期（registry が null）は前回成功時の宣言を
+        // 維持し、許可リストも前回のままにしておく。
+        if (registry !== null) {
           const fileProperties = prepareFileDeclarations(
             target,
             settings,
-            registryFiles,
+            registry,
           );
           lastFileDeclarations.set(target.deviceId, fileProperties);
           Object.assign(report.properties, fileProperties);
@@ -480,13 +637,19 @@ export function createPochi(config, deps = {}) {
         deviceId: target.deviceId,
         deviceName: target.deviceName,
         ip: target.ip,
+        // 踏み台経路は info 側にだけ載る。到達確認で直接 ping に
+        // 落とさない判定に使うので、reachability 側で上書きする
+        // ときも落とさない。
+        jumpRoute: target.jumpRoute ?? null,
       });
     }
     for (const target of targets.reachability) {
+      const existing = activeByDevice.get(target.deviceId);
       activeByDevice.set(target.deviceId, {
         deviceId: target.deviceId,
         deviceName: target.deviceName,
         ip: target.ip,
+        jumpRoute: existing?.jumpRoute ?? null,
       });
     }
     const activeTargets = [...activeByDevice.values()];
@@ -511,8 +674,11 @@ export function createPochi(config, deps = {}) {
     }
     // 情報取得を先に行い、成功したデバイスは到達確認で ping を省く。
     aliveByInfo = new Map();
+    // プロジェクト表示設定の取得は周期内でプロジェクトごとに
+    // 1回にまとめる（同じプロジェクトのデバイスで共有する）。
+    const projectCache = new Map();
     await runPool(targets.info, config.concurrency, (target) =>
-      collectInfo(target, osIcons, settings).catch((error) => logError(`情報取得で例外: ${error}`)),
+      collectInfo(target, osIcons, settings, projectCache).catch((error) => logError(`情報取得で例外: ${error}`)),
     );
     await runPool(activeTargets, config.concurrency, (target) =>
       checkActive(target).catch((error) => logError(`到達確認で例外: ${error}`)),
@@ -531,7 +697,7 @@ export function createPochi(config, deps = {}) {
     getSettings: () => currentSettings,
     /** 既定の設定（設定タブの「デフォルトに戻す」用）。 */
     getDefaultSettings: () => settingsDefaults,
-    /** 設定タブの項目定義（表示順・グループ・しきい値の種類・重要フラグの既定値）。 */
+    /** 設定タブの項目定義（表示順・グループ）。 */
     getSettingItems: () => SETTING_ITEMS,
     /**
      * 設定の保存（web.js の POST /settings から呼ばれる）。
@@ -540,6 +706,11 @@ export function createPochi(config, deps = {}) {
      */
     saveSettings: async (input) => {
       const normalized = validateSettingsInput(input, settingsDefaults);
+      // しきい値は設定画面では編集しない（種の元として保持する
+      // だけ）ので、保存で現在値を巻き戻さないよう、ファイルの
+      // 最新値を読み直して引き継ぐ。
+      const latest = await refreshSettings();
+      normalized.thresholds = latest.thresholds;
       await saveSettingsDep(normalized);
       currentSettings = normalized;
       log("設定を保存しました（次の収集サイクルから反映されます）");

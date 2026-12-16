@@ -300,6 +300,16 @@ export function validateDevicePayload(input: unknown): ValidationIssue[] {
       message: "管理インターフェースが不正です",
     });
   }
+  if (
+    input.jumpDeviceId !== undefined &&
+    input.jumpDeviceId !== null &&
+    !isPositiveInteger(input.jumpDeviceId)
+  ) {
+    issues.push({
+      path: "jumpDeviceId",
+      message: "踏み台デバイスが不正です",
+    });
+  }
   const deviceSortIssue = sortOrderIssue(input.sortOrder);
   if (deviceSortIssue) {
     issues.push(deviceSortIssue);
@@ -421,6 +431,10 @@ export function validateRelationPayload(input: unknown): ValidationIssue[] {
     issues.push({ path: "relationName", message: "関係名は必須です" });
   }
   issues.push(...relationLabelIssues(input));
+  const relationSortIssue = sortOrderIssue(input.sortOrder);
+  if (relationSortIssue) {
+    issues.push(relationSortIssue);
+  }
   if (Object.hasOwn(input, "properties")) {
     issues.push(...validatePropertiesPayload(input.properties));
   }

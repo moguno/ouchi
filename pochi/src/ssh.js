@@ -5,8 +5,9 @@
 import { execFile } from "node:child_process";
 import { cpuUsagePercent, cpuIowaitPercent, buildReportFromValues } from "./metrics.js";
 import { iconForOs } from "./os-icons.js";
-import { parseSshPort } from "./ouchi.js";
+import { parseSshPort, parseJumpRoute } from "./ouchi.js";
 import { FILE_MAX_BYTES, LOG_TAIL_LINES } from "./files.js";
+import { parseUpdatesSection } from "./updates.js";
 
 // 1回の SSH セッションで CPU を2回読む（差分で使用率を出す）。
 // IOWait（iowait 率）もこの全体行の内訳から同じ差分で出す。
@@ -40,6 +41,18 @@ import { FILE_MAX_BYTES, LOG_TAIL_LINES } from "./files.js";
 // fan*_input（RPM）を読む。1センサー1行で
 // 種別|チップ名|番号|ラベル|値。hwmon が無い・読めない環境では
 // 行が出ないだけで、センサーなしとして扱う。
+// 物理 NIC は /sys/class/net/<iface>/ の operstate・speed（Mbps）・
+// duplex を読む（ethtool は使わない）。対象は device リンクのある
+// インターフェースだけ（bridge・veth 等の仮想は除外。virtio 等の
+// 仮想マシン用 NIC は device を持つので対象になる）。1インターフェース
+// 1行で 名前|operstate|speed|duplex。speed / duplex は down 時や
+// Wi-Fi 等で読めない・存在しないことがあるので、読めなければ空欄に
+// して行自体は出す（部分取得）。
+// 開いているポートは /proc/net/tcp・tcp6・udp・udp6 をそのまま読む
+// （ss / netstat は使わない）。TCP は LISTEN 状態（st=0A）のみ、UDP は
+// 接続先が未指定のバインド済みソケットのみを対象にし、lo 向け
+// バインド（127.0.0.0/8、::1）は Node 側で除外する。プロセス名は
+// 他ユーザーのプロセスが見えないため付けない。
 // プロセス Top3 は /proc/<pid>/stat を1秒空けて2回読み、jiffies の
 // 差分で CPU を、2回目の読み取り時点の /proc/<pid>/status の VmRSS
 // でメモリを出す。stat は1プロセス1行でそのまま運び、
@@ -55,13 +68,29 @@ import { FILE_MAX_BYTES, LOG_TAIL_LINES } from "./files.js";
 // なので、専用の読み取りは増やさない。
 const PROCESS_STAT_LOOP =
   "for d in /proc/[0-9]*; do s=$(cat \"$d/stat\" 2>/dev/null); [ -n \"$s\" ] && printf 'S|%s\\n' \"$s\"; done";
+// パッケージアップデートチェック（src/updates.js）。対象は
+// Debian 系・RHEL 系・Arch 系のみで、/etc/os-release の
+// ID / ID_LIKE で振り分ける。更新系コマンド（apt update 等）は
+// 走らせずキャッシュだけを見る。コマンドの生出力と終了コード、
+// 再起動要否の材料、キャッシュ更新日時を運び、解釈は Node 側。
+// 失敗しても全体の終了コードを汚さないよう末尾は true で締める。
+const UPDATES_COMMAND = [
+  "echo __UPDATES__",
+  ". /etc/os-release 2>/dev/null",
+  "case \" ${ID:-} ${ID_LIKE:-} \" in *\" debian \"*|*\" ubuntu \"*) fam=debian;; *\" rhel \"*|*\" fedora \"*|*\" centos \"*) fam=rhel;; *\" arch \"*) fam=arch;; *) fam=other;; esac",
+  "echo \"family=$fam\"",
+  "if [ \"$fam\" = debian ]; then echo __UPD_LIST__; apt list --upgradable 2>/dev/null; echo \"list-exit=$?\"; echo __UPD_META__; if [ -e /var/run/reboot-required ]; then echo reboot-file=yes; else echo reboot-file=no; fi; echo \"cache=$(stat -c %Y /var/lib/apt/lists 2>/dev/null)\"",
+  "elif [ \"$fam\" = rhel ]; then echo __UPD_LIST__; dnf check-update --cacheonly -q 2>/dev/null; echo \"list-exit=$?\"; echo __UPD_SECURITY__; dnf check-update --cacheonly --security -q 2>/dev/null; echo \"security-exit=$?\"; echo __UPD_META__; if command -v needs-restarting >/dev/null 2>&1; then needs-restarting -r >/dev/null 2>&1; echo \"needs-restarting-exit=$?\"; fi; echo \"running-kernel=$(uname -r)\"; echo \"installed-kernels=$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH} ' 2>/dev/null)\"; echo \"cache=$(stat -c %Y /var/cache/dnf 2>/dev/null)\"",
+  "elif [ \"$fam\" = arch ]; then echo __UPD_LIST__; if command -v checkupdates >/dev/null 2>&1; then checkupdates 2>/dev/null; e=$?; [ \"$e\" = 2 ] && e=0; echo \"list-exit=$e\"; else pacman -Qu 2>/dev/null; echo \"list-exit=$?\"; fi; echo __UPD_META__; echo \"running-kernel=$(uname -r)\"; echo \"installed-kernels=$(ls /usr/lib/modules 2>/dev/null | tr '\\n' ' ')\"; echo \"cache=$(stat -c %Y /var/lib/pacman/sync 2>/dev/null)\"; fi",
+  "true",
+].join("; ");
 const REMOTE_SEGMENTS = [
   { items: ["CPU", "Top CPU", "IOWait"], command: "echo __STAT1__; grep '^cpu ' /proc/stat; sleep 1" },
   { items: ["CPU", "Top CPU", "IOWait"], command: "echo __STAT2__; grep '^cpu ' /proc/stat" },
   { items: ["Top CPU"], command: `echo __PROC1__; ${PROCESS_STAT_LOOP}; sleep 1` },
   { items: ["Top CPU", "Top Memory"], command: `echo __PROC2__; ${PROCESS_STAT_LOOP}` },
   { items: ["Top Memory"], command: "for d in /proc/[0-9]*; do pid=${d#/proc/}; r=$(awk '/^VmRSS:/{print $2}' \"$d/status\" 2>/dev/null); [ -n \"$r\" ] && printf 'R|%s|%s\\n' \"$pid\" \"$r\"; done" },
-  { items: ["Memory"], command: "echo __MEM__; cat /proc/meminfo" },
+  { items: ["Memory", "Swap"], command: "echo __MEM__; cat /proc/meminfo" },
   { items: ["OS"], command: "echo __OS__; cat /etc/os-release 2>/dev/null" },
   { items: ["Kernel"], command: "echo __UNAME__; uname -r" },
   { items: ["Machine"], command: "echo __MACHINE__; cat /sys/class/dmi/id/product_name 2>/dev/null" },
@@ -73,6 +102,15 @@ const REMOTE_SEGMENTS = [
   { items: ["USB"], command: "echo __USBIF__; for i in /sys/bus/usb/devices/*:*/; do dev=${i%/}; dev=${dev##*/}; dev=${dev%%:*}; printf '%s|%s|%s\\n' \"$dev\" \"$(cat \"$i/bInterfaceClass\" 2>/dev/null)\" \"$(cat \"$i/bInterfaceProtocol\" 2>/dev/null)\"; done" },
   { items: ["Storage"], command: "echo __STORAGE__; for d in /sys/block/*/; do dev=${d%/}; dev=${dev##*/}; case \"$dev\" in loop*|ram*) continue;; esac; m=$(cat \"$d/device/model\" 2>/dev/null); [ -z \"$m\" ] && m=$(cat \"$d/device/name\" 2>/dev/null); s=$(cat \"$d/size\" 2>/dev/null); t=$(cat \"$d/device/type\" 2>/dev/null); r=$(cat \"$d/queue/rotational\" 2>/dev/null); printf '%s|%s|%s|%s|%s\\n' \"$dev\" \"$m\" \"$s\" \"$t\" \"$r\"; done" },
   { items: ["Temp", "Fans"], command: "echo __HWMON__; for h in /sys/class/hwmon/hwmon*/; do name=$(cat \"$h/name\" 2>/dev/null); for f in \"$h\"temp*_input; do [ -e \"$f\" ] || continue; b=${f%_input}; printf 'temp|%s|%s|%s|%s\\n' \"$name\" \"${b##*temp}\" \"$(cat \"${b}_label\" 2>/dev/null)\" \"$(cat \"$f\" 2>/dev/null)\"; done; for f in \"$h\"fan*_input; do [ -e \"$f\" ] || continue; b=${f%_input}; printf 'fan|%s|%s|%s|%s\\n' \"$name\" \"${b##*fan}\" \"$(cat \"${b}_label\" 2>/dev/null)\" \"$(cat \"$f\" 2>/dev/null)\"; done; done" },
+  { items: ["NIC"], command: "echo __NIC__; for d in /sys/class/net/*/; do [ -e \"$d/device\" ] || continue; n=${d%/}; n=${n##*/}; printf '%s|%s|%s|%s\\n' \"$n\" \"$(cat \"$d/operstate\" 2>/dev/null)\" \"$(cat \"$d/speed\" 2>/dev/null)\" \"$(cat \"$d/duplex\" 2>/dev/null)\"; done" },
+  // tcp6 / udp6 は IPv6 無効環境に無いことがある。cat の失敗で
+  // コマンド全体の終了コードが非0になると収集失敗扱いになるので、
+  // || true で握る（読めた分だけがセクションに入る）。
+  { items: ["TCP ports"], command: "echo __TCPPORTS__; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null || true" },
+  { items: ["UDP ports"], command: "echo __UDPPORTS__; cat /proc/net/udp /proc/net/udp6 2>/dev/null || true" },
+  // Package updates（件数・セキュリティ件数・再起動要否・
+  // キャッシュ鮮度）は1セクションで材料を取る。
+  { items: ["Package updates"], command: UPDATES_COMMAND },
   { items: ["Disks"], command: "echo __DF__; df -PT -B1" },
 ];
 
@@ -109,13 +147,18 @@ export function parseCpuLine(line) {
   return { total: values.reduce((a, b) => a + b, 0), idle: values[3], iowait: values[4] };
 }
 
-/** /proc/meminfo から MemTotal / MemAvailable（バイト）を取る。 */
+/** /proc/meminfo から MemTotal / MemAvailable / SwapTotal / SwapFree（バイト）を取る。 */
 export function parseMeminfo(text) {
   const read = (name) => {
     const match = new RegExp(`^${name}:\\s+(\\d+)\\s*kB`, "m").exec(text ?? "");
     return match ? Number(match[1]) * 1024 : undefined;
   };
-  return { memTotalBytes: read("MemTotal"), memAvailableBytes: read("MemAvailable") };
+  return {
+    memTotalBytes: read("MemTotal"),
+    memAvailableBytes: read("MemAvailable"),
+    swapTotalBytes: read("SwapTotal"),
+    swapFreeBytes: read("SwapFree"),
+  };
 }
 
 // カーネルスレッドを示す stat の flags ビット（PF_KTHREAD）。
@@ -626,6 +669,90 @@ export function parseHwmon(text) {
   return { temps, fans };
 }
 
+/**
+ * __NIC__ セクション（1行 = 名前|operstate|speed|duplex）から
+ * 物理 NIC のリスト [{name, operstate, speedMbps?, duplex?}] を作る。
+ * 物理かどうかの判定（device リンクの有無）はリモート側で済ませて
+ * ある。speed は正の整数（Mbps）のときだけ speedMbps に入れ、
+ * -1（不明）・0・空欄・数値でない値は「不明」として省く。duplex は
+ * full / half のときだけ入れ、unknown 等は省く。operstate が空欄
+ * （読めなかった）の行は unknown として残す。名前の無い行と同名の
+ * 重複行は読み捨てる（先着を残す）。
+ */
+export function parseNetworkInterfaces(text) {
+  const nics = [];
+  const seen = new Set();
+  for (const line of (text ?? "").split("\n")) {
+    const [name, operstate, speedText, duplex] = line
+      .split("|")
+      .map((part) => (part ?? "").trim());
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const entry = { name, operstate: operstate.toLowerCase() || "unknown" };
+    const speed = Number(speedText);
+    if (speedText !== "" && Number.isInteger(speed) && speed > 0) {
+      entry.speedMbps = speed;
+    }
+    const duplexValue = (duplex ?? "").toLowerCase();
+    if (duplexValue === "full" || duplexValue === "half") {
+      entry.duplex = duplexValue;
+    }
+    nics.push(entry);
+  }
+  return nics;
+}
+
+/**
+ * /proc/net/{tcp,tcp6,udp,udp6} のローカルアドレス（16進）が
+ * lo 向けバインドかどうか。IPv4（8桁）はリトルエンディアン表記
+ * なので、末尾2桁が第1オクテットで、127.0.0.0/8 は "7F"。
+ * IPv6（32桁）は ::1 と、IPv4 写像の 127.0.0.0/8
+ * （::ffff:127.x.x.x）を見る。0.0.0.0 / ::（全アドレス）は
+ * lo 向けではないので対象に残す。
+ */
+function isLoopbackAddress(addressHex) {
+  const address = (addressHex ?? "").toUpperCase();
+  if (address.length === 8) return address.endsWith("7F");
+  if (address.length === 32) {
+    if (address === "00000000000000000000000001000000") return true;
+    return (
+      address.startsWith("0000000000000000FFFF0000") && address.endsWith("7F")
+    );
+  }
+  return false;
+}
+
+/**
+ * __TCPPORTS__ / __UDPPORTS__ セクション（/proc/net/tcp と tcp6、
+ * または udp と udp6 を連結したテキスト）から、開いているポート
+ * 番号の昇順配列を作る。protocol は "tcp" か "udp"。
+ * 行の形式は「sl local_address rem_address st ...」で、アドレスは
+ * 「16進アドレス:16進ポート」。ヘッダ行と解釈できない行は読み捨てる。
+ * - TCP: LISTEN 状態（st=0A）のみ
+ * - UDP: 接続先ポートが未指定（0000）のバインド済みソケットのみ
+ *   （connect 済みのクライアントソケットは接続先が入るので外れる）
+ * lo 向けバインドは除外し、IPv4/IPv6 や複数アドレスで同じポートが
+ * 重なっても1つにまとめる。ポート0は対象外。
+ */
+export function parseListeningPorts(text, protocol) {
+  const ports = new Set();
+  for (const line of (text ?? "").split("\n")) {
+    const parts = line.trim().split(/\s+/);
+    if (parts.length < 4) continue;
+    const local = /^([0-9A-Fa-f]+):([0-9A-Fa-f]{4})$/.exec(parts[1] ?? "");
+    const remote = /^[0-9A-Fa-f]+:([0-9A-Fa-f]{4})$/.exec(parts[2] ?? "");
+    if (!local || !remote) continue;
+    const state = (parts[3] ?? "").toUpperCase();
+    if (protocol === "tcp" && state !== "0A") continue;
+    if (protocol === "udp" && parseInt(remote[1], 16) !== 0) continue;
+    const port = parseInt(local[2], 16);
+    if (port <= 0 || port > 65535) continue;
+    if (isLoopbackAddress(local[1])) continue;
+    ports.add(port);
+  }
+  return [...ports].sort((a, b) => a - b);
+}
+
 // DMI の product_name にベンダが残すプレースホルダ定型値。これらは
 // 機種名ではないので報告しない。判定は値全体との完全一致（大小文字は
 // 不問）のみで、部分一致で実名を落とすことはしない。
@@ -694,6 +821,10 @@ const SECTION_MARKERS = {
   __USBIF__: "usbif",
   __STORAGE__: "storage",
   __HWMON__: "hwmon",
+  __NIC__: "nic",
+  __TCPPORTS__: "tcpports",
+  __UDPPORTS__: "udpports",
+  __UPDATES__: "updates",
   __DF__: "df",
 };
 
@@ -701,12 +832,12 @@ const SECTION_MARKERS = {
  * SSH 実行結果のテキスト全体を {properties, percents} へ変換する。
  * osIcons は OS の ID → アイコン識別子の対応表（無くても動く）。
  * enabled（項目名の Set）が与えられた場合、無効な項目は結果に
- * 含めない。解釈不能の判定は「どのセクションにも中身が無い」
- * こととする（項目を無効化するとセクション自体を要求しないため、
- * 個別の指標の有無では判定できない）。
+ * 含めない。解釈不能の判定は「どのセクションにも
+ * 中身が無い」こととする（項目を無効化するとセクション自体を
+ * 要求しないため、個別の指標の有無では判定できない）。
  */
 export function buildSshReport(text, osIcons, enabled = null) {
-  const sections = { stat1: "", stat2: "", proc1: "", proc2: "", mem: "", os: "", uname: "", machine: "", hostname: "", fqdn: "", cpuinfo: "", nproc: "", dtmodel: "", usb: "", usbif: "", storage: "", hwmon: "", df: "" };
+  const sections = { stat1: "", stat2: "", proc1: "", proc2: "", mem: "", os: "", uname: "", machine: "", hostname: "", fqdn: "", cpuinfo: "", nproc: "", dtmodel: "", usb: "", usbif: "", storage: "", hwmon: "", nic: "", tcpports: "", udpports: "", updates: "", df: "" };
   let current = null;
   for (const line of (text ?? "").split("\n")) {
     if (Object.hasOwn(SECTION_MARKERS, line)) current = SECTION_MARKERS[line];
@@ -717,7 +848,8 @@ export function buildSshReport(text, osIcons, enabled = null) {
   const cpuUsage = cpuUsagePercent(snap1, snap2);
   // IOWait は CPU と同じ2回読みの差分・同じ区間から出す。
   const iowait = cpuIowaitPercent(snap1, snap2);
-  const { memTotalBytes, memAvailableBytes } = parseMeminfo(sections.mem);
+  const { memTotalBytes, memAvailableBytes, swapTotalBytes, swapFreeBytes } =
+    parseMeminfo(sections.mem);
   const disks = parseDf(sections.df);
   if (!Object.values(sections).some((section) => section.trim())) {
     throw new Error("SSH の出力を解釈できませんでした");
@@ -735,6 +867,12 @@ export function buildSshReport(text, osIcons, enabled = null) {
   const usb = parseUsbDevices(sections.usb, parseUsbInterfaces(sections.usbif));
   const storage = parseStorageDevices(sections.storage);
   const { temps, fans } = parseHwmon(sections.hwmon);
+  const nics = parseNetworkInterfaces(sections.nic);
+  const tcpPorts = parseListeningPorts(sections.tcpports, "tcp");
+  const udpPorts = parseListeningPorts(sections.udpports, "udp");
+  // パッケージ更新は対象ディストリ（Debian 系・RHEL 系・Arch 系）
+  // だけ。非対応・取得失敗は null で項目ごと省かれる。
+  const updates = parseUpdatesSection(sections.updates);
   // プロセス Top3 は SSH 経路のみ。全体 jiffies の差分は /proc/stat
   // の2回読み（CPU 本体と共用）から取る。
   const totalDelta = snap1 && snap2 ? snap2.total - snap1.total : null;
@@ -749,9 +887,15 @@ export function buildSshReport(text, osIcons, enabled = null) {
       iowait,
       memTotalBytes,
       memAvailableBytes,
+      swapTotalBytes,
+      swapFreeBytes,
       disks,
       temps,
       fans,
+      nics,
+      tcpPorts,
+      udpPorts,
+      updates,
       topCpu,
       topMemory,
       os: prettyName ? { name: prettyName, icon: iconForOs(osIcons, id) } : undefined,
@@ -769,8 +913,28 @@ export function buildSshReport(text, osIcons, enabled = null) {
   );
 }
 
-/** ssh の共通引数（鍵・接続先・ポート）を組み立てる。command は呼び出し側が末尾へ足す。 */
-function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, timeoutMs = 15000 }) {
+/**
+ * 踏み台経路（jumpRoute、接続順の配列）を ssh の -J 引数値
+ * （"user@ip:port,..."）にする。監視ユーザーと鍵は経路全体で
+ * 共通（-i の鍵は踏み台への認証にも使われる）。ポート未指定の
+ * ホップは既定の22を明示する。IPv6 アドレスは角括弧で囲む。
+ * 経路が無い・不正（parseJumpRoute が null）なら null を返し、
+ * 直接接続に倒す。
+ */
+export function buildJumpSpec(jumpRoute, user = "ouchi") {
+  const hops = parseJumpRoute(jumpRoute);
+  if (!hops) return null;
+  return hops
+    .map((hop) => {
+      const host =
+        hop.ip.includes(":") && !hop.ip.startsWith("[") ? `[${hop.ip}]` : hop.ip;
+      return `${user}@${host}:${hop.sshPort ?? 22}`;
+    })
+    .join(",");
+}
+
+/** ssh の共通引数（鍵・接続先・ポート・踏み台経路）を組み立てる。command は呼び出し側が末尾へ足す。 */
+function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000 }) {
   const args = [
     "-i", keyPath,
     "-o", "BatchMode=yes",
@@ -778,6 +942,8 @@ function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null
     "-o", `ConnectTimeout=${Math.max(1, Math.ceil(timeoutMs / 1000))}`,
   ];
   if (knownHostsPath) args.push("-o", `UserKnownHostsFile=${knownHostsPath}`);
+  const jumpSpec = buildJumpSpec(jumpRoute, user);
+  if (jumpSpec) args.push("-J", jumpSpec);
   const sshPort = parseSshPort(port);
   if (sshPort !== null) args.push("-p", String(sshPort));
   args.push(`${user}@${ip}`);
@@ -791,9 +957,12 @@ function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null
  * 要求する（無効な項目は取得自体を省く）。
  * port（targets の info.sshPort 由来）を与えると -p で接続する。
  * 未指定・不正値なら -p を付けず、ssh の既定（22）に任せる。
+ * jumpRoute（targets の info.jumpRoute 由来、接続順の配列）が
+ * あれば ProxyJump（-J）で多段接続する。不正な形は無視して
+ * 直接接続に倒す。
  */
-export function collectViaSsh(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, timeoutMs = 15000, exec = execFile, osIcons, enabled = null } = {}) {
-  const args = buildSshArgs(ip, { keyPath, knownHostsPath, user, port, timeoutMs });
+export function collectViaSsh(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000, exec = execFile, osIcons, enabled = null } = {}) {
+  const args = buildSshArgs(ip, { keyPath, knownHostsPath, user, port, jumpRoute, timeoutMs });
   args.push(buildRemoteCommand(enabled));
   return new Promise((resolve, reject) => {
     exec("ssh", args, { timeout: timeoutMs + 5000 }, (error, stdout, stderr) => {
@@ -910,12 +1079,13 @@ export function parseFileOutput(text, requests) {
  * ssh で対象に接続し、指定ファイルを取得する。戻り値は
  * parseFileOutput と同じ [{path, mode, content(Buffer)}]（取得順）。
  * 接続自体の失敗は例外。個別のファイルが読めないことは例外にせず、
- * そのファイルが結果から落ちるだけにする。
+ * そのファイルが結果から落ちるだけにする。jumpRoute があれば
+ * 情報収集と同じく ProxyJump で多段接続する。
  */
-export function collectFilesViaSsh(ip, requests, { keyPath, knownHostsPath, user = "ouchi", port = null, timeoutMs = 15000, exec = execFile } = {}) {
+export function collectFilesViaSsh(ip, requests, { keyPath, knownHostsPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000, exec = execFile } = {}) {
   const normalized = normalizeFileRequests(requests);
   if (normalized.length === 0) return Promise.resolve([]);
-  const args = buildSshArgs(ip, { keyPath, knownHostsPath, user, port, timeoutMs });
+  const args = buildSshArgs(ip, { keyPath, knownHostsPath, user, port, jumpRoute, timeoutMs });
   args.push(buildFileCommand(normalized));
   // base64 は元の約1.4倍。1リクエスト 2MB 分の受け皿を用意する。
   const maxBuffer = Math.max(2 * 1024 * 1024, normalized.length * 2 * 1024 * 1024);

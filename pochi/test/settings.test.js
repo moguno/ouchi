@@ -16,7 +16,7 @@ import {
   saveSettings,
 } from "../src/settings.js";
 
-test("defaultSettings: 全項目オン、グループは固定、重要フラグは CPU / Memory / Disks / Temp がオン", () => {
+test("defaultSettings: 全項目オン、グループは固定、項目は送るかどうかだけを持つ", () => {
   const settings = defaultSettings({
     percent: { warn: 80, err: 90 },
     temp: { warn: 70, err: 80 },
@@ -25,41 +25,47 @@ test("defaultSettings: 全項目オン、グループは固定、重要フラグ
   for (const item of Object.values(settings.items)) {
     assert.equal(item.enabled, true);
   }
-  // ステータス項目は重要フラグを持つ（既定は主要4項目だけオン）
-  assert.deepEqual(settings.items.CPU, { enabled: true, important: true });
-  assert.deepEqual(settings.items.Memory, { enabled: true, important: true });
-  assert.deepEqual(settings.items.Disks, { enabled: true, important: true });
-  assert.deepEqual(settings.items.Temp, { enabled: true, important: true });
-  assert.deepEqual(settings.items.Fans, { enabled: true, important: false });
-  assert.deepEqual(settings.items.IOWait, { enabled: true, important: false });
-  assert.deepEqual(settings.items["Top CPU"], { enabled: true, important: false });
-  assert.deepEqual(settings.items["Top Memory"], { enabled: true, important: false });
+  // 項目は送るかどうかだけ（表示としきい値は ouchi 側へ移行済み）
+  assert.deepEqual(settings.items.CPU, { enabled: true });
+  assert.deepEqual(settings.items.Fans, { enabled: true });
+  assert.deepEqual(settings.items.NIC, { enabled: true });
+  assert.equal(settings.thresholds.NIC, undefined);
   assert.equal(settings.thresholds.IOWait, undefined);
   assert.equal(settings.thresholds["Top CPU"], undefined);
   assert.equal(settings.thresholds["Top Memory"], undefined);
-  // スペック項目は重要フラグを持たない（Machine / Hostname もスペック）
+  assert.deepEqual(settings.items["TCP ports"], { enabled: true });
+  assert.deepEqual(settings.items["UDP ports"], { enabled: true });
+  assert.equal(settings.thresholds["TCP ports"], undefined);
+  assert.equal(settings.thresholds["UDP ports"], undefined);
+  // スペック項目も同じ形（Machine / Hostname もスペック）
   assert.deepEqual(settings.items.OS, { enabled: true });
   assert.deepEqual(settings.items.Storage, { enabled: true });
   assert.deepEqual(settings.items.Machine, { enabled: true });
   assert.deepEqual(settings.items.Hostname, { enabled: true });
   assert.deepEqual(settings.thresholds.CPU, { warn: 80, err: 90 });
   assert.deepEqual(settings.thresholds.Memory, { warn: 80, err: 90 });
+  assert.deepEqual(settings.thresholds.Swap, { warn: 80, err: 90 });
   assert.deepEqual(settings.thresholds.Disks, { warn: 80, err: 90 });
   assert.deepEqual(settings.thresholds.Temp, { warn: 70, err: 80 });
   assert.equal(settings.thresholds.Fans, undefined);
 });
 
-test("SETTING_ITEMS: グループはステータス8項目・スペック10項目で、Machine / Hostname はスペック", () => {
+test("SETTING_ITEMS: グループはステータス13項目・スペック10項目で、Machine / Hostname はスペック", () => {
   const byGroup = (group) => SETTING_ITEMS.filter((item) => item.group === group).map((i) => i.name);
   assert.deepEqual(byGroup("status"), [
     "CPU",
     "Memory",
+    "Swap",
     "Disks",
     "Temp",
     "Fans",
+    "NIC",
     "IOWait",
     "Top CPU",
     "Top Memory",
+    "TCP ports",
+    "UDP ports",
+    "Package updates",
   ]);
   assert.deepEqual(byGroup("spec"), [
     "OS",
@@ -113,20 +119,21 @@ test("serializeSettings → parseSettingsYaml で往復する", () => {
   const settings = defaultSettings();
   settings.sshUser = "monitor";
   settings.items.CPU.enabled = false;
-  settings.items.CPU.important = false;
-  settings.items.Fans.important = true;
   settings.items.Hostname.enabled = false;
   settings.thresholds.Temp = { warn: 80, err: 90 };
   const parsed = parseSettingsYaml(serializeSettings(settings), defaults);
   assert.deepEqual(parsed, settings);
 });
 
-test("serializeSettings: 新形式の行で書く（ステータスは important|normal、スペックは on/off のみ）", () => {
+test("serializeSettings: 項目は on/off、警報項目だけしきい値を併記する", () => {
   const text = serializeSettings(defaultSettings());
-  assert.match(text, /^CPU: on, important, 85, 95$/m);
-  assert.match(text, /^Temp: on, important, 85, 95$/m);
-  assert.match(text, /^Fans: on, normal$/m);
-  assert.match(text, /^IOWait: on, normal$/m);
+  assert.match(text, /^CPU: on, 85, 95$/m);
+  assert.match(text, /^Temp: on, 85, 95$/m);
+  assert.match(text, /^Fans: on$/m);
+  assert.match(text, /^NIC: on$/m);
+  assert.match(text, /^IOWait: on$/m);
+  assert.match(text, /^TCP ports: on$/m);
+  assert.match(text, /^UDP ports: on$/m);
   assert.match(text, /^OS: on$/m);
   assert.match(text, /^Machine: on$/m);
   assert.match(text, /^Hostname: on$/m);
@@ -149,14 +156,14 @@ test("parseSettingsYaml: 旧形式（カテゴリー付き）を吸収する。�
   assert.deepEqual(parsed.thresholds.CPU, { warn: 80, err: 90 });
   assert.deepEqual(parsed.thresholds.Temp, { warn: 70, err: 80 });
   assert.equal(parsed.items.Fans.enabled, false);
-  // カテゴリーは捨てられる: Hostname は status と書かれていても
-  // スペック項目の形（重要フラグなし）になり、Machine も同様
+  // カテゴリーは捨てられる
   assert.deepEqual(parsed.items.Hostname, { enabled: false });
   assert.deepEqual(parsed.items.Machine, { enabled: true });
-  // 重要フラグは書かれていないので項目の既定値で補われる
-  assert.equal(parsed.items.CPU.important, true);
-  assert.equal(parsed.items.Temp.important, true);
-  assert.equal(parsed.items.Fans.important, false);
+  // NIC 行の無い旧ファイルでも、NIC は既定（送る）で補われる
+  assert.deepEqual(parsed.items.NIC, { enabled: true });
+  // ポート行の無い旧ファイルでも、既定（送る）で補われる
+  assert.deepEqual(parsed.items["TCP ports"], { enabled: true });
+  assert.deepEqual(parsed.items["UDP ports"], { enabled: true });
 });
 
 test("parseSettingsYaml: sshUser 行が無ければ既定の sshUser を保ち、不正な行は例外にする", () => {
@@ -170,18 +177,34 @@ test("parseSettingsYaml: sshUser 行が無ければ既定の sshUser を保ち�
   assert.throws(() => parseSettingsYaml("sshUser: a\nsshUser: b\n", defaults), /重複/);
 });
 
-test("parseSettingsYaml: 書かれていない項目は既定値で補う", () => {
+test("parseSettingsYaml: 書かれていない項目は既定値で補い、旧 important トークンは読み捨てる", () => {
   const defaults = defaultSettings();
-  const parsed = parseSettingsYaml("CPU: off, normal\n", defaults);
-  assert.deepEqual(parsed.items.CPU, { enabled: false, important: false });
+  const parsed = parseSettingsYaml("CPU: off, normal, 80, 90\nFans: on, important\n", defaults);
+  assert.deepEqual(parsed.items.CPU, { enabled: false });
+  assert.deepEqual(parsed.items.Fans, { enabled: true });
   assert.equal(parsed.items.Memory.enabled, true);
-  assert.deepEqual(parsed.thresholds.CPU, { warn: 85, err: 95 });
+  // しきい値は種として読み取られる
+  assert.deepEqual(parsed.thresholds.CPU, { warn: 80, err: 90 });
+});
+
+test("parseSettingsYaml: 廃止した Updates / Reboot / Package cache は読み捨てる", () => {
+  const defaults = defaultSettings();
+  const parsed = parseSettingsYaml(
+    "Updates: off\nReboot: off\nPackage cache: off\nCPU: off\n",
+    defaults,
+  );
+  // 統合先の Package updates は既定（オン）のまま
+  assert.deepEqual(parsed.items["Package updates"], { enabled: true });
+  assert.equal(parsed.items.Updates, undefined);
+  assert.equal(parsed.items.Reboot, undefined);
+  assert.equal(parsed.items["Package cache"], undefined);
+  assert.deepEqual(parsed.items.CPU, { enabled: false });
 });
 
 test("parseSettingsYaml: しきい値の無い行は既定のしきい値を保つ", () => {
   const defaults = defaultSettings({ percent: { warn: 80, err: 90 } });
   const parsed = parseSettingsYaml("CPU: on, important\n", defaults);
-  assert.equal(parsed.items.CPU.important, true);
+  assert.deepEqual(parsed.items.CPU, { enabled: true });
   assert.deepEqual(parsed.thresholds.CPU, { warn: 80, err: 90 });
 });
 
@@ -193,8 +216,6 @@ test("parseSettingsYaml: 解釈できない内容は例外にする", () => {
   assert.throws(() => parseSettingsYaml("CPU: on\nCPU: off\n", defaults), /重複/);
   assert.throws(() => parseSettingsYaml("Fans: on, normal, 1, 2\n", defaults), /書式/);
   assert.throws(() => parseSettingsYaml("CPU: maybe, important\n", defaults), /有効\/無効/);
-  // スペック項目に重要フラグは書けない
-  assert.throws(() => parseSettingsYaml("OS: on, important\n", defaults), /書式/);
 });
 
 test("validateThreshold: 範囲と大小関係を見る", () => {
@@ -205,7 +226,7 @@ test("validateThreshold: 範囲と大小関係を見る", () => {
   assert.deepEqual(validateThreshold("temp", -10, 100), { warn: -10, err: 100 });
 });
 
-test("validateSettingsInput: 正しい入力を正規化し、欠けた項目は既定値で補う", () => {
+test("validateSettingsInput: 正しい入力を正規化し、欠けた項目は既定値で補う。important / thresholds は読み捨てる", () => {
   const defaults = defaultSettings();
   const settings = validateSettingsInput(
     {
@@ -214,11 +235,12 @@ test("validateSettingsInput: 正しい入力を正規化し、欠けた項目は
     },
     defaults,
   );
-  assert.deepEqual(settings.items.CPU, { enabled: false, important: false });
-  assert.deepEqual(settings.items.Fans, { enabled: true, important: true });
-  assert.deepEqual(settings.items.Memory, { enabled: true, important: true });
+  assert.deepEqual(settings.items.CPU, { enabled: false });
+  assert.deepEqual(settings.items.Fans, { enabled: true });
+  assert.deepEqual(settings.items.Memory, { enabled: true });
   assert.deepEqual(settings.items.Hostname, { enabled: true });
-  assert.deepEqual(settings.thresholds.Temp, { warn: 80, err: 90 });
+  // しきい値は入力では変わらない（現在値の保持は呼び出し側）
+  assert.deepEqual(settings.thresholds.Temp, { warn: 85, err: 95 });
   assert.deepEqual(settings.thresholds.CPU, { warn: 85, err: 95 });
 });
 
@@ -226,30 +248,9 @@ test("validateSettingsInput: 不正な入力は例外にする", () => {
   const defaults = defaultSettings();
   assert.throws(() => validateSettingsInput(null, defaults), /形式/);
   assert.throws(() => validateSettingsInput({ items: { Nope: { enabled: true } } }, defaults), /未知の項目/);
-  // スペック項目への重要フラグは弾く
-  assert.throws(
-    () => validateSettingsInput({ items: { OS: { important: true } } }, defaults),
-    /重要フラグはありません/,
-  );
-  assert.throws(
-    () => validateSettingsInput({ items: { CPU: { important: "yes" } } }, defaults),
-    /真偽値/,
-  );
   assert.throws(
     () => validateSettingsInput({ items: { CPU: { enabled: "yes" } } }, defaults),
     /真偽値/,
-  );
-  assert.throws(
-    () => validateSettingsInput({ thresholds: { CPU: { warn: 95, err: 85 } } }, defaults),
-    /warning < err/,
-  );
-  assert.throws(
-    () => validateSettingsInput({ thresholds: { CPU: { warn: 0, err: 101 } } }, defaults),
-    /範囲/,
-  );
-  assert.throws(
-    () => validateSettingsInput({ thresholds: { Fans: { warn: 1, err: 2 } } }, defaults),
-    /しきい値はありません/,
   );
 });
 
@@ -292,8 +293,6 @@ test("saveSettings → loadSettings で往復する", async () => {
   const settings = defaultSettings();
   settings.sshUser = "monitor";
   settings.items.Disks.enabled = false;
-  settings.items.Disks.important = false;
-  settings.items.Fans.important = true;
   settings.thresholds.Disks = { warn: 70, err: 80 };
   await saveSettings(dir, settings);
   const loaded = await loadSettings(dir, defaults);
@@ -320,7 +319,7 @@ test("loadSettings: 旧形式のファイルも新形式へ吸収して読める
   assert.equal(source, "file");
   assert.equal(error, null);
   assert.equal(settings.sshUser, "monitor");
-  assert.deepEqual(settings.items.CPU, { enabled: false, important: true });
+  assert.deepEqual(settings.items.CPU, { enabled: false });
   assert.deepEqual(settings.thresholds.CPU, { warn: 80, err: 90 });
   assert.deepEqual(settings.items.Machine, { enabled: false });
   assert.deepEqual(settings.items.Hostname, { enabled: true });

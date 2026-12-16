@@ -182,6 +182,7 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
         device.managementInterfaceId !== undefined
           ? String(device.managementInterfaceId)
           : null,
+      jumpDeviceId: device.jumpDeviceId ?? null,
     }))),
     interfaces: interfacesFrom(data.devices),
     relationNames: sortRelationNamesForDisplay(data.relationNames.map((relationName) => ({
@@ -218,6 +219,7 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       fromLabel: relation.fromLabel,
       toLabel: relation.toLabel,
       properties: relation.properties,
+      sortOrder: relation.sortOrder,
       pluginProperties: relation.pluginProperties ?? {},
       instructionProperties: relation.instructionProperties ?? {},
       color: relation.color,

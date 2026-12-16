@@ -2,10 +2,12 @@
 // settings.yaml に保存する（鍵ペア・os-icons.yaml と同じ置き場）。
 // pochi が永続化する数少ないものの一つ。
 // - 送信項目: 行き先で固定の2グループ（ステータス / スペック）に
-//   分かれ、項目ごとに「送るかどうか」を選べる。ステータス項目は
-//   「重要フラグ」（status 報告の property に付ける important）も
-//   選べる。しきい値のある項目（CPU / Memory / Disks / Temp）は
-//   warning / err も持つ。
+//   分かれ、項目ごとに「送るかどうか」だけを選べる。表示の出し
+//   分け（重要／通常／なし）は ouchi のプロジェクト設定
+//   （display.* プロパティ）、警報しきい値はデバイスごとの
+//   threshold.* プロパティへ移行した（2026-12-13、
+//   src/properties.js）。しきい値の現行値は種書き込みの元として
+//   ここに保持し続ける（設定画面では編集しない）。
 // - 全体設定: SSH の接続ユーザー名（sshUser）。項目とは別枠で持ち、
 //   既定値は環境変数 POCHI_SSH_USER（無ければ ouchi）。
 // - しきい値による警報計算はグループと独立（ユーザー決定）:
@@ -13,13 +15,14 @@
 // - ファイルが無い場合は既定値で動き、ファイルは保存時に初めて
 //   書く。パース失敗時は既定値に倒す（os-icons.yaml と同じ流儀）。
 // - 読み込みは毎周期行うので、保存は次周期から反映される。
-// - 旧形式（カテゴリー付き）で書かれたファイルも読み込める:
-//   カテゴリーは捨て、identity 項目はスペックグループへ寄せ、
-//   重要フラグは項目の既定値で補う（2026-12-10 の形式変更時の吸収）。
+// - 旧形式で書かれたファイルも読み込める: カテゴリーと
+//   important|normal は捨て、identity 項目はスペックグループへ
+//   寄せ、しきい値は種として読み取る。
 // 形式は npm 依存ゼロの範囲で自前パースできる単純な行形式に限定する:
 //   sshUser: ユーザー名
-//   ステータス項目: 項目名: on/off, important|normal[, warning, err]
-//   スペック項目: 項目名: on/off
+//   項目: 項目名: on/off[, warning, err]（しきい値は警報項目のみ）
+// 旧形式の important|normal トークンとカテゴリーは読み捨てて吸収
+// する（しきい値は種として読み取る）。
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -31,6 +34,11 @@ export const SETTING_GROUPS = ["status", "spec"];
 // 旧形式（2026-12-10 の形式変更前）のカテゴリー値。読み込み時に
 // 吸収するためだけに残す（カテゴリー自体は捨てる）。
 const LEGACY_CATEGORY_TOKENS = new Set(["status", "spec", "identity"]);
+
+// 廃止した項目名。settings.yaml に残っていても読み捨てて吸収する
+// （2026-12-14 に Updates / Reboot / Package cache を
+// Package updates 1項目へ統合した）。
+const LEGACY_ITEM_NAMES = new Set(["Updates", "Reboot", "Package cache"]);
 
 /** settings.yaml で SSH ユーザー名を書くキー（項目とは別枠の全体設定）。 */
 export const SSH_USER_KEY = "sshUser";
@@ -73,17 +81,23 @@ function sanitizeSshUser(value) {
  * "spec" = PUT /api/devices/:id/spec）で固定。
  * threshold はしきい値の種類（"percent" = 使用率 %、"temp" = 温度 ℃、
  * null = しきい値なし）。defaultImportant はステータス項目の
- * 重要フラグの既定値（スペック項目は持たない）。
+ * 表示既定（display.* のスキーマ default と、移行期間中に送る
+ * important フラグの元。スペック項目は持たない）。
  */
 export const SETTING_ITEMS = [
   { name: "CPU", group: "status", threshold: "percent", defaultImportant: true },
   { name: "Memory", group: "status", threshold: "percent", defaultImportant: true },
+  { name: "Swap", group: "status", threshold: "percent", defaultImportant: false },
   { name: "Disks", group: "status", threshold: "percent", defaultImportant: true },
   { name: "Temp", group: "status", threshold: "temp", defaultImportant: true },
   { name: "Fans", group: "status", threshold: null, defaultImportant: false },
+  { name: "NIC", group: "status", threshold: null, defaultImportant: false },
   { name: "IOWait", group: "status", threshold: null, defaultImportant: false },
   { name: "Top CPU", group: "status", threshold: null, defaultImportant: false },
   { name: "Top Memory", group: "status", threshold: null, defaultImportant: false },
+  { name: "TCP ports", group: "status", threshold: null, defaultImportant: false },
+  { name: "UDP ports", group: "status", threshold: null, defaultImportant: false },
+  { name: "Package updates", group: "status", threshold: null, defaultImportant: false },
   { name: "OS", group: "spec", threshold: null },
   { name: "Kernel", group: "spec", threshold: null },
   { name: "CPU model", group: "spec", threshold: null },
@@ -141,8 +155,7 @@ function sanitizeThreshold(kind, value) {
 }
 
 /**
- * 既定の設定を作る。全項目オン、重要フラグは項目の既定どおり
- * （CPU / Memory / Disks / Temp がオン）、しきい値は環境変数由来の
+ * 既定の設定を作る。全項目オン、しきい値（種の元）は環境変数由来の
  * 値（percent = POCHI_WARN_PERCENT / POCHI_ERR_PERCENT、temp =
  * POCHI_WARN_TEMP_C / POCHI_ERR_TEMP_C）、SSH ユーザー名も環境変数
  * 由来の値（POCHI_SSH_USER。呼び出し側が envDefaults として渡す）。
@@ -154,10 +167,7 @@ export function defaultSettings(envDefaults = {}) {
   const items = {};
   const thresholds = {};
   for (const definition of SETTING_ITEMS) {
-    items[definition.name] =
-      definition.group === "status"
-        ? { enabled: true, important: definition.defaultImportant }
-        : { enabled: true };
+    items[definition.name] = { enabled: true };
     if (definition.threshold) {
       thresholds[definition.name] = {
         ...(definition.threshold === "temp" ? temp : percent),
@@ -182,11 +192,11 @@ export function serializeSettings(settings) {
   const lines = [
     "# pochi の設定",
     "# sshUser: SSH 接続に使うユーザー名",
-    "# ステータス項目の書式: 項目名: on/off, important|normal[, warning, err]",
-    "# スペック項目の書式: 項目名: on/off",
-    "# important はステータスカードに表示する項目につける重要フラグ。",
-    "# warning / err はしきい値のある項目（CPU / Memory / Disks / Temp）",
-    "# だけが持ちます。このファイルは設定画面から保存されます。",
+    "# 項目の書式: 項目名: on/off[, warning, err]",
+    "# warning / err は警報しきい値のある項目（CPU / Memory / Swap /",
+    "# Disks / Temp）だけが持ち、各デバイスの threshold.* プロパティへ種として",
+    "# 書き込む元の値です（表示の出し分けとデバイスごとのしきい値は",
+    "# ouchi 側で設定します）。このファイルは設定画面から保存されます。",
     "# 手で編集した場合は、解釈できないと既定値で動作します",
     "# （警告がログに出ます）。",
     "",
@@ -196,9 +206,6 @@ export function serializeSettings(settings) {
   for (const definition of SETTING_ITEMS) {
     const item = settings.items[definition.name];
     const parts = [item.enabled ? "on" : "off"];
-    if (definition.group === "status") {
-      parts.push(item.important ? "important" : "normal");
-    }
     if (definition.threshold) {
       const threshold = settings.thresholds[definition.name];
       parts.push(String(threshold.warn), String(threshold.err));
@@ -212,8 +219,8 @@ export function serializeSettings(settings) {
  * settings.yaml の内容を解釈する。ファイルに無い項目は既定値で
  * 補い、書かれた項目は厳密に検証する（解釈できない行・未知の項目・
  * 不正な値があれば例外）。
- * 旧形式（2番目のトークンがカテゴリー）の行も吸収する:
- * カテゴリーは捨て、重要フラグは項目の既定値のままにする。
+ * 旧形式の行も吸収する: カテゴリーと important|normal トークンは
+ * 読み捨て、しきい値は種として読み取る。
  */
 export function parseSettingsYaml(text, defaults) {
   const settings = cloneSettings(defaults);
@@ -233,6 +240,7 @@ export function parseSettingsYaml(text, defaults) {
       settings.sshUser = validateSshUser(line.slice(colon + 1).trim());
       continue;
     }
+    if (LEGACY_ITEM_NAMES.has(name)) continue;
     const definition = ITEM_BY_NAME.get(name);
     if (!definition) {
       throw new Error(`settings.yaml の行を解釈できません: ${rawLine.trim()}`);
@@ -250,21 +258,11 @@ export function parseSettingsYaml(text, defaults) {
     if (enabledToken === "on" || enabledToken === "true") enabled = true;
     else if (enabledToken === "off" || enabledToken === "false") enabled = false;
     else throw new Error(`settings.yaml の ${name} の有効/無効を解釈できません: ${enabledToken}`);
-    // 旧形式のカテゴリーは読み捨てる（行き先はグループで固定）。
+    // 旧形式のカテゴリーと重要フラグは読み捨てる（行き先は
+    // グループで固定、表示は ouchi 側の display.* へ移行済み）。
     if (LEGACY_CATEGORY_TOKENS.has(rest[0])) rest.shift();
-    if (definition.group === "status") {
-      let important = definition.defaultImportant;
-      if (rest[0] === "important") {
-        important = true;
-        rest.shift();
-      } else if (rest[0] === "normal") {
-        important = false;
-        rest.shift();
-      }
-      settings.items[name] = { enabled, important };
-    } else {
-      settings.items[name] = { enabled };
-    }
+    if (rest[0] === "important" || rest[0] === "normal") rest.shift();
+    settings.items[name] = { enabled };
     if (definition.threshold) {
       if (rest.length !== 0 && rest.length !== 2) {
         throw new Error(`settings.yaml の ${name} の書式が正しくありません`);
@@ -287,7 +285,9 @@ export function parseSettingsYaml(text, defaults) {
 /**
  * 設定画面（POST /settings）から届いた JSON を検証し、正規化した
  * 設定を返す。欠けた項目は既定値で補い、未知の項目や不正な値は
- * 例外にする（呼び出し側が 400 で返す）。
+ * 例外にする（呼び出し側が 400 で返す）。important と thresholds は
+ * ouchi 側へ移行済みなので、旧画面から届いても読み捨てる
+ * （しきい値は呼び出し側が現在値を保持する）。
  */
 export function validateSettingsInput(input, defaults) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
@@ -310,33 +310,6 @@ export function validateSettingsInput(input, defaults) {
       }
       settings.items[name].enabled = value.enabled;
     }
-    if (value.important !== undefined) {
-      if (definition.group !== "status") {
-        throw new Error(`${name} に重要フラグはありません`);
-      }
-      if (typeof value.important !== "boolean") {
-        throw new Error(`${name} の重要フラグは真偽値で指定してください`);
-      }
-      settings.items[name].important = value.important;
-    }
-  }
-  const thresholds = input.thresholds ?? {};
-  if (!thresholds || typeof thresholds !== "object" || Array.isArray(thresholds)) {
-    throw new Error("設定の形式が正しくありません");
-  }
-  for (const [name, value] of Object.entries(thresholds)) {
-    const definition = ITEM_BY_NAME.get(name);
-    if (!definition) throw new Error(`未知の項目です: ${name}`);
-    if (!definition.threshold) throw new Error(`${name} にしきい値はありません`);
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      throw new Error(`${name} のしきい値が正しくありません`);
-    }
-    settings.thresholds[name] = validateThreshold(
-      definition.threshold,
-      value.warn,
-      value.err,
-      name,
-    );
   }
   if (input.sshUser !== undefined) {
     settings.sshUser = validateSshUser(input.sshUser);

@@ -431,6 +431,15 @@ export function registerMonitoringRoutes(
       // The device's SSH *user* does not ride along: that is the
       // login user for interactive connections, while checkers
       // connect with their own monitoring account.
+      // Jump route resolution (2026-12-16): follow jumpDeviceId
+      // from the device; the route is in connection order (the
+      // first hop to connect to comes first), so A via B via C
+      // resolves to [C, B]. Each hop's address follows the
+      // reachability rule (management interface's IP when
+      // designated, else the first addressed interface), and a
+      // hop device need not itself qualify for the info list.
+      // If any hop has no address, the whole route is omitted
+      // rather than handing over a partial path.
       info: devices.flatMap((device) => {
         if (!device.monitorEnabled) {
           return [];
@@ -444,6 +453,46 @@ export function registerMonitoringRoutes(
         if (!iface || !iface.ip) {
           return [];
         }
+        const jumpRoute = (() => {
+          if (device.jumpDeviceId === null) {
+            return undefined;
+          }
+          const byId = new Map(devices.map((item) => [item.id, item]));
+          const chain: typeof devices = [];
+          const seen = new Set<number>([device.id]);
+          let current = byId.get(device.jumpDeviceId);
+          while (current) {
+            if (seen.has(current.id)) {
+              return undefined;
+            }
+            seen.add(current.id);
+            chain.push(current);
+            current =
+              current.jumpDeviceId === null
+                ? undefined
+                : byId.get(current.jumpDeviceId);
+          }
+          const hops = chain.reverse().map((hop) => {
+            const addressed = (hop.interfaces ?? []).filter(
+              (item) => item.ip,
+            );
+            const chosen =
+              addressed.find(
+                (item) => item.id === hop.managementInterfaceId,
+              ) ?? addressed[0];
+            return chosen?.ip
+              ? {
+                  deviceId: hop.id,
+                  deviceName: deviceName(hop),
+                  ip: chosen.ip,
+                  ...(hop.sshPort ? { sshPort: hop.sshPort } : {}),
+                }
+              : null;
+          });
+          return hops.every((hop) => hop !== null)
+            ? (hops as NonNullable<(typeof hops)[number]>[])
+            : undefined;
+        })();
         return [
           {
             deviceId: device.id,
@@ -452,6 +501,7 @@ export function registerMonitoringRoutes(
             interfaceName: iface.name,
             ip: iface.ip,
             ...(device.sshPort ? { sshPort: device.sshPort } : {}),
+            ...(jumpRoute ? { jumpRoute } : {}),
           },
         ];
       }),

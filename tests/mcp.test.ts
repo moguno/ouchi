@@ -851,6 +851,7 @@ describe("MCP block", () => {
       interfaces: 1,
       services: 1,
       relations: 1,
+      jumpDevices: 0,
     });
     expect(
       (await callMcpTool("delete_device", {

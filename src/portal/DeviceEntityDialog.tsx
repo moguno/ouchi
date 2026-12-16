@@ -68,9 +68,6 @@ export function DeviceEntityDialog({
   const [category, setCategory] = useState<PortalDeviceCategory>(
     editing?.category ?? "physical",
   );
-  const [sortOrder, setSortOrder] = useState(
-    editing?.sortOrder !== undefined ? String(editing.sortOrder) : "",
-  );
   const [interfaces, setInterfaces] = useState<PortalInterface[]>(() => {
     if (initialInterfaces && initialInterfaces.length > 0) {
       return initialInterfaces;
@@ -202,8 +199,8 @@ export function DeviceEntityDialog({
           : null,
       adminWebPort:
         adminWebPort.trim() === "" ? null : Number(adminWebPort),
-      sortOrder:
-        sortOrder.trim() === "" ? undefined : Number(sortOrder),
+      // 表示順はGUIに出さない。既存値をそのまま保持する。
+      sortOrder: editing?.sortOrder,
       managementInterfaceId: managementInterfaceId === "" ? null : managementInterfaceId,
     };
 
@@ -363,32 +360,6 @@ export function DeviceEntityDialog({
         <small>
           VMは独立したデバイス、サービスは外部SaaSの疑似デバイスです。
         </small>
-      </label>
-
-      <label className="ouchi-field">
-        <span>表示順</span>
-        <input
-          aria-describedby={
-            errors.sortOrder || errors["devices[0].sortOrder"]
-              ? "device-sort-order-error"
-              : "device-sort-order-hint"
-          }
-          aria-invalid={Boolean(
-            errors.sortOrder || errors["devices[0].sortOrder"],
-          )}
-          inputMode="numeric"
-          min={0}
-          onChange={(event) => setSortOrder(event.target.value)}
-          placeholder="例: 10"
-          type="number"
-          value={sortOrder}
-        />
-        <small id="device-sort-order-hint">
-          小さいほど上に表示されます。同値のときは名前順です。
-        </small>
-        <FieldError id="device-sort-order-error">
-          {errors.sortOrder || errors["devices[0].sortOrder"]}
-        </FieldError>
       </label>
 
       <section className="ouchi-form-section">

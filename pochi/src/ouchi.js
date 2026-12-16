@@ -4,6 +4,10 @@
 //   info: 情報取得IFが割り当てられたデバイス（deviceId + ip。
 //         URL・パスは渡されない。取得方法は pochi の責務。デバイスが
 //         SSH ポートを指定している場合だけ sshPort が付く）
+//   踏み台（jumpDeviceId）が指定されたデバイスでは info に
+//   jumpRoute（接続順の配列、各ホップ {deviceId, deviceName, ip,
+//   sshPort?}）が付き、pochi は SSH ProxyJump で多段接続する
+//   （経路の解決・循環検出は ouchi 側の責務）。
 // - 到達確認の報告先は PUT /api/devices/:id/active
 //   {active: boolean, message?} のみ（level / description は持たない。
 //   2026-12-10 の契約簡素化）
@@ -23,9 +27,15 @@
 // - サービスの報告先は PUT /api/services/:id/status（不変）
 // targets が報告先テンプレートや旧形式（到達性の I/F 単位エントリ、
 // info の url）を返してきた場合も受けられるよう、pochi 側で吸収する。
-// レジストリの指示キー（pochi.file.files / pochi.log.files）は
-// targets には載らないため、エンティティ取得 API
-// （GET /api/devices/:id）で毎周期読み直す。
+// レジストリの指示キー（pochi.file.files / pochi.log.files と
+// デバイスごとの警報しきい値 pochi.threshold.*）は targets には
+// 載らないため、エンティティ取得 API（GET /api/devices/:id）で
+// 毎周期読み直す。しきい値の種はプラグイン層への書き込み API
+// （PUT /api/plugin-properties/devices/:id、1キーずつ）で書く。
+// スペック項目の表示3値（pochi.display.*）はプロジェクト指示層に
+// あり、targets は projectId を運ばないため、デバイスエンティティ
+// の projectId から GET /api/projects/:id で毎周期読み直す
+// （hidden のスペック項目は pochi が送信しない。src/properties.js）。
 
 import { registryFilePaths } from "./files.js";
 
@@ -51,6 +61,39 @@ export function parseReportTemplate(value) {
  */
 export function parseSshPort(value) {
   return Number.isInteger(value) && value >= 1 && value <= 65535 ? value : null;
+}
+
+// jumpRoute のホップ数上限。これを超える配列は不正として無視する
+// （経路の解決は ouchi 側で済んでいるので、通常は数段に収まる）。
+const JUMP_ROUTE_MAX_HOPS = 32;
+
+/**
+ * targets の info に付く jumpRoute（任意）を検証する。接続順の
+ * 配列で、各ホップは {deviceId, deviceName, ip, sshPort?}。
+ * 配列でない・空・32超、ホップがオブジェクトでない、ip が
+ * 文字列でない・空・ProxyJump の区切り（空白・カンマ・@）を含む、
+ * のいずれかなら全体を不正として null（= 踏み台なし。現行経路に
+ * 落とす）にする。sshPort は parseSshPort で検証し、不正なら
+ * 未指定（22）として扱う。不正な経路で収集・報告を止めないための
+ * 吸収で、黙って直接接続に倒す。
+ */
+export function parseJumpRoute(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > JUMP_ROUTE_MAX_HOPS) {
+    return null;
+  }
+  const hops = [];
+  for (const hop of value) {
+    if (!hop || typeof hop !== "object") return null;
+    const ip = typeof hop.ip === "string" ? hop.ip.trim() : "";
+    if (!ip || /[\s,@]/.test(ip)) return null;
+    hops.push({
+      deviceId: hop.deviceId ?? null,
+      deviceName: typeof hop.deviceName === "string" ? hop.deviceName : "",
+      ip,
+      sshPort: parseSshPort(hop.sshPort),
+    });
+  }
+  return hops;
 }
 
 /** targets の応答を pochi の内部形式へ正規化する。 */
@@ -89,6 +132,7 @@ export function normalizeTargets(payload) {
             deviceName: entry.deviceName ?? "",
             ip,
             sshPort: parseSshPort(entry.sshPort),
+            jumpRoute: parseJumpRoute(entry.jumpRoute),
             reportUrl: typeof entry.reportUrl === "string" ? entry.reportUrl : null,
           }
         : null;
@@ -172,6 +216,35 @@ export class OuchiClient {
   }
 
   /**
+   * プロジェクトのエンティティ（レジストリ2層を含む）を1件取得
+   * する。スペック項目の表示3値（pochi.display.*）を読むため。
+   * 取得の失敗は例外として伝える（呼び出し側は直前の設定か
+   * 全送信に倒す）。
+   */
+  async fetchProject(projectId) {
+    const response = await this.fetch(`${this.baseUrl}/api/projects/${projectId}`, {
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!response.ok) {
+      throw new Error(`プロジェクトの取得に失敗しました: HTTP ${response.status}`);
+    }
+    const payload = await response.json();
+    // 応答はプロジェクトそのもの。将来のラップ形式（{project: ...}）も吸収する。
+    return payload && typeof payload === "object" && payload.project && typeof payload.project === "object"
+      ? payload.project
+      : payload;
+  }
+
+  /**
+   * デバイスのエンティティ（レジストリ2層を含む）をそのまま返す。
+   * ファイル系の指示としきい値の解決は呼び出し側（files.js /
+   * properties.js）が行う。取得の失敗は例外として伝える。
+   */
+  async fetchDeviceRegistry(deviceId) {
+    return this.fetchDevice(deviceId);
+  }
+
+  /**
    * デバイスのレジストリからファイル系の指示（pochi.file.files と
    * pochi.log.files のパス配列）を解決する。有効値の解決（指示層が
    * 優先）は files.js の規則どおり。取得の失敗は例外として呼び出し
@@ -179,6 +252,17 @@ export class OuchiClient {
    */
   async fetchDeviceRegistryFiles(deviceId) {
     return registryFilePaths(await this.fetchDevice(deviceId));
+  }
+
+  /**
+   * プラグイン層へ1キー書き込む（しきい値の種書き込み用）。
+   * ボディは {key, value} で値は文字列。指示層には触らない。
+   */
+  async setPluginProperty(deviceId, key, value) {
+    return this.putJson(
+      `${this.baseUrl}/api/plugin-properties/devices/${deviceId}`,
+      { key, value },
+    );
   }
 
   /** pochi.file.files のパス配列だけを解決する（fetchDeviceRegistryFiles の部分）。 */

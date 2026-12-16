@@ -33,6 +33,15 @@
 // the properties carrying `important: true`, in report order
 // (2026-12-10 — the portal-side display profile was abolished
 // in favour of the flag). The detail popup shows every key.
+// Since 2026-12-13 the reporting plugin may also declare
+// display.<slug> select properties for projects (values in the
+// project's instruction layer): important = card + detail +
+// bubble, normal = detail + bubble, hidden = no row, no
+// bubble, no share in the aggregate level or the detail alarm
+// band ("that metric never makes noise"). Resolution order:
+// project instruction layer, then the schema default, then the
+// reported `important` flag, then normal. A reporter without
+// display declarations keeps the flag behaviour exactly.
 
 /** Structured status property value (mirrors server/status.ts;
  * 2026-12-05 design). Behaviour is selected by the type alone.
@@ -47,7 +56,7 @@ export type StatusPropertyScalar =
   | { type: "range-double"; current: number; max: number; unit?: string; important?: boolean; alarm?: StatusAlarm }
   | { type: "timestamp"; value: string; important?: boolean; alarm?: StatusAlarm }
   | { type: "duration"; seconds: number; important?: boolean; alarm?: StatusAlarm }
-  | { type: "string"; value: string; icon?: string; important?: boolean; alarm?: StatusAlarm }
+  | { type: "short-string"; value: string; icon?: string; important?: boolean; alarm?: StatusAlarm }
   | { type: "long-string"; value: string; icon?: string; important?: boolean; alarm?: StatusAlarm };
 
 export interface StatusPropertyFile {
@@ -91,8 +100,9 @@ export function fileDisplayPath(path: string): string {
 
 /** An alarm declared on a status property (mirrors
  * server/status.ts): the reporter's threshold judgement for
- * that key. Top-level keys only; the status body itself has
- * no level anymore (2026-12-10). */
+ * that key. Top-level keys and map / array / range-map
+ * elements;
+ * the status body itself has no level anymore (2026-12-10). */
 export interface StatusAlarm {
   level: string;
   message?: string;
@@ -102,8 +112,62 @@ export type StatusPropertyLeaf = StatusPropertyScalar | StatusPropertyFileLike;
 
 export type StatusPropertyValue =
   | StatusPropertyLeaf
+  /** A labelled set of scalars; items may carry their own
+   * alarm (2026-12-14), the worst speaking for the key. */
   | { type: "map"; items: Record<string, StatusPropertyScalar>; important?: boolean; alarm?: StatusAlarm }
-  | { type: "array"; value: StatusPropertyLeaf[]; important?: boolean; alarm?: StatusAlarm };
+  /** An ordered list of leaves; elements may carry their own
+   * alarm (2026-12-14), the worst speaking for the key. */
+  | { type: "array"; value: StatusPropertyLeaf[]; important?: boolean; alarm?: StatusAlarm }
+  /** Short tokens rendered inline, comma-separated (2026-12-13). */
+  | { type: "short-array"; value: Array<{ type: "short-string"; value: string }>; important?: boolean; alarm?: StatusAlarm }
+  /** A labelled set of ranges (2026-12-13): folded to a row of
+   * element gauges on cards and in the detail popup, expanded
+   * to one labelled line per element in the popup. Elements
+   * may carry their own alarm; the worst speaks for the key. */
+  | { type: "range-map-int"; value: RangeMapElement[]; important?: boolean; alarm?: StatusAlarm }
+  | { type: "range-map-double"; value: RangeMapElement[]; important?: boolean; alarm?: StatusAlarm };
+
+/** One range-map element: a labelled range, optionally
+ * alarmed on its own. */
+export interface RangeMapElement {
+  label: string;
+  current: number;
+  max: number;
+  unit?: string;
+  alarm?: StatusAlarm;
+}
+
+export function isRangeMapValue(
+  value: StatusPropertyValue,
+): value is Extract<
+  StatusPropertyValue,
+  { type: "range-map-int" | "range-map-double" }
+> {
+  return (
+    value.type === "range-map-int" ||
+    value.type === "range-map-double"
+  );
+}
+
+/** Whether a property belongs in the detail popup's file
+ * section: a single file/logfile, or an array made only of
+ * them (pochi's Files / Logs). Such properties render there
+ * alone — the resources section's generic rows skip them, so
+ * a file never appears twice in the popup. A mixed array is
+ * not a file property and stays a generic row. */
+export function isFilePropertyValue(
+  value: StatusPropertyValue,
+): boolean {
+  return (
+    value.type === "file" ||
+    value.type === "logfile" ||
+    (value.type === "array" &&
+      value.value.length > 0 &&
+      value.value.every(
+        (item) => item.type === "file" || item.type === "logfile",
+      ))
+  );
+}
 
 /** Display lines for one property: a single line for scalars, one
  * labelled line per element for arrays. */
@@ -117,6 +181,120 @@ export function importantPropertyKeys(
     .map(([key]) => key);
 }
 
+/** The three display modes a display.<slug> select chooses
+ * (2026-12-13). */
+export type DisplayMode = "important" | "normal" | "hidden";
+
+/** The slice of a plugin declaration the display convention
+ * reads (structural, so PluginViewData fits as-is). */
+export interface DisplayDeclarationView {
+  name: string;
+  default?: unknown;
+}
+
+export interface DisplayPluginView {
+  id: number;
+  name: string | null;
+  propertySchema?: {
+    projects?: readonly DisplayDeclarationView[];
+  };
+}
+
+/** What display resolution needs beyond the status snapshot:
+ * the active project's instruction layer (where display.*
+ * values live) and the registered plugins (their names and
+ * projects declarations). Absent either, every key falls back
+ * to the reported `important` flag. */
+export interface StatusDisplayContext {
+  instructionProperties?: Record<string, string>;
+  plugins?: readonly DisplayPluginView[];
+}
+
+/** Slug form of a status key, for matching display.<slug>
+ * declarations: lowercased, every run of non-alphanumerics
+ * becomes one "-", leading/trailing "-" stripped. "Package
+ * id 0" reads "package-id-0"; a key with no alphanumerics
+ * slugs to "" and matches nothing. */
+export function displaySlug(key: string): string {
+  return key
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function asDisplayMode(value: unknown): DisplayMode | null {
+  return value === "important" ||
+    value === "normal" ||
+    value === "hidden"
+    ? value
+    : null;
+}
+
+/** The display mode of every reported key of one entry.
+ * The reporter's projects declarations named display.<slug>
+ * are matched against the slug of each status key; on a slug
+ * collision the first declaration wins, and status keys that
+ * slug alike share that one declaration. Resolution per key:
+ * the project instruction value
+ * "<plugin>.display.<slug>", then the declaration's default,
+ * then the reported `important` flag, then normal. Invalid
+ * stored values fall through to the next source. */
+export function resolveDisplayModes(
+  entry: Pick<StatusEntryView, "properties" | "reporter">,
+  display?: StatusDisplayContext,
+): Map<string, DisplayMode> {
+  const modes = new Map<string, DisplayMode>();
+  const plugin = entry.reporter
+    ? display?.plugins?.find(
+        (candidate) => candidate.id === entry.reporter!.pluginId,
+      )
+    : undefined;
+  const declarations = new Map<string, DisplayDeclarationView>();
+  if (plugin?.name) {
+    for (const declaration of plugin.propertySchema?.projects ??
+      []) {
+      if (!declaration.name.startsWith("display.")) continue;
+      const slug = displaySlug(
+        declaration.name.slice("display.".length),
+      );
+      if (slug && !declarations.has(slug)) {
+        declarations.set(slug, declaration);
+      }
+    }
+  }
+  for (const [key, value] of Object.entries(
+    entry.properties ?? {},
+  )) {
+    let mode: DisplayMode | null = null;
+    const declaration =
+      plugin?.name && declarations.size > 0
+        ? declarations.get(displaySlug(key))
+        : undefined;
+    if (declaration && plugin?.name) {
+      mode =
+        asDisplayMode(
+          display?.instructionProperties?.[
+            `${plugin.name}.${declaration.name}`
+          ],
+        ) ?? asDisplayMode(declaration.default);
+    }
+    mode ??= value.important === true ? "important" : "normal";
+    modes.set(key, mode);
+  }
+  return modes;
+}
+
+/** The keys a card shows under the display convention: the
+ * important ones, in report order. */
+export function cardPropertyKeys(
+  properties: Record<string, StatusPropertyValue> | undefined,
+  modes: ReadonlyMap<string, DisplayMode>,
+): string[] {
+  return Object.keys(properties ?? {}).filter(
+    (key) => modes.get(key) === "important",
+  );
+}
+
 export function statusPropertyRows(
   value: StatusPropertyValue,
   nowMs: number = Date.now(),
@@ -126,15 +304,36 @@ export function statusPropertyRows(
   ratio?: number;
   icon?: string;
   wrap?: boolean;
+  alarmLevel?: string;
 }> {
   if (value.type === "map") {
     return Object.entries(value.items).map(([label, item]) => ({
       label,
       ...formatStatusProperty(item, nowMs),
+      alarmLevel: item.alarm?.level,
     }));
   }
   if (value.type === "array") {
-    return value.value.map((item) => formatStatusProperty(item, nowMs));
+    return value.value.map((item) => ({
+      ...formatStatusProperty(item, nowMs),
+      alarmLevel: item.alarm?.level,
+    }));
+  }
+  if (value.type === "short-array") {
+    return [{ text: value.value.map((item) => item.value).join(", ") }];
+  }
+  if (isRangeMapValue(value)) {
+    const format =
+      value.type === "range-map-int"
+        ? (n: number) => `${Math.trunc(n)}`
+        : (n: number) => `${n}`;
+    return value.value.map((element) => ({
+      label: element.label,
+      text: `${format(element.current)} / ${format(element.max)}${element.unit ? ` ${element.unit}` : ""}`,
+      ratio:
+        element.max > 0 ? element.current / element.max : undefined,
+      alarmLevel: element.alarm?.level,
+    }));
   }
   return [formatStatusProperty(value, nowMs)];
 }
@@ -211,7 +410,7 @@ export function formatStatusProperty(
     }
     case "duration":
       return { text: formatDuration(value.seconds) };
-    case "string":
+    case "short-string":
       return { text: value.value, icon: value.icon };
     case "long-string":
       return { text: value.value, icon: value.icon, wrap: true };
@@ -286,6 +485,17 @@ const STATUS_SEVERITY: Record<string, number> = {
 
 export type StatusBubbleKind = "warning" | "alert" | "timeout";
 
+/** The display variant of one property's alarm level, for
+ * tinting the alarmed row's value (2026-12-12): warning is
+ * amber, err and above is red, anything milder is untinted —
+ * the same thresholds the bubble uses. */
+export function alarmVariant(
+  level?: string | null,
+): "warning" | "alert" | null {
+  const variant = variantOf(level);
+  return variant === "timeout" ? null : variant;
+}
+
 function variantOf(level?: string | null): StatusBubbleKind | null {
   if (!level) {
     return null;
@@ -316,18 +526,67 @@ export interface StatusAlarmInfo {
   message?: string;
 }
 
+/** The alarm that speaks for one property: its own, or — for an
+ * map / array / range-map — the worst element alarm when
+ * that is worse (2026-12-13, array and map 2026-12-14).
+ * The message follows the winning alarm. */
+export function propertyAlarm(
+  value: StatusPropertyValue,
+): StatusAlarm | undefined {
+  let worst = value.alarm;
+  const elements =
+    value.type === "map"
+      ? Object.values(value.items)
+      : value.type === "array" || isRangeMapValue(value)
+        ? value.value
+        : [];
+  for (const element of elements) {
+    if (
+      element.alarm &&
+      (!worst ||
+        (STATUS_SEVERITY[element.alarm.level] ?? 0) >
+          (STATUS_SEVERITY[worst.level] ?? 0))
+    ) {
+      worst = element.alarm;
+    }
+  }
+  return worst;
+}
+
 /** The alarms an entry's top-level properties raise, in report
- * order (2026-12-10: severity lives on the keys, not the body). */
+ * order (2026-12-10: severity lives on the keys, not the body;
+ * a map's / array's / range-map's worst element alarm
+ * speaks for its key).
+ * Hidden keys never raise: their alarms stay out of the
+ * bubble, the aggregate and the detail alarm band alike. */
 export function statusAlarms(
   entry: Pick<StatusEntryView, "properties">,
+  modes?: ReadonlyMap<string, DisplayMode>,
 ): StatusAlarmInfo[] {
   return Object.entries(entry.properties ?? {})
-    .filter(([, value]) => value.alarm)
-    .map(([key, value]) => ({
-      key,
-      level: value.alarm!.level,
-      message: value.alarm!.message,
-    }));
+    .filter(
+      ([key, value]) =>
+        propertyAlarm(value) && modes?.get(key) !== "hidden",
+    )
+    .map(([key, value]) => {
+      const alarm = propertyAlarm(value)!;
+      return { key, level: alarm.level, message: alarm.message };
+    });
+}
+
+/** The entry's level with hidden keys excluded: the worst
+ * visible alarm, healthy for a report whose alarms are all
+ * hidden (or none), null when unreported. This is the level
+ * bubbles and aggregates read, so a hidden metric cannot
+ * colour them. */
+export function visibleStatusLevel(
+  entry: Pick<StatusEntryView, "level" | "properties">,
+  modes: ReadonlyMap<string, DisplayMode>,
+): string | null {
+  if (entry.level === null) {
+    return null;
+  }
+  return worstAlarmLevelOf(statusAlarms(entry, modes)) ?? "healthy";
 }
 
 function worstAlarmLevelOf(alarms: StatusAlarmInfo[]): string | null {
@@ -350,7 +609,7 @@ export interface StatusBubbleInfo {
   /** Fixed bubble text for the unknown (timeout) tiers of the
    * device judgement: the wording names which source went silent. */
   label?: string;
-  /** The driving entry's effective level (chip labels). */
+  /** The driving entry's effective level. */
   level?: string;
   /** The raised alarms when the status tiers drive the bubble:
    * card bubbles cycle through them (colour = the worst),
@@ -359,23 +618,27 @@ export interface StatusBubbleInfo {
 }
 
 function infoOf(
-  entry: Pick<StatusEntryView, "level" | "effectiveLevel" | "timedOut" | "properties">,
+  entry: StatusEntryView,
+  display?: StatusDisplayContext,
 ): StatusBubbleInfo | null {
-  const kind = statusBubbleKind(entry);
-  if (!kind) {
-    return null;
-  }
+  const modes = resolveDisplayModes(entry, display);
   // Timed-out entries never surface their alarms' text: the
   // bubble reads ステータス不明 (or colour only for a reported
-  // err that stays red) — stale words must not look alive.
+  // err that stays red) — stale words must not look alive. A
+  // hidden err does not keep it red.
   if (entry.timedOut) {
+    const visible = visibleStatusLevel(entry, modes);
+    const kind =
+      variantOf(visible) === "alert" ? "alert" : "timeout";
     return { kind, level: entry.effectiveLevel };
   }
-  const alarms = statusAlarms(entry);
-  if (alarms.length === 0) {
+  const alarms = statusAlarms(entry, modes);
+  const worst = worstAlarmLevelOf(alarms);
+  const kind = worst ? variantOf(worst) : null;
+  if (!kind || !worst) {
     return null;
   }
-  return { kind, alarms, level: entry.effectiveLevel };
+  return { kind, alarms, level: worst };
 }
 
 /** Network key for interfaces without a known network (the status
@@ -423,7 +686,10 @@ export interface StatusBubbleMaps {
  * the status's alarms — a silent channel must never let stale
  * alarms cycle, and an unreachable device outranks its last
  * metrics. */
-function deviceBubble(entry: StatusEntryView): StatusBubbleInfo | null {
+function deviceBubble(
+  entry: StatusEntryView,
+  display?: StatusDisplayContext,
+): StatusBubbleInfo | null {
   const active = entry.active;
   // Tier 1: the reachability report is silent.
   if (entry.activeExpected && active?.timedOut) {
@@ -444,8 +710,12 @@ function deviceBubble(entry: StatusEntryView): StatusBubbleInfo | null {
     };
   }
   // Tier 4: the status's alarms, when a status is expected.
+  // Hidden keys raise nothing here either.
   if (entry.statusExpected !== false) {
-    const alarms = statusAlarms(entry);
+    const alarms = statusAlarms(
+      entry,
+      resolveDisplayModes(entry, display),
+    );
     if (alarms.length > 0) {
       const worst = worstAlarmLevelOf(alarms);
       const kind = worst ? variantOf(worst) : null;
@@ -460,6 +730,7 @@ function deviceBubble(entry: StatusEntryView): StatusBubbleInfo | null {
 export function statusBubbleMaps(
   response: StatusResponseView,
   structure: StatusBubbleStructure,
+  display?: StatusDisplayContext,
 ): StatusBubbleMaps {
   const byService = new Map<string, StatusBubbleInfo>();
   for (const entry of response.services ?? []) {
@@ -468,14 +739,14 @@ export function statusBubbleMaps(
     if (entry.monitorEnabled !== true) {
       continue;
     }
-    const info = infoOf(entry);
+    const info = infoOf(entry, display);
     if (info) {
       byService.set(String(entry.id), info);
     }
   }
   const byDeviceNetwork = new Map<string, StatusBubbleInfo>();
   for (const entry of response.devices ?? []) {
-    const info = deviceBubble(entry);
+    const info = deviceBubble(entry, display);
     if (!info) {
       continue;
     }

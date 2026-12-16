@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local プラグイン API（メールスロット）
-  version: 2.0.0-rc7
+  version: 2.0.0-rc8
   description: |
     ouchi.local のプラグインを作る人向けの定義。プラグイン側がサーバとなり、
     ouchi がイベントを HTTP POST で投函する受け口（メールスロット）を記述する。
@@ -28,7 +28,7 @@ info:
 
     ## プラグインが ouchi へ使う API（詳細は docs/openapi.yaml）
 
-    - GET /api/monitoring/targets（監視対象と報告テンプレートの取得）
+    - GET /api/monitoring/targets（監視対象と報告テンプレートの取得。version 4。踏み台デバイスを設定したデバイスの info には解決済み経路 jumpRoute が接続順で付く）
     - PUT /api/devices/{id}/status（デバイスステータス報告。プラグインは本体に pluginId を入れて名乗ること）
     - PUT /api/devices/{id}/active（デバイス到達確認の報告）
     - PUT /api/devices/{id}/spec（属性報告 spec。Machine/Hostname もここ）

@@ -47,6 +47,7 @@ import {
   upgradeV18Document,
   upgradeV19Document,
   upgradeV20Document,
+  upgradeV21Document,
   upgradeV2Document,
   upgradeV3Document,
   upgradeV4Document,
@@ -89,7 +90,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     );
   }
 
-  const root = upgradeV20Document(
+  const root = upgradeV21Document(
+    upgradeV20Document(
     upgradeV19Document(
     upgradeV18Document(
     upgradeV17Document(
@@ -114,6 +116,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
           ),
         ),
       ),
+    ),
     ),
     ),
     ),
@@ -243,6 +246,17 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
         ? device.adminWebScheme
         : null;
     portalDevice.adminWebPort = nullableNumber(device.adminWebPort);
+    // Jump device (ledger/22): the document id remaps to the
+    // portal device id of the same position.
+    const jumpDocId = nullableNumber(device.jumpDevice);
+    const jumpIndex =
+      jumpDocId === undefined || jumpDocId === null
+        ? -1
+        : devicesRaw.findIndex(
+            (candidate) =>
+              isRecord(candidate) && candidate.id === jumpDocId,
+          );
+    portalDevice.jumpDeviceId = jumpIndex >= 0 ? jumpIndex + 1 : null;
     devices.push(portalDevice);
 
     if (hostname) {
@@ -494,6 +508,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       toServiceId: toResolved.serviceId,
       fromLabel,
       toLabel,
+      sortOrder: (index + 1) * 10,
       properties: normalizeProperties(relation.properties),
       pluginProperties: pluginPropertiesOf(relation.pluginProperties),
       instructionProperties: pluginPropertiesOf(relation.instructionProperties),

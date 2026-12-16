@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeTargets, parseSshPort, OuchiClient } from "../src/ouchi.js";
+import { normalizeTargets, parseSshPort, parseJumpRoute, OuchiClient } from "../src/ouchi.js";
 
 test("normalizeTargets: v3 のデバイス単位 reachability を通す", () => {
   const targets = normalizeTargets({
@@ -189,14 +189,14 @@ test("OuchiClient: reportDeviceSpec は {properties} だけを PUT する", asyn
   await client.fetchTargets();
   await client.reportDeviceSpec({ deviceId: 3 }, {
     OS: { type: "long-string", value: "Debian" },
-    Hostname: { type: "string", value: "host-a" },
+    Hostname: { type: "short-string", value: "host-a" },
   });
   assert.equal(calls[1].url, "http://ouchi:3000/api/devices/3/spec");
   assert.equal(calls[1].init.method, "PUT");
   assert.deepEqual(JSON.parse(calls[1].init.body), {
     properties: {
       OS: { type: "long-string", value: "Debian" },
-      Hostname: { type: "string", value: "host-a" },
+      Hostname: { type: "short-string", value: "host-a" },
     },
   });
 });
@@ -280,6 +280,37 @@ test("OuchiClient: fetchDeviceRegistryFiles は HTTP エラーで例外にする
   await assert.rejects(() => client.fetchDeviceRegistryFiles(5), /HTTP 404/);
 });
 
+test("OuchiClient: fetchDeviceRegistry はエンティティをそのまま返し、setPluginProperty は1キー書く", async () => {
+  const calls = [];
+  const client = new OuchiClient("http://ouchi:3000", {
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 5,
+          pluginProperties: { "pochi.threshold.cpu.warning": "80" },
+          instructionProperties: {},
+        }),
+      };
+    },
+  });
+  const entity = await client.fetchDeviceRegistry(5);
+  assert.equal(calls[0].url, "http://ouchi:3000/api/devices/5");
+  assert.equal(entity.pluginProperties["pochi.threshold.cpu.warning"], "80");
+  await client.setPluginProperty(5, "pochi.threshold.cpu.warning", "85");
+  assert.equal(
+    calls[1].url,
+    "http://ouchi:3000/api/plugin-properties/devices/5",
+  );
+  assert.equal(calls[1].options.method, "PUT");
+  assert.deepEqual(JSON.parse(calls[1].options.body), {
+    key: "pochi.threshold.cpu.warning",
+    value: "85",
+  });
+});
+
 test("parseSshPort: 1〜65535 の整数だけを通し、それ以外は null（未指定）に倒す", () => {
   assert.equal(parseSshPort(22), 22);
   assert.equal(parseSshPort(2222), 2222);
@@ -311,4 +342,59 @@ test("normalizeTargets: info の sshPort を取り込み、不正値は未指定
   assert.equal(targets.info[2].sshPort, null);
   assert.equal(targets.info[3].sshPort, null);
   assert.equal(targets.info[4].sshPort, null);
+});
+
+test("parseJumpRoute: 接続順の配列を通し、sshPort は検証して未指定に倒す", () => {
+  assert.deepEqual(
+    parseJumpRoute([
+      { deviceId: 3, deviceName: "host-c", ip: "192.0.2.3" },
+      { deviceId: 2, deviceName: "host-b", ip: "192.0.2.2", sshPort: 2222 },
+    ]),
+    [
+      { deviceId: 3, deviceName: "host-c", ip: "192.0.2.3", sshPort: null },
+      { deviceId: 2, deviceName: "host-b", ip: "192.0.2.2", sshPort: 2222 },
+    ],
+  );
+  // 不正な sshPort はホップごと落とさず未指定（22）にする
+  assert.deepEqual(parseJumpRoute([{ ip: "192.0.2.3", sshPort: "2222" }]), [
+    { deviceId: null, deviceName: "", ip: "192.0.2.3", sshPort: null },
+  ]);
+});
+
+test("parseJumpRoute: 不正な形は全体を null（踏み台なし）に倒す", () => {
+  assert.equal(parseJumpRoute(undefined), null);
+  assert.equal(parseJumpRoute(null), null);
+  assert.equal(parseJumpRoute("192.0.2.3"), null);
+  assert.equal(parseJumpRoute([]), null);
+  assert.equal(parseJumpRoute([{ deviceId: 2 }]), null); // ip なし
+  assert.equal(parseJumpRoute([{ ip: 123 }]), null); // ip が文字列でない
+  assert.equal(parseJumpRoute([{ ip: "" }]), null);
+  assert.equal(parseJumpRoute([{ ip: "192.0.2.3,192.0.2.4" }]), null); // 区切り混入
+  assert.equal(parseJumpRoute([{ ip: "user@192.0.2.3" }]), null);
+  assert.equal(parseJumpRoute([{ ip: "192.0.2.3 " }, { ip: "bad ip" }]), null);
+  assert.equal(parseJumpRoute([null]), null);
+  // 異常に長い配列（32超）は不正として無視する
+  const long = Array.from({ length: 33 }, (_, i) => ({ ip: `192.0.2.${i + 1}` }));
+  assert.equal(parseJumpRoute(long), null);
+  assert.equal(parseJumpRoute(long.slice(0, 32)).length, 32);
+});
+
+test("normalizeTargets: info の jumpRoute を取り込み、不正値は踏み台なしに倒す", () => {
+  const targets = normalizeTargets({
+    info: [
+      {
+        deviceId: 1,
+        deviceName: "host-a",
+        ip: "192.0.2.10",
+        jumpRoute: [{ deviceId: 2, deviceName: "host-b", ip: "192.0.2.11", sshPort: 2200 }],
+      },
+      { deviceId: 2, deviceName: "host-b", ip: "192.0.2.11" },
+      { deviceId: 3, deviceName: "host-c", ip: "192.0.2.12", jumpRoute: "x" },
+    ],
+  });
+  assert.deepEqual(targets.info[0].jumpRoute, [
+    { deviceId: 2, deviceName: "host-b", ip: "192.0.2.11", sshPort: 2200 },
+  ]);
+  assert.equal(targets.info[1].jumpRoute, null);
+  assert.equal(targets.info[2].jumpRoute, null);
 });

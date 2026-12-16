@@ -8,7 +8,8 @@ import type {
   PortalInterfaceKind,
 } from "../src/portal/types";
 
-export const LEDGER_FORMAT = "ouchi-ledger/21";
+export const LEDGER_FORMAT = "ouchi-ledger/22";
+export const V22_LEDGER_FORMAT = "ouchi-ledger/22";
 export const V21_LEDGER_FORMAT = "ouchi-ledger/21";
 export const V20_LEDGER_FORMAT = "ouchi-ledger/20";
 export const V19_LEDGER_FORMAT = "ouchi-ledger/19";
@@ -82,6 +83,10 @@ export interface LedgerDevice {
   /** Management interface: the ledger id of one of this device's
    * interfaces. Present only when configured. */
   managementInterface?: number;
+  /** Jump (bastion) device: the ledger id of another device in
+   * the same project (ledger/22). Present only when configured;
+   * absent = direct connection. */
+  jumpDevice?: number;
   interfaces: LedgerInterface[];
 }
 

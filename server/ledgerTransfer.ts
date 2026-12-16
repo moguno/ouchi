@@ -30,6 +30,7 @@ import {
   upgradeV18LedgerDocument,
   upgradeV19LedgerDocument,
   upgradeV20LedgerDocument,
+  upgradeV21LedgerDocument,
   upgradeV2LedgerDocument,
   upgradeV3LedgerDocument,
   upgradeV4LedgerDocument,
@@ -88,6 +89,7 @@ type DeviceRow = {
   plugin_properties: string | null;
   instruction_properties: string | null;
   management_interface_id: number | null;
+  jump_device_id: number | null;
 };
 
 type InterfaceRow = {
@@ -201,11 +203,13 @@ export function parseLedgerYaml(input: string): LedgerDocument[] {
   // project independently importable.
   return splitV15LedgerDocuments(root).map((doc) =>
     validateDocument(
-      upgradeV20LedgerDocument(
+      upgradeV21LedgerDocument(
+        upgradeV20LedgerDocument(
         upgradeV19LedgerDocument(
           upgradeV18LedgerDocument(
             upgradeV17LedgerDocument(upgradeV16LedgerDocument(doc)),
           ),
+        ),
         ),
       ),
     ),
@@ -267,7 +271,7 @@ export function createLedgerDocument(
       `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
               ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
               meter_enabled, description, properties, plugin_properties, instruction_properties, sort_order,
-              management_interface_id
+              management_interface_id, jump_device_id
        FROM devices WHERE project_id = ?
        ORDER BY sort_order, COALESCE(NULLIF(petname, ''), hostname), id`,
     )
@@ -297,7 +301,7 @@ export function createLedgerDocument(
               r.from_label, r.to_label, r.properties, r.plugin_properties, r.instruction_properties
        FROM relations r
        WHERE r.project_id = ?
-       ORDER BY r.id`,
+       ORDER BY r.sort_order, r.id`,
     )
     .all(pid) as RelationRow[];
   const services = database
@@ -413,6 +417,12 @@ export function createLedgerDocument(
       ...(device.management_interface_id !== null &&
       device.management_interface_id !== undefined
         ? { managementInterface: device.management_interface_id }
+        : {}),
+      // The jump device (ledger/22) is emitted only when
+      // configured, like managementInterface above.
+      ...(device.jump_device_id !== null &&
+      device.jump_device_id !== undefined
+        ? { jumpDevice: device.jump_device_id }
         : {}),
       interfaces: interfacesByDevice.get(device.id) ?? [],
     })),
@@ -737,6 +747,23 @@ function importProjectDocument(
     updateDeviceInfo.run(mapped, deviceIds.get(device.id)!);
   }
 
+  // Jump-device references point at devices, so they are applied
+  // now that device ids have been remapped. Validation has
+  // already rejected self references, unknown ids and cycles.
+  const updateDeviceJump = database.prepare(
+    `UPDATE devices SET jump_device_id = ? WHERE id = ?`,
+  );
+  for (const device of document.devices) {
+    if (device.jumpDevice === undefined) {
+      continue;
+    }
+    const mapped = deviceIds.get(device.jumpDevice);
+    if (mapped === undefined) {
+      continue;
+    }
+    updateDeviceJump.run(mapped, deviceIds.get(device.id)!);
+  }
+
   const relationNameIds = new Map<number, number>();
   const insertRelationName = database.prepare(
     `INSERT INTO relation_names (project_id, name, color, line_start, line_end, sort_order)
@@ -790,8 +817,8 @@ function importProjectDocument(
     `INSERT INTO relations
       (project_id, relation_name_id, from_interface_id, from_service_id,
        to_interface_id, to_service_id,
-       from_label, to_label, properties, plugin_properties, instruction_properties)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       from_label, to_label, properties, plugin_properties, instruction_properties, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const endpointIds = (endpoint: LedgerRelationEndpoint) =>
     "service" in endpoint
@@ -803,7 +830,7 @@ function importProjectDocument(
           interfaceId: interfaceIds.get(endpoint.interface)!,
           serviceId: null,
         };
-  for (const relation of document.relations) {
+  document.relations.forEach((relation, index) => {
     const from = endpointIds(relation.from);
     const to = endpointIds(relation.to);
     insertRelation.run(
@@ -818,8 +845,11 @@ function importProjectDocument(
       JSON.stringify(relation.properties),
       serializeProperties(relation.pluginProperties ?? {}),
       serializeProperties(relation.instructionProperties ?? {}),
+      // No sortOrder key in the YAML: appearance order is the
+      // display order, like the other entities.
+      (index + 1) * 10,
     );
-  }
+  });
 
   // SSH keys are shared definitions: reuse an existing key with the
   // same public key instead of duplicating it across projects.

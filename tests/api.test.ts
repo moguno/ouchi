@@ -56,6 +56,9 @@ function normalizeLedgerIds(doc: Record<string, any>): unknown {
   const sshKeys = rankMap((clone.sshKeys ?? []).map((item: any) => item.id));
   for (const network of clone.networks ?? []) network.id = networks.get(network.id);
   for (const device of clone.devices ?? []) {
+    if (device.jumpDevice !== undefined) {
+      device.jumpDevice = devices.get(device.jumpDevice);
+    }
     device.id = devices.get(device.id);
     for (const iface of device.interfaces ?? []) {
       iface.id = interfaces.get(iface.id);
@@ -258,6 +261,49 @@ describe("REST API v1", () => {
       expect(
         Object.hasOwn(data.services[0] as object, "status"),
       ).toBe(false);
+    } finally {
+      seedDatabase.close();
+    }
+  });
+
+  it("round-trips the seeded sample and default projects through export/import", async () => {
+    const seedDatabase = new PortalDatabase({
+      filename: join(directory, "seed-roundtrip.sqlite"),
+    });
+    const seedApp = createApp(seedDatabase);
+    try {
+      for (const projectId of [2, 1]) {
+        const exported = await seedApp.request(
+          `/api/export?project=${projectId}`,
+        );
+        expect(exported.status).toBe(200);
+        const yaml = await exported.text();
+        expect(yaml).not.toContain('color: ""');
+        const imported = await seedApp.request("/api/import", {
+          method: "POST",
+          headers: { "content-type": "text/yaml" },
+          body: yaml,
+        });
+        expect(imported.status).toBe(200);
+      }
+      // A ledger exported before the seed carried a color has an
+      // empty settings.color; importing it derives the color from
+      // the project name instead of failing as required.
+      const exported = await (
+        await seedApp.request("/api/export?project=2")
+      ).text();
+      const colorless = exported.replace(/color: "#[0-9a-f]+"/, 'color: ""');
+      expect(colorless).toContain('color: ""');
+      const imported = await seedApp.request("/api/import", {
+        method: "POST",
+        headers: { "content-type": "text/yaml" },
+        body: colorless,
+      });
+      expect(imported.status).toBe(200);
+      const reexported = await (
+        await seedApp.request("/api/export?project=2")
+      ).text();
+      expect(reexported).not.toContain('color: ""');
     } finally {
       seedDatabase.close();
     }
@@ -480,6 +526,7 @@ describe("REST API v1", () => {
       "project_id",
       "plugin_properties",
       "instruction_properties",
+      "sort_order",
     ]);
   });
 
@@ -1002,7 +1049,7 @@ describe("REST API v1", () => {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/21");
+    expect(document.format).toBe("ouchi-ledger/22");
     expect(document.relations).toContainEqual(
       expect.objectContaining({
         relationName: expect.any(Number),
@@ -1088,7 +1135,7 @@ describe("REST API v1", () => {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/21");
+    expect(document.format).toBe("ouchi-ledger/22");
     for (const relation of document.relations) {
       expect(relation).not.toHaveProperty("port");
       expect(relation).not.toHaveProperty("protocol");
@@ -1307,7 +1354,7 @@ describe("REST API v1", () => {
       settings: { properties: Record<string, string> };
       networks: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/21");
+    expect(document.format).toBe("ouchi-ledger/22");
     expect(document.settings.properties).toEqual({ 運用: "メモ" });
     expect(document.networks[0]).toEqual(
       expect.objectContaining({
@@ -1953,7 +2000,7 @@ describe("REST API v1", () => {
       project: string;
       devices: Array<{ hostname: string; project?: string }>;
     };
-    expect(defaultDocument.format).toBe("ouchi-ledger/21");
+    expect(defaultDocument.format).toBe("ouchi-ledger/22");
     expect(defaultDocument.project).toBe("デフォルト");
     expect(
       defaultDocument.devices.some((item) => item.hostname === "ups-1"),
@@ -2340,6 +2387,7 @@ describe("REST API v1", () => {
       interfaces: 1,
       services: 1,
       relations: 2,
+      jumpDevices: 0,
     });
 
     const blocked = await app.request(`/api/devices/${device.id}`, {
@@ -2895,7 +2943,7 @@ describe("REST API v1", () => {
       deviceKeys: unknown[];
     };
 
-    expect(document.format).toBe("ouchi-ledger/21");
+    expect(document.format).toBe("ouchi-ledger/22");
     expect(document.relationNames).toHaveLength(2);
     expect(document.relationNames[0]).toEqual(
       expect.objectContaining({
@@ -3983,4 +4031,410 @@ describe("REST API v1", () => {
       importedDatabase.close();
     }
   });
+  it("orders relations by sortOrder (migration 047) and carries the order through YAML by position only", async () => {
+    const post = (path: string, body: Record<string, unknown>) =>
+      app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    await post("/api/relation-names", { name: "順序関係", color: "#123456" });
+    const create = async (label: string, sortOrder?: number) => {
+      const response = await post("/api/relations", {
+        relationName: "順序関係",
+        fromInterfaceId: 4,
+        toInterfaceId: 2,
+        fromLabel: label,
+        toLabel: "",
+        ...(sortOrder !== undefined ? { sortOrder } : {}),
+      });
+      expect(response.status).toBe(201);
+      return json<PortalApiRelation>(response);
+    };
+    const third = await create("順序C", 30);
+    const first = await create("順序A", 10);
+    const tied = await create("順序A2", 10);
+    const appended = await create("順序D");
+    // No sortOrder on create appends after the project's max.
+    expect(appended.sortOrder).toBeGreaterThan(third.sortOrder);
+
+    const labels = async () =>
+      (await json<PortalApiRelation[]>(await app.request("/api/relations")))
+        .filter((relation) => relation.relationName === "順序関係")
+        .map((relation) => relation.fromLabel);
+    // Duplicates are allowed; ties fall back to id.
+    expect(await labels()).toEqual(["順序A", "順序A2", "順序C", "順序D"]);
+    expect(first.id).toBeLessThan(tied.id);
+
+    const put = (id: number, body: Record<string, unknown>) =>
+      app.request(`/api/relations/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          relationName: "順序関係",
+          fromInterfaceId: 4,
+          toInterfaceId: 2,
+          fromLabel: "順序C",
+          toLabel: "",
+          ...body,
+        }),
+      });
+    // Omitting sortOrder on update preserves it; giving one moves it.
+    expect((await json<PortalApiRelation>(await put(third.id, {}))).sortOrder).toBe(30);
+    expect(
+      (await json<PortalApiRelation>(await put(third.id, { sortOrder: 5 })))
+        .sortOrder,
+    ).toBe(5);
+    expect(await labels()).toEqual(["順序C", "順序A", "順序A2", "順序D"]);
+
+    for (const bad of [-1, 1.5, 2_147_483_648]) {
+      const response = await post("/api/relations", {
+        relationName: "順序関係",
+        fromInterfaceId: 4,
+        toInterfaceId: 2,
+        fromLabel: `順序bad${bad}`,
+        sortOrder: bad,
+      });
+      expect(response.status).toBe(400);
+    }
+
+    // Export: ouchi-ledger/22, no sortOrder key, array order is
+    // the display order.
+    const exported = await (await app.request("/api/export?project=1")).text();
+    const document = parseYaml(exported) as {
+      format: string;
+      relations: Array<Record<string, unknown>>;
+    };
+    expect(document.format).toBe("ouchi-ledger/22");
+    for (const relation of document.relations) {
+      expect(relation).not.toHaveProperty("sortOrder");
+    }
+    const exportedLabels = document.relations
+      .map((relation) => relation.fromLabel)
+      .filter((label) => typeof label === "string" && label.startsWith("順序"));
+    expect(exportedLabels).toEqual(["順序C", "順序A", "順序A2", "順序D"]);
+
+    // Import (the old /21 shape, no sortOrder key) reassigns
+    // 10, 20, 30, ... by appearance, so the order survives.
+    const importedDatabase = new PortalDatabase({
+      seedPath: fixtureSeedPath,
+      filename: ":memory:",
+    });
+    try {
+      const importedApp = createApp(importedDatabase);
+      const importResponse = await importedApp.request("/api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/yaml" },
+        body: exported,
+      });
+      expect(importResponse.status).toBe(200);
+      const imported = (
+        await json<PortalApiRelation[]>(
+          await importedApp.request("/api/relations"),
+        )
+      ).filter((relation) => relation.projectId === 1);
+      expect(
+        imported
+          .filter((relation) => relation.relationName === "順序関係")
+          .map((relation) => relation.fromLabel),
+      ).toEqual(["順序C", "順序A", "順序A2", "順序D"]);
+      expect(imported.map((relation) => relation.sortOrder)).toEqual(
+        imported.map((_, index) => (index + 1) * 10),
+      );
+    } finally {
+      importedDatabase.close();
+    }
+  });
+
+  it("migration 047 adds relations.sort_order spaced by id within each project", async () => {
+    // Simulate a pre-047 database by dropping the column, then
+    // reopening so the migration runs.
+    database.database.exec("ALTER TABLE relations DROP COLUMN sort_order");
+    database.close();
+    database = new PortalDatabase({
+      seedPath: fixtureSeedPath,
+      filename: join(directory, "ledger.sqlite"),
+    });
+    app = createApp(database);
+    const rows = database.database
+      .prepare(
+        "SELECT project_id, sort_order FROM relations ORDER BY project_id, id",
+      )
+      .all() as Array<{ project_id: number; sort_order: number }>;
+    expect(rows.length).toBeGreaterThan(0);
+    const byProject = new Map<number, number[]>();
+    for (const row of rows) {
+      byProject.set(row.project_id, [
+        ...(byProject.get(row.project_id) ?? []),
+        row.sort_order,
+      ]);
+    }
+    for (const orders of byProject.values()) {
+      expect(orders).toEqual(orders.map((_, index) => (index + 1) * 10));
+    }
+  });
+
+
+  describe("jump device （踏み台デバイス）", () => {
+    async function createDevice(
+      hostname: string,
+      extra: Record<string, unknown> = {},
+    ) {
+      const response = await app.request("/api/devices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hostname,
+          category: "physical",
+          meterEnabled: false,
+          ...extra,
+        }),
+      });
+      return response;
+    }
+    async function addInterface(
+      deviceId: number,
+      ip: string | null,
+      name = "eth0",
+    ) {
+      const response = await app.request("/api/interfaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId, name, networkId: 1, ip }),
+      });
+      expect(response.status).toBe(201);
+      return json<{ id: number }>(response);
+    }
+    async function putDevice(
+      device: PortalApiDevice,
+      extra: Record<string, unknown>,
+    ) {
+      const { id, interfaces, ...rest } = device;
+      return app.request(`/api/devices/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...rest, ...extra }),
+      });
+    }
+
+    it("validates jump references and resolves jumpRoute in targets", async () => {
+      const c = await json<PortalApiDevice>(
+        await createDevice("jump-c", { sshPort: 2202 }),
+      );
+      const cIface = await addInterface(c.id, "192.168.0.203");
+      const b = await json<PortalApiDevice>(
+        await createDevice("jump-b", { jumpDeviceId: c.id }),
+      );
+      const bIface = await addInterface(b.id, "192.168.0.202");
+      const a = await json<PortalApiDevice>(
+        await createDevice("jump-a", { jumpDeviceId: b.id }),
+      );
+      const aIface = await addInterface(a.id, "192.168.0.201");
+      expect(a.jumpDeviceId).toBe(b.id);
+      // Management I/Fs make a/b/c info targets; c also proves a
+      // hop resolves even without monitorEnabled.
+      for (const [device, iface] of [
+        [a, aIface],
+        [b, bIface],
+        [c, cIface],
+      ] as const) {
+        const current = database.getDevice(device.id)!;
+        const response = await putDevice(current, {
+          managementInterfaceId: iface.id,
+          ...(device.id === c.id ? { monitorEnabled: false } : {}),
+        });
+        expect(response.status).toBe(200);
+      }
+
+      const targets = await json<any>(
+        await app.request("/api/monitoring/targets"),
+      );
+      expect(targets.version).toBe(4);
+      const infoA = targets.info.find(
+        (entry: any) => entry.deviceId === a.id,
+      );
+      // Connection order: first hop (c) first.
+      expect(infoA.jumpRoute).toEqual([
+        {
+          deviceId: c.id,
+          deviceName: "jump-c",
+          ip: "192.168.0.203",
+          sshPort: 2202,
+        },
+        { deviceId: b.id, deviceName: "jump-b", ip: "192.168.0.202" },
+      ]);
+      const infoB = targets.info.find(
+        (entry: any) => entry.deviceId === b.id,
+      );
+      expect(infoB.jumpRoute).toHaveLength(1);
+      // c is monitor-off: not an info entry itself.
+      expect(
+        targets.info.some((entry: any) => entry.deviceId === c.id),
+      ).toBe(false);
+
+      // Self reference, unknown id, cycle: all 400.
+      const currentA = database.getDevice(a.id)!;
+      expect(
+        (await putDevice(currentA, { jumpDeviceId: a.id })).status,
+      ).toBe(400);
+      expect(
+        (await putDevice(currentA, { jumpDeviceId: 999999 })).status,
+      ).toBe(400);
+      const currentC = database.getDevice(c.id)!;
+      expect(
+        (await putDevice(currentC, { jumpDeviceId: a.id })).status,
+      ).toBe(400);
+      // Cross-project reference: 400.
+      const project = await json<PortalApiProject>(
+        await app.request("/api/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "jump-other" }),
+        }),
+      );
+      const other = await json<PortalApiDevice>(
+        await createDevice("jump-other-device", {
+          projectId: project.id,
+        }),
+      );
+      expect(
+        (await putDevice(currentA, { jumpDeviceId: other.id })).status,
+      ).toBe(400);
+      // Create with an unknown jump device: 400.
+      expect(
+        (await createDevice("jump-bad", { jumpDeviceId: 999999 }))
+          .status,
+      ).toBe(400);
+
+      // Deleting a referenced jump device: 409 with blockers.
+      const blocked = await app.request(`/api/devices/${b.id}`, {
+        method: "DELETE",
+      });
+      expect(blocked.status).toBe(409);
+      const blockedBody = await json<any>(blocked);
+      expect(blockedBody.blockers.jumpDevices).toBe(1);
+
+      // A hop without an address omits the whole route.
+      const noAddr = await json<PortalApiDevice>(
+        await createDevice("jump-noaddr"),
+      );
+      const d = await json<PortalApiDevice>(
+        await createDevice("jump-d", { jumpDeviceId: noAddr.id }),
+      );
+      const dIface = await addInterface(d.id, "192.168.0.204");
+      const currentD = database.getDevice(d.id)!;
+      await putDevice(currentD, { managementInterfaceId: dIface.id });
+      const targets2 = await json<any>(
+        await app.request("/api/monitoring/targets"),
+      );
+      const infoD = targets2.info.find(
+        (entry: any) => entry.deviceId === d.id,
+      );
+      expect(infoD).toBeDefined();
+      expect(infoD.jumpRoute).toBeUndefined();
+    });
+
+    it("round-trips jumpDevice through ledger/22 and imports /21", async () => {
+      const bastion = await json<PortalApiDevice>(
+        await createDevice("ledger-bastion"),
+      );
+      const inner = await json<PortalApiDevice>(
+        await createDevice("ledger-inner", { jumpDeviceId: bastion.id }),
+      );
+      const exported = await (
+        await app.request("/api/export?project=1")
+      ).text();
+      const document = parseYaml(exported) as any;
+      expect(document.format).toBe("ouchi-ledger/22");
+      const exportedInner = document.devices.find(
+        (device: any) => device.hostname === "ledger-inner",
+      );
+      expect(exportedInner.jumpDevice).toBe(bastion.id);
+      const exportedBastion = document.devices.find(
+        (device: any) => device.hostname === "ledger-bastion",
+      );
+      expect(exportedBastion.jumpDevice).toBeUndefined();
+
+      // Re-import remaps the reference to the new ids.
+      const imported = await app.request("/api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/yaml" },
+        body: exported,
+      });
+      expect(imported.status).toBe(200);
+      const devices = database.listDevices();
+      const newInner = devices.find(
+        (device) => device.hostname === "ledger-inner",
+      )!;
+      const newBastion = devices.find(
+        (device) => device.hostname === "ledger-bastion",
+      )!;
+      expect(newInner.jumpDeviceId).toBe(newBastion.id);
+      expect(newBastion.jumpDeviceId).toBeNull();
+
+      // A /21 document (no jumpDevice keys) imports with null.
+      const legacy = exported
+        .replace("ouchi-ledger/22", "ouchi-ledger/21")
+        .replace(/^\s*jumpDevice:.*\n/gm, "");
+      const legacyImported = await app.request("/api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/yaml" },
+        body: legacy,
+      });
+      expect(legacyImported.status).toBe(200);
+      expect(
+        database
+          .listDevices()
+          .find((device) => device.hostname === "ledger-inner")
+          ?.jumpDeviceId,
+      ).toBeNull();
+
+      // Import rejects cycles, self references and unknown ids.
+      const cyclic = parseYaml(exported) as any;
+      const cyclicBastion = cyclic.devices.find(
+        (device: any) => device.hostname === "ledger-bastion",
+      );
+      const cyclicInner = cyclic.devices.find(
+        (device: any) => device.hostname === "ledger-inner",
+      );
+      cyclicBastion.jumpDevice = cyclicInner.id;
+      const cyclicResponse = await app.request("/api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/yaml" },
+        body: stringifyYaml(cyclic),
+      });
+      expect(cyclicResponse.status).toBe(400);
+
+      const selfRef = parseYaml(exported) as any;
+      const selfInner = selfRef.devices.find(
+        (device: any) => device.hostname === "ledger-inner",
+      );
+      selfInner.jumpDevice = selfInner.id;
+      expect(
+        (
+          await app.request("/api/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/yaml" },
+            body: stringifyYaml(selfRef),
+          })
+        ).status,
+      ).toBe(400);
+
+      const unknown = parseYaml(exported) as any;
+      unknown.devices.find(
+        (device: any) => device.hostname === "ledger-inner",
+      ).jumpDevice = 999999;
+      expect(
+        (
+          await app.request("/api/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/yaml" },
+            body: stringifyYaml(unknown),
+          })
+        ).status,
+      ).toBe(400);
+      expect(inner.jumpDeviceId).toBe(bastion.id);
+    });
+  });
+
 });

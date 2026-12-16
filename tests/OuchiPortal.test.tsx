@@ -232,6 +232,7 @@ const apiData: PortalApiData = {
     description: null,
     sortOrder: (index + 1) * 10,
     managementInterfaceId: null,
+    jumpDeviceId: device.jumpDeviceId ?? null,
     interfaces: portalData.interfaces
       .filter((iface) => iface.deviceId === device.id)
       .map((iface) => ({
@@ -280,6 +281,7 @@ const apiData: PortalApiData = {
     sortOrder: (index + 1) * 10,
   })),
   relations: portalData.relations.map((relation, index) => ({
+    sortOrder: (index + 1) * 10,
     id: index + 1,
     projectId: 1,
     relationNameId: Number(relation.relationNameId),

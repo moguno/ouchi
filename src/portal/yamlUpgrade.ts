@@ -8,7 +8,8 @@ import {
 } from "./colorValue";
 import { isLineEndpointShape } from "./validation";
 
-export const LEDGER_FORMAT = "ouchi-ledger/21";
+export const LEDGER_FORMAT = "ouchi-ledger/22";
+export const V22_LEDGER_FORMAT = "ouchi-ledger/22";
 export const V21_LEDGER_FORMAT = "ouchi-ledger/21";
 export const V20_LEDGER_FORMAT = "ouchi-ledger/20";
 export const V19_LEDGER_FORMAT = "ouchi-ledger/19";
@@ -845,4 +846,21 @@ export function upgradeV20Document(
     ...renameInfoInterfaceKey(root),
     format: V21_LEDGER_FORMAT,
   };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/21: devices gain the
+ * optional jumpDevice key (the ledger id of a jump/bastion
+ * device in the same project; absent = direct connection).
+ * Nothing to rewrite — pre-/22 documents simply have no jump
+ * device — but the format advances so a pre-/22 reader does
+ * not silently drop jumpDevice on a round trip.
+ */
+export function upgradeV21Document(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V21_LEDGER_FORMAT) {
+    return root;
+  }
+  return { ...root, format: V22_LEDGER_FORMAT };
 }

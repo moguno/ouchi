@@ -1,16 +1,20 @@
 // SSH で収集した値の組から、ouchi の構造化 properties
-// （2026-12-05 設計）を作る。依存なし・純粋関数のみ。
+// （2026-12-05 設計）を作る。純粋関数のみ（項目定義は
+// settings.js から読む）。
+import { SETTING_ITEMS } from "./settings.js";
+import { packageUpdatesItems } from "./updates.js";
 
-const MIB = 1024 * 1024;
+const ITEM_BY_NAME = new Map(SETTING_ITEMS.map((item) => [item.name, item]));
+
 const GIB = 1024 * 1024 * 1024;
 
 /**
- * 文字列系プロパティ（string / long-string）を作る。ouchi の上限
+ * 文字列系プロパティ（short-string / long-string）を作る。ouchi の上限
  * （100文字）に合わせて切り詰め、空文字列なら null（キーごと省く印）。
- * long-string は string と同ルールで、表示だけ最大2行に折り返される。
+ * long-string は short-string と同ルールで、表示だけ最大2行に折り返される。
  * 長いと分かっている事実（OS 名・カーネル版数・CPU 型番）に使う。
  */
-export function stringProperty(value, icon, type = "string") {
+export function stringProperty(value, icon, type = "short-string") {
   const text = typeof value === "string" ? value.trim() : "";
   if (!text) return null;
   const property = { type, value: text.slice(0, 100) };
@@ -49,6 +53,27 @@ export function cpuIowaitPercent(previous, current) {
 }
 
 /**
+ * 物理 NIC 1件分の表示文字列を作る。up なら速度と duplex
+ * （例: "1000 Mbps / full"）。速度が不明（sysfs の speed が -1 や
+ * 読めない場合）なら速度を出さず "up"（duplex だけ分かれば
+ * "up / full"）。duplex が unknown・不明なら省く。up 以外
+ * （down / unknown / dormant 等）は operstate そのままで、速度は
+ * 出さない（down でも sysfs が速度を返すことがあるため）。
+ */
+function nicValueText(entry) {
+  const operstate =
+    typeof entry?.operstate === "string" ? entry.operstate.trim().toLowerCase() : "";
+  if (operstate !== "up") return operstate || "unknown";
+  const duplex =
+    entry?.duplex === "full" || entry?.duplex === "half" ? entry.duplex : null;
+  const speed =
+    Number.isInteger(entry?.speedMbps) && entry.speedMbps > 0
+      ? `${entry.speedMbps} Mbps`
+      : "up";
+  return duplex ? `${speed} / ${duplex}` : speed;
+}
+
+/**
  * 値の組（CPU使用率・メモリバイト数・ディスク配列・静的情報）から
  * properties を作る。
  * disks: [{mountpoint, usedBytes, sizeBytes, percent}]
@@ -69,15 +94,35 @@ export function cpuIowaitPercent(previous, current) {
  * のみ）。icon は種類アイコン。デバイス名
  * という意味のあるラベルで引くので map で出す。
  * temps は温度センサーの読み取り値 [{label, celsius}]、fans は
- * ファンの読み取り値 [{label, rpm}]。センサー
- * ラベルという意味のある名前で引くので map で出す。センサーが無い
+ * ファンの読み取り値 [{label, rpm}]。温度は上限（100℃）のある
+ * ラベル付き範囲の並びなので range-map-int で出し、ファンは
+ * 上限の無い RPM なので map のまま。センサーが無い
  * 機種では渡されない（キーごと省く）。
  * topCpu / topMemory はプロセス Top3 [{name, percent}]（名前で
- * 合算済み、値の降順）。プロセス名で引くので map
- * で出す。材料が無い機種では渡されない（キーごと省く）。
+ * 合算済み、値の降順）。上限100%のラベル付き範囲の並びなので
+ * range-map-double で出す。材料が無い機種では渡されない
+ * （キーごと省く）。
+ * nics は物理 NIC の読み取り値 [{name, operstate, speedMbps?,
+ * duplex?}]。インターフェース名で引く map で、値は表示文字列
+ * （up なら「1000 Mbps / full」、down なら「down」等）。表示のみで
+ * 警報には参加させない。物理 NIC が無い機種では渡されない
+ * （キーごと省く）。
+ * tcpPorts / udpPorts は開いているポート番号の配列（lo 向け
+ * バインド除外・重複統合済み）。番号だけを昇順に short-array で
+ * 出す（名前解決はしない。要素は short-string、各32文字まで）。
+ * 表示のみで警報には参加させない。0件ではキーごと省く。
  * iowait は CPU 時間のうち I/O 完了待ちの割合 %（CPU と
  * 同じ区間の差分から出した値）。差分が取れない場合は
  * 渡されない（キーごと省く）。
+ * updates はパッケージアップデートチェックの結果
+ * （src/updates.js の parseUpdatesSection）。対象ディストリ
+ * （Debian 系・RHEL 系・Arch 系）だけ渡され、「Package updates」
+ * map 1項目に件数（数値型）・再起動要否（文字列）・
+ * キャッシュ鮮度（何日前の数値型）をラベル付きの行として
+ * 並べる。警告は要素警報として該当行にだけ付く
+ * （セキュリティ更新あり・再起動要・キャッシュ1週間以上
+ * 未更新。src/updates.js の packageUpdatesItems）。nowMs は
+ * 鮮度の経過判定に使う現在時刻（省略時は組み立て時点）。
  * 取れなかった項目は渡さない（キーごと省く）。
  * enabled（項目名の Set、省略時は全項目有効）が与えられた場合、
  * 無効な項目は properties にも percents にも入れない（設定で
@@ -89,9 +134,16 @@ export function buildReportFromValues(
     iowait,
     memTotalBytes,
     memAvailableBytes,
+    swapTotalBytes,
+    swapFreeBytes,
     disks,
     temps,
     fans,
+    nics,
+    tcpPorts,
+    udpPorts,
+    updates,
+    nowMs,
     topCpu,
     topMemory,
     os,
@@ -140,67 +192,114 @@ export function buildReportFromValues(
     memTotalBytes > 0
   ) {
     const used = Math.max(0, memTotalBytes - memAvailableBytes);
-    properties.Memory = {
-      type: "range-int",
-      current: Math.round(used / MIB),
-      max: Math.round(memTotalBytes / MIB),
-      unit: "MB",
-    };
-    percents.memory = (used / memTotalBytes) * 100;
-  }
-
-  // ouchi の map は最大16件。大きい順に残す（表示順＝この順）。
-  // Disks はマウントポイントという意味のあるラベルで引くので map
-  // （2026-12-06 に array から分離された新契約）。
-  const sorted = [...(disks ?? [])].sort((a, b) => b.sizeBytes - a.sizeBytes);
-  const kept = sorted.slice(0, 16);
-  if (on("Disks") && kept.length > 0) {
-    const items = {};
-    for (const disk of kept) {
-      const max = Math.round(disk.sizeBytes / GIB);
-      if (max <= 0) continue;
-      items[disk.mountpoint] = {
-        type: "range-int",
-        current: Math.round(disk.usedBytes / GIB),
+    // 表示は GB 単位の小数1桁（range-double）。警報判定と
+    // description は従来どおり使用率 %（percents.memory）で、
+    // 表示単位の変更には引きずられない。総量が小さくて max が
+    // 0.0 に丸まる場合は、契約（max は0より大）に合わないので
+    // キーごと省く（Disks の要素と同じ扱い）。
+    const max = Math.round((memTotalBytes / GIB) * 10) / 10;
+    if (max > 0) {
+      properties.Memory = {
+        type: "range-double",
+        current: Math.round((used / GIB) * 10) / 10,
         max,
         unit: "GB",
       };
     }
-    if (Object.keys(items).length > 0) {
-      properties.Disks = { type: "map", items };
+    percents.memory = (used / memTotalBytes) * 100;
+  }
+
+  // Swap は Memory の直後。形は Memory と同じ GB 単位・小数1桁の
+  // range-double（使用量 = SwapTotal − SwapFree）。スワップ総量が
+  // 0 の機器では項目自体を出さない。警報判定は使用率 %
+  // （percents.swap）で、description には含めない。総量が小さくて
+  // max が 0.0 に丸まる場合は Memory と同じくキーごと省く。
+  if (
+    on("Swap") &&
+    Number.isFinite(swapTotalBytes) &&
+    Number.isFinite(swapFreeBytes) &&
+    swapTotalBytes > 0
+  ) {
+    const used = Math.max(0, swapTotalBytes - swapFreeBytes);
+    const max = Math.round((swapTotalBytes / GIB) * 10) / 10;
+    if (max > 0) {
+      properties.Swap = {
+        type: "range-double",
+        current: Math.round((used / GIB) * 10) / 10,
+        max,
+        unit: "GB",
+      };
+    }
+    percents.swap = (used / swapTotalBytes) * 100;
+  }
+
+  // ouchi のコレクションは最大16件。大きい順に残す（表示順＝この順）。
+  // Disks はマウントポイントをラベルにした上限付き範囲の並びなので
+  // range-map-int（2026-12-13 新設。折りたたみ時は要素ゲージが
+  // 横に並び、要素ごとに警報を付けられる）。ラベルは契約上限の
+  // 64文字で切り詰める（超えると報告全体が 400 になるため）。
+  // 要素警報の材料として、要素と同順の使用率を percents.diskElements
+  // にも入れる（しきい値判定は alarmsForItems 側）。
+  const sorted = [...(disks ?? [])].sort((a, b) => b.sizeBytes - a.sizeBytes);
+  const kept = sorted.slice(0, 16);
+  if (on("Disks") && kept.length > 0) {
+    const value = [];
+    const elements = [];
+    for (const disk of kept) {
+      const max = Math.round(disk.sizeBytes / GIB);
+      if (max <= 0) continue;
+      const label = `${disk.mountpoint ?? ""}`.trim().slice(0, 64);
+      if (!label) continue;
+      value.push({
+        label,
+        current: Math.round(disk.usedBytes / GIB),
+        max,
+        unit: "GB",
+      });
+      elements.push({ label, percent: disk.percent });
+    }
+    if (value.length > 0) {
+      properties.Disks = { type: "range-map-int", value };
       percents.diskMax = Math.max(...kept.map((d) => d.percent));
+      percents.diskElements = elements;
     }
   }
 
   // 温度・ファンは稼働系なので Disks の後ろ（静的情報の前）に付ける。
-  // どちらもセンサーラベルで引く map（上限16件、先着順。同名ラベルは
-  // 最初の値を残す）。温度の値は℃の整数に丸め、最大値は警報判定用に
-  // percents.tempMax へ入れる（16件に収まらなかった分も判定には使う）。
+  // 温度は上限100℃のラベル付き範囲の並びなので range-map-int
+  // （要素に icon は付けられない契約）、ファンは上限が無いので
+  // センサーラベルで引く map のまま。どちらも上限16件・先着順で、
+  // 同名ラベルは最初の値を残す。温度の値は℃の整数に丸め、最大値は
+  // 警報判定用に percents.tempMax へ入れる（16件に収まらなかった分
+  // も判定には使う）。要素警報の材料として、要素と同順の温度を
+  // percents.tempElements にも入れる。
   if (on("Temp") && Array.isArray(temps)) {
-    const items = {};
+    const value = [];
+    const elements = [];
+    const seen = new Set();
     let tempMax;
     for (const entry of temps) {
       const label = typeof entry?.label === "string" ? entry.label.trim() : "";
       if (!label || !Number.isFinite(entry?.celsius)) continue;
       const celsius = Math.round(entry.celsius);
       if (tempMax === undefined || celsius > tempMax) tempMax = celsius;
-      if (Object.hasOwn(items, label) || Object.keys(items).length >= 16) continue;
-      items[label] = {
-        type: "range-int",
-        current: celsius,
-        max: 100,
-        unit: "℃",
-        icon: "iconify:mdi:thermometer",
-      };
+      if (seen.has(label) || value.length >= 16) continue;
+      seen.add(label);
+      const shortLabel = label.slice(0, 64);
+      value.push({ label: shortLabel, current: celsius, max: 100, unit: "℃" });
+      elements.push({ label: shortLabel, celsius });
     }
-    if (Object.keys(items).length > 0) {
-      properties.Temp = { type: "map", items };
+    if (value.length > 0) {
+      properties.Temp = { type: "range-map-int", value };
       percents.tempMax = tempMax;
+      percents.tempElements = elements;
     }
   }
 
   // ファンは回転数（RPM）の int。0 RPM（停止中）も事実として含める。
-  // ファンは警報対象にしない（0 RPM が正常な機種もあるため）。
+  // range-map は max（0より大）が必須で、ファンには自然な上限が
+  // 無いため map のまま残す。ファンは警報対象にしない（0 RPM が
+  // 正常な機種もあるため）。
   if (on("Fans") && Array.isArray(fans)) {
     const items = {};
     for (const entry of fans) {
@@ -218,28 +317,84 @@ export function buildReportFromValues(
     }
   }
 
-  // プロセス Top3 は Fans の後ろ（SSH 経路のみ）。名前（comm）で
-  // 合算済みの [{name, percent}] を、プロセス名で引く map にする
-  // （値はマシン全体に対する割合 % の range-double）。稼働系の
-  // 参考情報なので警報には参加させない（percents には入れない）。
+  // 物理 NIC は Fans の後ろ。インターフェース名で引く map（上限16件、
+  // 先着順。同名は最初の値を残す）で、値は表示文字列（nicValueText）。
+  // 表示のみで警報には参加させない（percents には入れない）。
+  if (on("NIC") && Array.isArray(nics)) {
+    const items = {};
+    for (const entry of nics) {
+      const name = typeof entry?.name === "string" ? entry.name.trim() : "";
+      if (!name || Object.hasOwn(items, name) || Object.keys(items).length >= 16) continue;
+      const property = stringProperty(nicValueText(entry), "iconify:mdi:ethernet");
+      if (property) items[name] = property;
+    }
+    if (Object.keys(items).length > 0) {
+      properties.NIC = { type: "map", items };
+    }
+  }
+
+  // プロセス Top3 は NIC の後ろ（SSH 経路のみ）。名前（comm）で
+  // 合算済みの [{name, percent}] を、プロセス名をラベルにした
+  // range-map-double にする（値はマシン全体に対する割合 %、
+  // 上限100）。稼働系の参考情報なので警報には参加させない
+  // （percents には入れない。要素警報も付けない）。
   for (const [key, list] of [
     ["Top CPU", topCpu],
     ["Top Memory", topMemory],
   ]) {
     if (!on(key) || !Array.isArray(list)) continue;
-    const items = {};
+    const value = [];
+    const seen = new Set();
     for (const entry of list) {
       const name = typeof entry?.name === "string" ? entry.name.trim() : "";
       if (!name || !Number.isFinite(entry?.percent) || entry.percent <= 0) continue;
-      if (Object.hasOwn(items, name) || Object.keys(items).length >= 3) continue;
-      items[name] = {
-        type: "range-double",
+      if (seen.has(name) || value.length >= 3) continue;
+      seen.add(name);
+      value.push({
+        label: name.slice(0, 64),
         current: Math.round(entry.percent * 10) / 10,
         max: 100,
         unit: "%",
-      };
+      });
     }
-    if (Object.keys(items).length > 0) properties[key] = { type: "map", items };
+    if (value.length > 0) properties[key] = { type: "range-map-double", value };
+  }
+
+  // 開いているポートは Top 系の後ろ（ステータスの最後）。番号だけを
+  // 昇順の short-array（上限16件、超えたら小さい順に16件まで）で
+  // 出す。表示のみで警報には参加させない（percents には入れない）。
+  // 0件ではキーごと省く。
+  for (const [key, list] of [
+    ["TCP ports", tcpPorts],
+    ["UDP ports", udpPorts],
+  ]) {
+    if (!on(key) || !Array.isArray(list)) continue;
+    const ports = [
+      ...new Set(
+        list.filter((port) => Number.isInteger(port) && port > 0 && port <= 65535),
+      ),
+    ]
+      .sort((a, b) => a - b)
+      .slice(0, 16);
+    if (ports.length === 0) continue;
+    properties[key] = {
+      type: "short-array",
+      value: ports.map((port) => ({ type: "short-string", value: `${port}` })),
+    };
+  }
+
+  // パッケージ更新はポートの後ろ。「Package updates」map
+  // 1項目に件数・再起動要否・キャッシュ鮮度をラベル付きの
+  // 行として並べ、警告は要素警報として該当行にだけ付ける
+  // （トップレベル alarm は付けない）。値は型付きスカラーで、
+  // 件数とキャッシュ鮮度は数値型（int）、再起動要否は
+  // short-string（src/updates.js の packageUpdatesItems）。
+  if (on("Package updates") && updates) {
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const items = packageUpdatesItems(updates, now);
+    if (items && Object.keys(items).length > 0) {
+      properties["Package updates"] = { type: "map", items };
+    }
   }
 
   // 静的情報は使用率の後ろに付ける。取れたものだけ。ここでは1つの
@@ -253,7 +408,7 @@ export function buildReportFromValues(
   }
   const kernelProperty = on("Kernel") ? stringProperty(kernel, undefined, "long-string") : null;
   if (kernelProperty) properties.Kernel = kernelProperty;
-  // 機種名は名前系なので long-string、ホスト名は識別子なので string。
+  // 機種名は名前系なので long-string、ホスト名は識別子なので short-string。
   // 並びは OS・Kernel・Machine・Hostname・CPU model の順（組み立て順。
   // 送り先は splitProperties がキーで固定に決める）。
   const machineProperty = on("Machine") ? stringProperty(machine, undefined, "long-string") : null;
@@ -337,7 +492,7 @@ export function splitProperties(properties, settings = null) {
     if (item && !item.enabled) continue;
     if (SPEC_PROPERTY_KEYS.has(key)) {
       specProperties[key] = value;
-    } else if (item?.important) {
+    } else if (ITEM_BY_NAME.get(key)?.defaultImportant) {
       statusProperties[key] = { ...value, important: true };
     } else {
       statusProperties[key] = value;
@@ -352,21 +507,24 @@ export function splitProperties(properties, settings = null) {
  * level / message は無く、深刻度は property ごとの alarm
  * {level, message} が担う。判定は項目が有効なら効く（グループ
  * とは独立）。しきい値が null の項目と、値が取れていない項目は
- * 判定から外れる。ファン・IOWait・Top 系は警報対象にしない。
- * itemThresholds は {cpu, memory, disk, temp} → {warn, err} | null。
+ * 判定から外れる。ファン・NIC・IOWait・Top 系・ポートは警報対象にしない。
+ * Package updates の警告は要素警報として組み立て時に付くので、
+ * ここでは扱わない（src/updates.js）。
+ * itemThresholds は {cpu, memory, swap, disk, temp} → {warn, err} | null。
  * 戻り値はプロパティキー → alarm の対応（警報が無いキーは含まない）。
  */
+function percentAlarm(value, threshold, format) {
+  if (typeof value !== "number" || !Number.isFinite(value) || !threshold) {
+    return null;
+  }
+  const level =
+    value >= threshold.err ? "err" : value >= threshold.warn ? "warning" : null;
+  if (!level) return null;
+  return { level, message: format(value).slice(0, 100) };
+}
+
 export function alarmsForItems(percents, itemThresholds = {}) {
   const alarms = {};
-  const percentAlarm = (value, threshold, format) => {
-    if (typeof value !== "number" || !Number.isFinite(value) || !threshold) {
-      return null;
-    }
-    const level =
-      value >= threshold.err ? "err" : value >= threshold.warn ? "warning" : null;
-    if (!level) return null;
-    return { level, message: format(value).slice(0, 100) };
-  };
   const cpu = percentAlarm(percents.cpu, itemThresholds.cpu, (v) => `CPU ${v.toFixed(1)}%`);
   if (cpu) alarms.CPU = cpu;
   const memory = percentAlarm(
@@ -375,15 +533,22 @@ export function alarmsForItems(percents, itemThresholds = {}) {
     (v) => `メモリ ${v.toFixed(1)}%`,
   );
   if (memory) alarms.Memory = memory;
-  // Disks は map なので、最大使用率で判定してトップのキーに付ける。
+  const swap = percentAlarm(
+    percents.swap,
+    itemThresholds.swap,
+    (v) => `スワップ ${v.toFixed(1)}%`,
+  );
+  if (swap) alarms.Swap = swap;
+  // Disks は最大使用率で判定してトップのキーに付ける（要素ごとの
+  // 警報は elementAlarmsForItems が別に決める）。
   const disk = percentAlarm(
     percents.diskMax,
     itemThresholds.disk,
     (v) => `ディスク ${v.toFixed(1)}%`,
   );
   if (disk) alarms.Disks = disk;
-  // Temp も map なので、最大温度（16件キャップを超えたセンサーも
-  // 含む）で判定してトップのキーに付ける。温度は % ではなく℃。
+  // Temp は最大温度（16件キャップを超えたセンサーも含む）で判定して
+  // トップのキーに付ける。温度は % ではなく℃。
   const temp = percentAlarm(
     percents.tempMax,
     itemThresholds.temp,
@@ -394,19 +559,61 @@ export function alarmsForItems(percents, itemThresholds = {}) {
 }
 
 /**
- * alarmsForItems の結果を status の properties へ重ねる。alarm は
- * トップレベルのキーにだけ付き、map の要素・array の要素には
- * 付けない。important など既存のフィールドはそのまま残す
- * （alarm と important は同じ property に両方付き得る）。
+ * range-map の要素ごとの警報を決める（2026-12-13 の要素警報への
+ * 追随）。Disks はディスクごと、Temp はセンサーごとに、トップ
+ * レベルと同じデバイス単位しきい値で判定する。戻り値は
+ * プロパティキー → 要素と同順の (alarm | null) 配列の対応
+ * （警報が1つも無いキーは含まない）。メッセージにはラベルを
+ * 含める（最悪の要素がキーの代表として吹き出しに出るため）。
+ * トップレベルの警報（alarmsForItems）は従来どおり最悪値で付く。
+ */
+export function elementAlarmsForItems(percents, itemThresholds = {}) {
+  const elementAlarms = {};
+  const diskAlarms = (percents.diskElements ?? []).map((element) =>
+    percentAlarm(
+      element.percent,
+      itemThresholds.disk,
+      (v) => `ディスク ${element.label} ${v.toFixed(1)}%`,
+    ),
+  );
+  if (diskAlarms.some(Boolean)) elementAlarms.Disks = diskAlarms;
+  const tempAlarms = (percents.tempElements ?? []).map((element) =>
+    percentAlarm(
+      element.celsius,
+      itemThresholds.temp,
+      (v) => `温度 ${element.label} ${Math.round(v)}℃`,
+    ),
+  );
+  if (tempAlarms.some(Boolean)) elementAlarms.Temp = tempAlarms;
+  return elementAlarms;
+}
+
+/**
+ * alarmsForItems / elementAlarmsForItems の結果を status の
+ * properties へ重ねる。alarm はトップレベルのキーに付き、
+ * range-map の要素にも要素警報が付く（array の要素警報は
+ * 組み立て時に付いているので、ここでは触らない）。important など
+ * 既存のフィールドはそのまま
+ * 残す（alarm と important は同じ property に両方付き得る）。
  * 元のオブジェクトは書き換えず、対象キーが properties に無い
  * 警報は捨てる。
  */
-export function applyAlarms(statusProperties, alarms) {
+export function applyAlarms(statusProperties, alarms, elementAlarms = null) {
   const result = { ...statusProperties };
   for (const [key, alarm] of Object.entries(alarms ?? {})) {
     if (result[key]) {
       result[key] = { ...result[key], alarm };
     }
+  }
+  for (const [key, list] of Object.entries(elementAlarms ?? {})) {
+    const property = result[key];
+    if (!property || !Array.isArray(property.value)) continue;
+    result[key] = {
+      ...property,
+      value: property.value.map((element, index) =>
+        list[index] ? { ...element, alarm: list[index] } : element,
+      ),
+    };
   }
   return result;
 }

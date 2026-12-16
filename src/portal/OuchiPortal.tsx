@@ -37,8 +37,10 @@ import {
   createDevice,
   createInterface,
   createProject,
+  fetchPlugins,
   fetchStatus,
   updateProject,
+  type PluginViewData,
 } from "./apiClient";
 import { uniqueName } from "./manage3/Manage3Pane";
 import type { IpamRegisterChoice } from "./IpamRegisterDialog";
@@ -47,6 +49,7 @@ import {
   statusBubbleMaps,
   statusBubbleStructure,
   type StatusBubbleMaps,
+  type StatusDisplayContext,
   type StatusResponseView,
 } from "./statusPresentation";
 import { MemoView, type MemoTargetKind } from "./MemoView";
@@ -255,6 +258,9 @@ export function OuchiPortal({
   // below, once the project-scoped data is known.
   const [statusResponse, setStatusResponse] =
     useState<StatusResponseView | null>(null);
+  // Registered plugins, for display.* resolution (their names
+  // and projects declarations); refreshed with the status poll.
+  const [plugins, setPlugins] = useState<PluginViewData[]>([]);
   useEffect(() => {
     if (demoMode) {
       return;
@@ -268,6 +274,14 @@ export function OuchiPortal({
         }
       } catch {
         // Keep the previous levels on transient failures.
+      }
+      try {
+        const list = await fetchPlugins(apiBaseUrl);
+        if (!cancelled) {
+          setPlugins(list);
+        }
+      } catch {
+        // Display resolution falls back to the important flag.
       }
     };
     void loadStatus();
@@ -346,6 +360,16 @@ export function OuchiPortal({
   // needs the ledger structure (interface → network, and each
   // device's management interface) alongside the
   // volatile status snapshot.
+  // display.* values live in the active project's instruction
+  // layer; the declarations ride the plugin list.
+  const displayContext: StatusDisplayContext = useMemo(
+    () => ({
+      instructionProperties:
+        activeProject?.instructionProperties ?? {},
+      plugins,
+    }),
+    [activeProject, plugins],
+  );
   const statusLevels: StatusBubbleMaps = useMemo(() => {
     if (!statusResponse) {
       return { byDeviceNetwork: new Map(), byService: new Map() };
@@ -573,7 +597,7 @@ export function OuchiPortal({
       let ownCount: number;
       if (choice.mode === "new") {
         const hostname = uniqueName(
-          "new-device",
+          "新しいデバイス",
           scopedData.devices.map((device) => device.name),
         );
         const created = (await createDevice(apiBaseUrl, {
@@ -963,7 +987,11 @@ export function OuchiPortal({
         >
         <div className="ouchi-portal-body">
           {sidebar}
-          <StatusView data={scopedData} status={statusResponse} />
+          <StatusView
+            data={scopedData}
+            display={displayContext}
+            status={statusResponse}
+          />
         </div>
         </section>
         {dialogs}

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local API
-  version: 2.0.0-rc7
+  version: 2.0.0-rc8
   description: |
     ouchi.local（自宅サーバ用アプライアンス配布物）の REST API の正となる定義。
     台帳（ネットワーク／デバイス／インターフェース／サービス／関係）の CRUD、
@@ -194,7 +194,7 @@ components:
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
     Device:
       type: object
-      required: [id, projectId, hostname, petname, properties, category, sshUser, sshPort, sshEnabled, sftpEnabled, monitorEnabled, adminWebEnabled, adminWebScheme, adminWebPort, meterEnabled, description, sortOrder, managementInterfaceId, interfaces, pluginProperties, instructionProperties]
+      required: [id, projectId, hostname, petname, properties, category, sshUser, sshPort, sshEnabled, sftpEnabled, monitorEnabled, adminWebEnabled, adminWebScheme, adminWebPort, meterEnabled, description, sortOrder, managementInterfaceId, jumpDeviceId, interfaces, pluginProperties, instructionProperties]
       properties:
         id: { type: integer }
         projectId: { type: integer }
@@ -221,6 +221,9 @@ components:
         managementInterfaceId:
           type: ["integer", "null"]
           description: 管理インターフェース（監視の代表 I/F）の ID
+        jumpDeviceId:
+          type: ["integer", "null"]
+          description: 踏み台デバイスの ID（同じプロジェクトのデバイス。null は直接接続）
         interfaces:
           type: array
           items: { $ref: "#/components/schemas/Interface" }
@@ -247,6 +250,7 @@ components:
         description: { type: ["string", "null"], description: 説明（旧名 note も入力時は一巡受理） }
         sortOrder: { type: integer }
         managementInterfaceId: { type: ["integer", "null"] }
+        jumpDeviceId: { type: ["integer", "null"], description: "踏み台デバイスの ID（同じプロジェクトのデバイス。null は直接接続。自分自身・別プロジェクト・存在しない ID・循環は 400。更新時に省略すると既存値を保持）" }
     Service:
       type: object
       required: [id, projectId, interfaceId, petname, description, properties, port, protocol, scheme, topPath, monitorPath, serviceUrl, sshUsername, iconKey, monitorEnabled, sortOrder, url, monitorUrl, pluginProperties, instructionProperties]
@@ -317,7 +321,7 @@ components:
       enum: [none, arrow, circle, square, diamond]
     Relation:
       type: object
-      required: [id, projectId, relationNameId, relationName, fromDeviceId, toDeviceId, fromLabel, toLabel, properties, color, lineStart, lineEnd, pluginProperties, instructionProperties]
+      required: [id, projectId, relationNameId, relationName, fromDeviceId, toDeviceId, fromLabel, toLabel, properties, sortOrder, color, lineStart, lineEnd, pluginProperties, instructionProperties]
       properties:
         id: { type: integer }
         projectId: { type: integer }
@@ -338,6 +342,7 @@ components:
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
+        sortOrder: { type: integer, description: 表示順（小さいほど先。重複可、同値は id 順） }
         color: { type: string }
         lineStart: { $ref: "#/components/schemas/LineEndpointShape" }
         lineEnd: { $ref: "#/components/schemas/LineEndpointShape" }
@@ -356,6 +361,7 @@ components:
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
+        sortOrder: { type: integer, description: 表示順（任意。作成時に省略すると末尾、更新時に省略すると保持） }
     Settings:
       type: object
       required: [domain, title]
@@ -450,7 +456,7 @@ components:
         - type: object
           required: [type, value]
           properties:
-            type: { type: string, enum: [string] }
+            type: { type: string, enum: [short-string] }
             important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
             alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
             value: { type: string, maxLength: 100 }
@@ -490,7 +496,7 @@ components:
         - $ref: "#/components/schemas/FileProperty"
         - $ref: "#/components/schemas/LogFileProperty"
     StructuredProperty:
-      description: 構造化プロパティ（葉、map、array のいずれか。入れ子は不可）
+      description: 構造化プロパティ（葉、map、array、short-array、range-map-int、range-map-double のいずれか。入れ子は不可）
       oneOf:
         - $ref: "#/components/schemas/LeafProperty"
         - type: object
@@ -498,21 +504,80 @@ components:
           properties:
             type: { type: string, enum: [map] }
             important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
-            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。要素アラームの最悪値と競合し、悪い方がキー全体のアラームになる） }
             items:
               type: object
-              description: ラベル→スカラー（1〜16件、ラベル64文字まで。file は置けない）
+              description: ラベル→スカラー（1〜16件、ラベル64文字まで。file は置けない。要素ごとに alarm を付けられ、最悪の要素アラームがキー全体のアラームとして扱われる）
               additionalProperties: { $ref: "#/components/schemas/ScalarProperty" }
         - type: object
           required: [type, value]
           properties:
             type: { type: string, enum: [array] }
             important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。要素アラームの最悪値と競合し、悪い方がキー全体のアラームになる） }
+            value:
+              type: array
+              minItems: 1
+              maxItems: 16
+              description: 葉の並び（要素ごとに alarm を付けられ、最悪の要素アラームがキー全体のアラームとして扱われる）
+              items: { $ref: "#/components/schemas/LeafProperty" }
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [short-array] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
             alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。意味を持つのはデバイス／サービス status のトップレベルのキーだけ） }
             value:
               type: array
+              minItems: 1
               maxItems: 16
-              items: { $ref: "#/components/schemas/LeafProperty" }
+              description: 短いトークンの並び（カンマ区切りでインライン表示。icon は付けられない）
+              items:
+                type: object
+                required: [type, value]
+                properties:
+                  type: { type: string, enum: [short-string] }
+                  value: { type: string, maxLength: 32 }
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [range-map-int] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。要素アラームの最悪値と競合し、悪い方がキー全体のアラームになる） }
+            value:
+              type: array
+              minItems: 1
+              maxItems: 16
+              description: ラベル付き上限値の並び（折りたたみ表示では要素ごとのゲージが横に並ぶ）
+              items:
+                type: object
+                required: [label, current, max]
+                properties:
+                  label: { type: string, maxLength: 64 }
+                  current: { type: integer }
+                  max: { type: integer, description: 0より大きいこと }
+                  unit: { type: string, maxLength: 20 }
+                  alarm: { $ref: "#/components/schemas/StatusAlarm", description: 要素ごとのしきい値判定（任意。最悪の要素アラームがキー全体のアラームとして扱われる） }
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [range-map-double] }
+            important: { type: boolean, description: 報告側の宣言「このキーをデバイスステータスのカードに出す」（任意、既定 false。表示上の意味を持つのはデバイス status のトップレベルのキーだけ） }
+            alarm: { $ref: "#/components/schemas/StatusAlarm", description: 報告側のしきい値判定（任意。要素アラームの最悪値と競合し、悪い方がキー全体のアラームになる） }
+            value:
+              type: array
+              minItems: 1
+              maxItems: 16
+              description: ラベル付き上限値の並び（折りたたみ表示では要素ごとのゲージが横に並ぶ）
+              items:
+                type: object
+                required: [label, current, max]
+                properties:
+                  label: { type: string, maxLength: 64 }
+                  current: { type: number }
+                  max: { type: number, description: 0より大きいこと }
+                  unit: { type: string, maxLength: 20 }
+                  alarm: { $ref: "#/components/schemas/StatusAlarm", description: 要素ごとのしきい値判定（任意。最悪の要素アラームがキー全体のアラームとして扱われる） }
     StructuredProperties:
       type: object
       description: キー→構造化プロパティ
@@ -520,7 +585,7 @@ components:
     StatusAlarm:
       type: object
       required: [level]
-      description: プロパティに付けるアラーム（報告側のしきい値判定。トップレベルのキーにだけ付けられる。map 型でも要素ごとではなくキー全体に付ける）
+      description: プロパティに付けるアラーム（報告側のしきい値判定。トップレベルのキーに付ける。short-array 型では要素ごとではなくキー全体に付ける。例外は map / array / range-map-int / range-map-double の要素で、要素ごとに付けられ最悪値がキー全体のアラームになる）
       properties:
         level: { type: string, enum: [warning, err, crit, alert, emerg], description: アラームのレベル（warning 以上のみ） }
         message: { type: string, maxLength: 100, description: 吹き出しに出す一言（任意） }
@@ -628,7 +693,7 @@ components:
             additionalProperties: true
         info:
           type: array
-          description: 情報取得対象（管理I/F の IP。デバイスに SSH ポートの指定があれば sshPort も付く。SSH ユーザーは含まれない＝チェッカーは自前の監視アカウントで接続する）
+          description: 情報取得対象（管理I/F の IP。デバイスに SSH ポートの指定があれば sshPort も付く。踏み台デバイスを設定したデバイスには解決済み経路 jumpRoute も付く。SSH ユーザーは含まれない＝チェッカーは自前の監視アカウントで接続する）
           items:
             type: object
             properties:
@@ -638,6 +703,17 @@ components:
               interfaceName: { type: string }
               ip: { type: string }
               sshPort: { type: integer }
+              jumpRoute:
+                type: array
+                description: 踏み台経路（接続順。最初の踏み台が先頭。経路がある場合のみ付き、途中の踏み台にアドレスが無い場合は付かない）
+                items:
+                  type: object
+                  required: [deviceId, deviceName, ip]
+                  properties:
+                    deviceId: { type: integer }
+                    deviceName: { type: string }
+                    ip: { type: string }
+                    sshPort: { type: integer }
             additionalProperties: true
     Plugin:
       type: object
@@ -820,7 +896,7 @@ paths:
     get:
       tags: [台帳]
       summary: 台帳 YAML のエクスポート
-      description: 1プロジェクト分の台帳を YAML（ouchi-ledger/21）で返す。project の指定は必須（省略時は 400）。
+      description: 1プロジェクト分の台帳を YAML（ouchi-ledger/22）で返す。project の指定は必須（省略時は 400）。
       operationId: exportLedger
       parameters:
         - name: project
@@ -840,7 +916,7 @@ paths:
     post:
       tags: [台帳]
       summary: 台帳 YAML のインポート
-      description: YAML 全体を検証し、問題がなければトランザクションで台帳を置き換える。検証エラー時は DB を変更しない。
+      description: YAML 全体を検証し、問題がなければトランザクションで台帳を置き換える。検証エラー時は DB を変更しない。現行形式は ouchi-ledger/22（デバイスの踏み台参照はキー jumpDevice）。旧形式は段階変換で取り込め、jumpDevice の欠落は直接接続として扱う。
       operationId: importLedger
       requestBody:
         required: true
@@ -1133,7 +1209,7 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
     delete:
       tags: [台帳]
-      summary: デバイス削除（紐づきがあれば409）
+      summary: デバイス削除（紐づき・踏み台参照があれば409）
       operationId: deleteDevice
       responses:
         "200":

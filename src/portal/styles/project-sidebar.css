@@ -402,3 +402,33 @@
     width: 168px;
   }
 }
+
+/* Project action badge (2026-12-13): only on the selected rail
+   icon, when a plugin declares project actions. Pressing the
+   icon again opens the action menu. */
+.ouchi-project-rail-icon {
+  position: relative;
+}
+
+.ouchi-project-sidebar .ouchi-project-rail-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: #fff;
+  border: 1px solid #ddd6f3;
+  color: #463a75;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}

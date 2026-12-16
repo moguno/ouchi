@@ -618,7 +618,7 @@ export class PortalDatabase {
         `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
                 ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
                 meter_enabled, description, properties, plugin_properties, instruction_properties, sort_order,
-                management_interface_id
+                management_interface_id, jump_device_id
          FROM devices
          ORDER BY sort_order, COALESCE(NULLIF(petname, ''), hostname), id`,
       )
@@ -659,11 +659,11 @@ export class PortalDatabase {
           (project_id, hostname, petname, category, ssh_user, ssh_port,
            ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
            meter_enabled, description, properties, instruction_properties, sort_order,
-           management_interface_id)
+           management_interface_id, jump_device_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
                               FROM devices WHERE project_id = ?)),
-                 ?)`,
+                 ?, ?)`,
       )
       .run(
         input.projectId ?? 1,
@@ -685,6 +685,7 @@ export class PortalDatabase {
         input.sortOrder ?? null,
         input.projectId ?? 1,
         input.managementInterfaceId ?? null,
+        input.jumpDeviceId ?? null,
       );
     return this.getDevice(asNumber(result.lastInsertRowid))!;
   }
@@ -708,7 +709,8 @@ export class PortalDatabase {
              properties = COALESCE(?, properties),
              instruction_properties = COALESCE(?, instruction_properties),
              sort_order = COALESCE(?, sort_order),
-             management_interface_id = ?
+             management_interface_id = ?,
+             jump_device_id = ?
          WHERE id = ?`,
       )
       .run(
@@ -732,6 +734,11 @@ export class PortalDatabase {
         instructionPropertiesForSave(input),
         Object.hasOwn(input, "sortOrder") ? (input.sortOrder ?? null) : null,
         input.managementInterfaceId ?? null,
+        // Absent key keeps the stored jump device (ordinary saves
+        // from older clients must not clear it); explicit null clears.
+        Object.hasOwn(input, "jumpDeviceId")
+          ? (input.jumpDeviceId ?? null)
+          : currentDevice.jumpDeviceId,
         id,
       );
     return this.getDevice(id);
@@ -739,7 +746,12 @@ export class PortalDatabase {
 
   deviceDeletionBlockers(
     id: number,
-  ): { interfaces: number; services: number; relations: number } {
+  ): {
+    interfaces: number;
+    services: number;
+    relations: number;
+    jumpDevices: number;
+  } {
     const interfaceRow = this.database
       .prepare(
         `SELECT COUNT(*) AS count
@@ -776,7 +788,13 @@ export class PortalDatabase {
          )`,
       )
       .get(id, id, id, id) as { count: number };
+    const jumpRow = this.database
+      .prepare(
+        "SELECT COUNT(*) AS count FROM devices WHERE jump_device_id = ?",
+      )
+      .get(id) as { count: number };
     return {
+      jumpDevices: asNumber(jumpRow.count),
       interfaces: asNumber(interfaceRow.count),
       services: asNumber(serviceRow.count),
       relations: asNumber(relationRow.count),
@@ -1059,7 +1077,7 @@ export class PortalDatabase {
     return (
       this.database
         .prepare(
-          `${RELATION_SELECT} ORDER BY r.id`,
+          `${RELATION_SELECT} ORDER BY r.sort_order, r.id`,
         )
         .all() as RelationRow[]
     ).map(toApiRelation);
@@ -1197,8 +1215,10 @@ export class PortalDatabase {
         `INSERT INTO relations
           (project_id, relation_name_id, from_interface_id, from_service_id,
            to_interface_id, to_service_id,
-           from_label, to_label, properties, instruction_properties)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           from_label, to_label, properties, instruction_properties, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
+                              FROM relations WHERE project_id = ?)))`,
       )
       .run(
         input.projectId ?? 1,
@@ -1211,6 +1231,8 @@ export class PortalDatabase {
         input.toLabel?.trim() ?? "",
         serializeProperties(input.properties),
         instructionPropertiesForSave(input) ?? serializeProperties({}),
+        input.sortOrder ?? null,
+        input.projectId ?? 1,
       );
     return this.getRelation(asNumber(result.lastInsertRowid))!;
   }
@@ -1235,7 +1257,8 @@ export class PortalDatabase {
              to_interface_id = ?, to_service_id = ?,
              from_label = ?, to_label = ?,
              properties = COALESCE(?, properties),
-             instruction_properties = COALESCE(?, instruction_properties)
+             instruction_properties = COALESCE(?, instruction_properties),
+             sort_order = COALESCE(?, sort_order)
          WHERE id = ?`,
       )
       .run(
@@ -1251,6 +1274,7 @@ export class PortalDatabase {
           ? serializeProperties(assertUserSaveAllowed(currentRelation, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
         instructionPropertiesForSave(input),
+        Object.hasOwn(input, "sortOrder") ? (input.sortOrder ?? null) : null,
         id,
       );
     return this.getRelation(id);
@@ -1427,7 +1451,7 @@ export class PortalDatabase {
       .prepare(
         `SELECT * FROM (${RELATION_SELECT})
          WHERE from_device_id = ? OR to_device_id = ?
-         ORDER BY id`,
+         ORDER BY sort_order, id`,
       )
       .all(deviceId, deviceId) as RelationRow[];
     const devices = this.listDevices();

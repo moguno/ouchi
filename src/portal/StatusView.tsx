@@ -1,23 +1,29 @@
 import "./styles/status-view.css";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { deviceName } from "./portalPresentation";
 import { sortNetworksForDisplay } from "./networkOrder";
-import { DeviceCategoryIcon } from "./DeviceCard";
+import { DeviceCategoryIcon, StatusBubble } from "./DeviceCard";
 import {
   DEVICE_CATEGORY_LABELS,
   PORTAL_DEVICE_CATEGORIES,
 } from "./types";
 import {
+  alarmVariant,
+  cardPropertyKeys,
   fileDisplayPath,
   formatElapsed,
-
-  importantPropertyKeys,
+  isFilePropertyValue,
+  isRangeMapValue,
   NO_NETWORK_KEY,
+  propertyAlarm,
+  resolveDisplayModes,
   statusPropertyRows,
   statusBubbleMaps,
   statusBubbleStructure,
   type ActiveEntryView,
   type StatusBubbleInfo,
+  type DisplayMode,
+  type StatusDisplayContext,
   type StatusEntryView,
   type StatusPropertyFile,
   type StatusPropertyLogFile,
@@ -34,66 +40,26 @@ import {
 } from "./urls";
 
 
-type ChipKind = "ok" | "warning" | "alert" | "timeout" | "none";
-
-interface Chip {
-  kind: ChipKind;
-  label: string;
-}
-
-const SEVERITY: Record<string, number> = {
-  healthy: 0,
-  debug: 1,
-  info: 2,
-  notice: 3,
-  warning: 4,
-  err: 5,
-  crit: 6,
-  alert: 7,
-  emerg: 8,
-};
-
-/** The chip for one entry on its own (no aggregation). Mirrors the
- * bubble priority: a reported err+ stays red even when timed out;
- * a timeout below err reads as the purple unknown state; nothing
- * reported yet reads as 未報告. */
-export function statusChip(entry: StatusEntryView | undefined): Chip {
-  if (!entry) {
-    return { kind: "none", label: "未報告" };
-  }
-  if (entry.level === null) {
-    // Monitored but silent since startup: the unknown state, same
-    // as the board's purple bubble. Without a timeout judgement the
-    // entry simply has nothing yet.
-    return entry.timedOut
-      ? { kind: "timeout", label: "ステータス不明" }
-      : { kind: "none", label: "未報告" };
-  }
-  const severity = SEVERITY[entry.level] ?? 0;
-  if (entry.timedOut && severity < SEVERITY.err) {
-    return { kind: "timeout", label: "ステータス不明" };
-  }
-  if (severity >= SEVERITY.err) return { kind: "alert", label: entry.level };
-  if (severity === SEVERITY.warning) {
-    return { kind: "warning", label: entry.level };
-  }
-  return { kind: "ok", label: entry.level };
-}
-
-function ChipView({ chip }: { chip: Chip }) {
-  return (
-    <span className={`ouchi-status-chip ouchi-status-chip--${chip.kind}`}>
-      {chip.label}
-    </span>
-  );
-}
-
 /** A text-height segmented meter (2026-12-09): five segments of
  * 20% each, the current segment filled partway. It sits at the
  * right edge of the card line instead of a full-width bar, so a
  * gauged line stays one row tall. */
 function SegmentMeter({ ratio }: { ratio: number }) {
   const percent = Math.min(100, Math.max(0, ratio * 100));
+  // The whole gauge takes the usage band's colour (2026-12-13
+  // user decision): under 20% black, then blue, green, yellow,
+  // and red from 80%. An unknown ratio keeps the CSS colour.
+  const color = !Number.isFinite(ratio)
+    ? undefined
+    : percent < 20
+      ? "#222222"
+      : percent < 40
+        ? "#2f6fd0"
+        : percent < 60
+          ? "#3d9b4f"
+          : percent < 80
+            ? "#e8c832"
+            : "#d43a2f";
   return (
     <span aria-hidden="true" className="ouchi-status-segmeter">
       {[0, 1, 2, 3, 4].map((index) => {
@@ -105,11 +71,30 @@ function SegmentMeter({ ratio }: { ratio: number }) {
           <span className="ouchi-status-segmeter-seg" key={index}>
             <span
               className="ouchi-status-segmeter-fill"
-              style={{ height: `${fill}%` }}
+              style={{ height: `${fill}%`, background: color }}
             />
           </span>
         );
       })}
+    </span>
+  );
+}
+
+/** A range-map folded (2026-12-13): the element gauges stand
+ * in a row, right-aligned — the card form, and the detail
+ * popup's folded form. */
+function RangeMapGauges({ value }: { value: StatusPropertyValue }) {
+  if (!isRangeMapValue(value)) {
+    return null;
+  }
+  return (
+    <span className="ouchi-status-range-map-gauges">
+      {value.value.map((element, index) => (
+        <SegmentMeter
+          key={`${element.label}-${index}`}
+          ratio={element.max > 0 ? element.current / element.max : NaN}
+        />
+      ))}
     </span>
   );
 }
@@ -147,13 +132,26 @@ function MetricIcon({ icon }: { icon: string }) {
 }
 
 function PropertyValueLines({ value }: { value: StatusPropertyValue }) {
+  if (isRangeMapValue(value)) {
+    return (
+      <span className="ouchi-status-metric-value">
+        <span className="ouchi-status-metric-line">
+          <RangeMapGauges value={value} />
+        </span>
+      </span>
+    );
+  }
   const rows = statusPropertyRows(value);
   const anyRatio = rows.some((row) => row.ratio !== undefined);
   return (
     <span className="ouchi-status-metric-value">
       {rows.map((row, index) => (
         <span
-          className="ouchi-status-metric-item"
+          className={`ouchi-status-metric-item${
+            alarmClass(row.alarmLevel)
+              ? ` ${alarmClass(row.alarmLevel)}`
+              : ""
+          }`}
           key={row.label ?? index}
         >
           <span className="ouchi-status-metric-line">
@@ -191,6 +189,12 @@ function PropertyValueLines({ value }: { value: StatusPropertyValue }) {
   );
 }
 
+/** The tint class for an alarmed property's value area. */
+function alarmClass(level?: string): string | undefined {
+  const variant = alarmVariant(level);
+  return variant ? `ouchi-status-metric-alarm--${variant}` : undefined;
+}
+
 function MetricValue({
   entry,
   propertyKey,
@@ -216,9 +220,13 @@ function MetricValue({
  */
 export function StatusView({
   data,
+  display,
   status,
 }: {
   data: PortalDataV2;
+  /** display.* resolution inputs (project instruction layer +
+   * plugin declarations); absent = important-flag behaviour. */
+  display?: StatusDisplayContext;
   status: StatusResponseView | null;
 }) {
   // The detail popup is opened from one card, and its integrated
@@ -324,51 +332,9 @@ export function StatusView({
                 : NO_NETWORK_KEY,
           })),
         }),
+        display,
       )
     : null;
-
-  // The header chip for a device card: it follows the card's
-  // tiered judgement (the same tiers as the board bubble, scoped
-  // to this card's network); the label is the driving level, or
-  // the unknown tier's fixed wording.
-  const chipFor = (
-    device: PortalDevice,
-    entry: StatusEntryView | undefined,
-    networkKey: string,
-  ): Chip => {
-    const bubble = bubbleMaps?.byDeviceNetwork.get(
-      `${device.id}:${networkKey}`,
-    );
-    let chip: Chip;
-    if (bubble?.kind === "timeout") {
-      chip = { kind: "timeout", label: bubble.label ?? "ステータス不明" };
-    } else if (bubble?.kind === "alert") {
-      chip = { kind: "alert", label: bubble.level ?? "err" };
-    } else if (bubble?.kind === "warning") {
-      chip = { kind: "warning", label: bubble.level ?? "warning" };
-    } else if (!entry || entry.level === null) {
-      // No judgement on this card and no status level of its
-      // own: fall back to the reachability fact when there is
-      // one (a device that answers but never sent metrics reads
-      // healthy), then to 未報告. (Services never feed the
-      // device judgement at all. An unreachable or silent
-      // reachability already drove a bubble above, so only the
-      // reachable case reaches this fallback.)
-      if (entry?.active?.active === true) {
-        chip = statusChip({
-          id: 0,
-          level: "healthy",
-          effectiveLevel: "healthy",
-          timedOut: false,
-        });
-      } else {
-        chip = { kind: "none", label: "未報告" };
-      }
-    } else {
-      chip = statusChip(entry);
-    }
-    return chip;
-  };
 
   // The connect button's URLs for one device against one of its
   // interfaces (the card's section interface, or the detail
@@ -389,13 +355,16 @@ export function StatusView({
 
   const cardFor = (device: PortalDevice, networkKey: string) => {
     const entry = deviceEntries.get(Number(device.id));
-    const chip = chipFor(device, entry, networkKey);
+    const modes = entry
+      ? resolveDisplayModes(entry, display)
+      : new Map<string, DisplayMode>();
     const bubble = bubbleMaps?.byDeviceNetwork.get(
       `${device.id}:${networkKey}`,
     );
-    // The card shows the keys the reporter flagged important,
-    // in report order (2026-12-10; the display profile is gone).
-    const keys = importantPropertyKeys(entry?.properties);
+    // The card shows the important keys, in report order: the
+    // display.* select when the reporter declares it, else the
+    // reported important flag (2026-12-10 / 2026-12-13).
+    const keys = cardPropertyKeys(entry?.properties, modes);
     // The card sits inside one network's section, so its IP line
     // lists only that network's interfaces (2026-12-07) — the
     // no-network section lists interfaces without a known
@@ -416,10 +385,17 @@ export function StatusView({
       bubble?.kind === "timeout" || (statusExpected && entry?.timedOut);
     return (
       <article
-        className={`ouchi-status-card${stale ? " is-stale" : ""}`}
+        className={`ouchi-status-card${stale ? " is-stale" : ""}${
+          device.monitorEnabled === false ? " is-unmonitored" : ""
+        }`}
         key={device.id}
         onClick={() => setDetailCard({ deviceId: device.id, networkKey })}
       >
+        {/* The map view's alarm bubble, shared as-is (2026-12-14):
+            warning yellow, err+ red, timeout purple, several
+            alarms cycling every three seconds. The bubble info
+            already excludes hidden keys. */}
+        <StatusBubble info={bubble} />
         <header>
           {connect && (
             <DeviceConnectButton
@@ -432,7 +408,6 @@ export function StatusView({
             target={{ type: "device", deviceId: Number(device.id) }}
           />
           <h3>{deviceName(device)}</h3>
-          <ChipView chip={chip} />
         </header>
         <p className="ouchi-status-card-sub">
           {ifaces.length > 0
@@ -446,7 +421,16 @@ export function StatusView({
           {keys.map((key) => (
             <div className="ouchi-status-metric-row" key={key}>
               <dt title={key}>{key}</dt>
-              <dd>
+              <dd
+                className={alarmClass(
+                  entry?.properties?.[key]
+                    ? entry.properties[key].type === "array" ||
+                        entry.properties[key].type === "map"
+                      ? entry.properties[key].alarm?.level
+                      : propertyAlarm(entry.properties[key])?.level
+                    : undefined,
+                )}
+              >
                 <MetricValue entry={entry} propertyKey={key} />
               </dd>
             </div>
@@ -540,6 +524,14 @@ export function StatusView({
             })(),
           )}
           device={detailDevice}
+          displayModes={(() => {
+            const entry = deviceEntries.get(
+              Number(detailDevice.id),
+            );
+            return entry
+              ? resolveDisplayModes(entry, display)
+              : new Map<string, DisplayMode>();
+          })()}
           entry={deviceEntries.get(Number(detailDevice.id))}
           ifaces={interfacesByDevice.get(detailDevice.id) ?? []}
           onClose={() => setDetailCard(null)}
@@ -618,8 +610,11 @@ function FileRow({
   const displayPath = fileDisplayPath(file.path);
   const slash = displayPath.lastIndexOf("/");
   const dir = slash > 0 ? displayPath.slice(0, slash) : "";
+  const tint = alarmClass(file.alarm?.level);
   return (
-    <div className="ouchi-status-file-row">
+    <div
+      className={`ouchi-status-file-row${tint ? ` ${tint}` : ""}`}
+    >
       <FileGlyph />
       <span className="ouchi-status-file-name">{file.name}</span>
       {dir && <span className="ouchi-status-file-dir">{dir}</span>}
@@ -846,6 +841,7 @@ function DeviceDetailDialog({
   bubble,
   connectUrls,
   device,
+  displayModes,
   entry,
   ifaces,
   onClose,
@@ -859,6 +855,9 @@ function DeviceDetailDialog({
   /** The title's connect button (SSH/SFTP/管理画面), or null to hide it. */
   connectUrls: DeviceConnectTargets | null;
   device: PortalDevice;
+  /** Per-key display modes: hidden keys leave no row (and no
+   * file row) in the popup. */
+  displayModes: ReadonlyMap<string, DisplayMode>;
   entry: StatusEntryView | undefined;
   ifaces: PortalDataV2["interfaces"];
   onClose: () => void;
@@ -869,6 +868,12 @@ function DeviceDetailDialog({
   const [viewingFile, setViewingFile] = useState<FileProperty | null>(
     null,
   );
+  /** Range-array keys expanded in the popup (folded by
+   * default); section-qualified so resources and spec keys
+   * never share a toggle. */
+  const [expandedRangeMaps, setExpandedRangeMaps] = useState<
+    ReadonlySet<string>
+  >(new Set());
   const viewingFileRef = useRef<FileProperty | null>(null);
   viewingFileRef.current = viewingFile;
 
@@ -892,20 +897,20 @@ function DeviceDetailDialog({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  const statusProperties = Object.entries(entry?.properties ?? {});
+  const statusProperties = Object.entries(
+    entry?.properties ?? {},
+  ).filter(([key]) => displayModes.get(key) !== "hidden");
   // Reported files ride the status as callback references
   // (2026-12-10): the file section collects the status's file
   // values — singles and all-file arrays — and the viewer
-  // fetches the content from the reporting plugin.
-  const fileProperties = statusProperties.filter(
-    ([, value]) =>
-      value.type === "file" ||
-      value.type === "logfile" ||
-      (value.type === "array" &&
-        value.value.length > 0 &&
-        value.value.every(
-          (item) => item.type === "file" || item.type === "logfile",
-        )),
+  // fetches the content from the reporting plugin. They live
+  // in that section alone: the resources section's generic
+  // rows exclude them, so Files / Logs never show twice.
+  const fileProperties = statusProperties.filter(([, value]) =>
+    isFilePropertyValue(value),
+  );
+  const resourceProperties = statusProperties.filter(
+    ([, value]) => !isFilePropertyValue(value),
   );
   const spec = entry?.spec ?? null;
   const specProperties = Object.entries(spec?.properties ?? {});
@@ -920,18 +925,114 @@ function DeviceDetailDialog({
   // 5分前) — no label, no absolute datetime (2026-12-07).
   const elapsedOnly = (iso: string) =>
     formatElapsed(Date.now() - Date.parse(iso));
+  // Detail rows are table-like (2026-12-13, mock A): a scalar
+  // property is one line — name left, value right — while a
+  // collection (several value lines) gets a small group head
+  // with its lines indented under it. Cards keep the stacked
+  // layout; only the popup reads this way.
   const propertyRows = (
     properties: Array<[string, StatusPropertyValue]>,
+    section: string,
   ) => (
     <dl className="ouchi-status-metrics ouchi-status-detail-metrics">
-      {properties.map(([key, value]) => (
-        <div className="ouchi-status-metric-row" key={key}>
-          <dt>{key}</dt>
-          <dd>
-            <PropertyValueLines value={value} />
-          </dd>
-        </div>
-      ))}
+      {properties.map(([key, value]) => {
+        if (isRangeMapValue(value)) {
+          // Folded by default (2026-12-13): name + the element
+          // gauges in a row, tinted by the worst element alarm;
+          // expanded, the header keeps the gauges and each
+          // element gets its own indented line, tinted by its
+          // own alarm.
+          const toggleKey = `${section}:${key}`;
+          const expanded = expandedRangeMaps.has(toggleKey);
+          const headerAlarm = alarmClass(
+            expanded
+              ? value.alarm?.level
+              : propertyAlarm(value)?.level,
+          );
+          return (
+            <Fragment key={key}>
+              <div
+                className={`ouchi-status-metric-row is-range-map${
+                  headerAlarm ? ` ${headerAlarm}` : ""
+                }`}
+                key={key}
+              >
+                <dt>
+                  <button
+                    aria-expanded={expanded}
+                    className="ouchi-status-range-map-toggle"
+                    onClick={() =>
+                      setExpandedRangeMaps((current) => {
+                        const next = new Set(current);
+                        if (next.has(toggleKey)) {
+                          next.delete(toggleKey);
+                        } else {
+                          next.add(toggleKey);
+                        }
+                        return next;
+                      })
+                    }
+                    type="button"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="ouchi-status-range-map-tri"
+                    >
+                      {expanded ? "▼" : "▶"}
+                    </span>
+                    {key}
+                  </button>
+                </dt>
+                <dd>
+                  <RangeMapGauges value={value} />
+                </dd>
+              </div>
+              {expanded &&
+                statusPropertyRows(value).map((row, index) => {
+                  const rowAlarm = alarmClass(row.alarmLevel);
+                  return (
+                    <div
+                      className={`ouchi-status-metric-row is-range-map-item${
+                        rowAlarm ? ` ${rowAlarm}` : ""
+                      }`}
+                      key={`${key}-${index}`}
+                    >
+                      <dt title={row.label}>{row.label}</dt>
+                      <dd>
+                        <span className="ouchi-status-metric-line">
+                          <span
+                            className="ouchi-status-metric-text"
+                            title={row.text}
+                          >
+                            {row.text}
+                          </span>
+                          {row.ratio !== undefined && (
+                            <SegmentMeter ratio={row.ratio} />
+                          )}
+                        </span>
+                      </dd>
+                    </div>
+                  );
+                })}
+            </Fragment>
+          );
+        }
+        const collection = statusPropertyRows(value).length > 1;
+        const alarm = alarmClass(value.alarm?.level);
+        return (
+          <div
+            className={`ouchi-status-metric-row${
+              collection ? " is-collection" : ""
+            }${alarm ? ` ${alarm}` : ""}`}
+            key={key}
+          >
+            <dt>{key}</dt>
+            <dd>
+              <PropertyValueLines value={value} />
+            </dd>
+          </div>
+        );
+      })}
     </dl>
   );
 
@@ -985,6 +1086,7 @@ function DeviceDetailDialog({
           </button>
         </header>
 
+        <div className="ouchi-status-detail-body">
         {bubble?.alarms?.length ? (
           // The popup never cycles: every raised alarm is listed
           // in the band (2026-12-10).
@@ -1043,8 +1145,8 @@ function DeviceDetailDialog({
               </span>
             )}
           </div>
-          {statusProperties.length > 0 ? (
-            propertyRows(statusProperties)
+          {resourceProperties.length > 0 ? (
+            propertyRows(resourceProperties, "resources")
           ) : (
             !entry && (
               <p className="ouchi-status-empty">
@@ -1055,6 +1157,27 @@ function DeviceDetailDialog({
 
           </div>
           <div className="ouchi-status-detail-column">
+          <div className="ouchi-status-detail-section-head">
+            <h4 className="ouchi-status-detail-section">スペック</h4>
+            {spec && (
+              <span className="ouchi-status-detail-meta">
+                {elapsedOnly(spec.lastModified)}
+              </span>
+            )}
+          </div>
+          {spec ? (
+            specProperties.length > 0 ? (
+              propertyRows(specProperties, "spec")
+            ) : (
+              <p className="ouchi-status-empty">
+                スペックは報告されていません
+              </p>
+            )
+          ) : (
+            <p className="ouchi-status-empty">
+              スペックはまだ報告されていません
+            </p>
+          )}
           <div className="ouchi-status-detail-section-head">
             <h4 className="ouchi-status-detail-section">ファイル</h4>
             {entry?.lastModified && (
@@ -1094,28 +1217,8 @@ function DeviceDetailDialog({
             </p>
           )}
 
-          <div className="ouchi-status-detail-section-head">
-            <h4 className="ouchi-status-detail-section">スペック</h4>
-            {spec && (
-              <span className="ouchi-status-detail-meta">
-                {elapsedOnly(spec.lastModified)}
-              </span>
-            )}
           </div>
-          {spec ? (
-            specProperties.length > 0 ? (
-              propertyRows(specProperties)
-            ) : (
-              <p className="ouchi-status-empty">
-                スペックは報告されていません
-              </p>
-            )
-          ) : (
-            <p className="ouchi-status-empty">
-              スペックはまだ報告されていません
-            </p>
-          )}
-          </div>
+        </div>
         </div>
       </section>
       {viewingFile && (

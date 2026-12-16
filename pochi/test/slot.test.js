@@ -4,6 +4,39 @@ import { MailSlot, buildJoinEvent } from "../src/slot.js";
 import { createPochi } from "../src/main.js";
 import { createWebServer } from "../src/web.js";
 
+const DISPLAY_OPTIONS = [
+  { value: "important", displayName: "重要" },
+  { value: "normal", displayName: "通常" },
+  { value: "hidden", displayName: "なし" },
+];
+
+function displayDeclaration(name, slug, fallback) {
+  return {
+    name: `display.${slug}`,
+    displayName: name,
+    type: "select",
+    options: DISPLAY_OPTIONS,
+    default: fallback,
+  };
+}
+
+function thresholdDeclarations(name, slug, unit) {
+  return [
+    {
+      name: `threshold.${slug}.warning`,
+      displayName: `${name} 警告しきい値（${unit}）`,
+      type: "number",
+      default: 85,
+    },
+    {
+      name: `threshold.${slug}.err`,
+      displayName: `${name} 異常しきい値（${unit}）`,
+      type: "number",
+      default: 95,
+    },
+  ];
+}
+
 const JOIN = {
   type: "join",
   name: "pochi",
@@ -11,6 +44,33 @@ const JOIN = {
   description: "デバイスの死活監視と情報収集を行うプラグイン",
   settings: { port: 8091, path: "/" },
   propertySchema: {
+    // 表示3値はプロジェクト単位。ステータス項目の default は重要
+    // 既定を写し、スペック項目は全て normal
+    projects: [
+      displayDeclaration("CPU", "cpu", "important"),
+      displayDeclaration("Memory", "memory", "important"),
+      displayDeclaration("Swap", "swap", "normal"),
+      displayDeclaration("Disks", "disks", "important"),
+      displayDeclaration("Temp", "temp", "important"),
+      displayDeclaration("Fans", "fans", "normal"),
+      displayDeclaration("NIC", "nic", "normal"),
+      displayDeclaration("IOWait", "iowait", "normal"),
+      displayDeclaration("Top CPU", "top-cpu", "normal"),
+      displayDeclaration("Top Memory", "top-memory", "normal"),
+      displayDeclaration("TCP ports", "tcp-ports", "normal"),
+      displayDeclaration("UDP ports", "udp-ports", "normal"),
+      displayDeclaration("Package updates", "package-updates", "normal"),
+      displayDeclaration("OS", "os", "normal"),
+      displayDeclaration("Kernel", "kernel", "normal"),
+      displayDeclaration("CPU model", "cpu-model", "normal"),
+      displayDeclaration("Cores", "cores", "normal"),
+      displayDeclaration("Threads", "threads", "normal"),
+      displayDeclaration("Board", "board", "normal"),
+      displayDeclaration("USB", "usb", "normal"),
+      displayDeclaration("Storage", "storage", "normal"),
+      displayDeclaration("Machine", "machine", "normal"),
+      displayDeclaration("Hostname", "hostname", "normal"),
+    ],
     devices: [
       {
         name: "log.files",
@@ -27,6 +87,12 @@ const JOIN = {
         placeholder: "/etc/...",
         description: "ファイルとして宣言するファイル（全文）",
       },
+      // 警報しきい値はデバイス単位
+      ...thresholdDeclarations("CPU", "cpu", "%"),
+      ...thresholdDeclarations("Memory", "memory", "%"),
+      ...thresholdDeclarations("Swap", "swap", "%"),
+      ...thresholdDeclarations("Disks", "disks", "%"),
+      ...thresholdDeclarations("Temp", "temp", "℃"),
     ],
   },
 };

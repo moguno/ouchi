@@ -40,28 +40,30 @@ test("buildPage は3タブと「いまの状態」と設定タブの初期値を
   // 設定タブの先頭には「SSH の設定」（ユーザー名のテキスト欄）がある
   assert.match(html, /SSH の設定/);
   assert.match(html, /id="sshuser"/);
-  // 設定タブの項目はステータス / スペックの2表で、列はモックどおり
-  // （ステータス表: 項目／送る／重要／警告／異常。両表とも項目列は
+  // 設定タブの項目はステータス / スペックの2表で、列は項目／送る
+  // のみ（表示としきい値は ouchi 側へ移行済み。両表とも項目列は
   // 150px 固定で「送る」列の位置を揃える）
   assert.match(html, /id="stable-status"/);
   assert.match(html, /id="stable-spec"/);
-  assert.match(html, /<th>項目<\/th><th>送る<\/th><th>重要<\/th><th>警告<\/th><th>異常<\/th>/);
-  assert.match(html, /<th>項目<\/th><th>送る<\/th>/);
+  assert.equal((html.match(/<th>項目<\/th><th>送る<\/th>/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /<th>重要<\/th>|<th>警告<\/th>|<th>異常<\/th>/);
   assert.equal((html.match(/width:150px/g) ?? []).length, 2);
   // 設定タブの初期値には全項目と既定のしきい値が入る
   const json = /id="pochi-settings-data">([^<]+)</.exec(html)[1];
   const data = JSON.parse(json);
-  assert.equal(data.items.length, 18);
+  assert.equal(data.items.length, 23);
   assert.deepEqual(data.current.thresholds.CPU, { warn: 85, err: 95 });
   // 項目定義はグループを持ち、Hostname はスペック（旧 identity）
   const byName = new Map(data.items.map((item) => [item.name, item]));
   assert.equal(byName.get("CPU").group, "status");
+  assert.equal(byName.get("NIC").group, "status");
+  assert.equal(byName.get("TCP ports").group, "status");
+  assert.equal(byName.get("UDP ports").group, "status");
   assert.equal(byName.get("Hostname").group, "spec");
   assert.equal(byName.get("Machine").group, "spec");
-  // 重要フラグの既定: CPU はオン、Fans はオフ、スペック項目は持たない
-  assert.equal(data.current.items.CPU.important, true);
-  assert.equal(data.current.items.Fans.important, false);
-  assert.equal("important" in data.current.items.Hostname, false);
+  // 項目は送るかどうかだけを持つ
+  assert.deepEqual(data.current.items.CPU, { enabled: true });
+  assert.deepEqual(data.current.items.Fans, { enabled: true });
   assert.equal(data.current.sshUser, "ouchi");
   assert.equal(data.defaults.sshUser, "ouchi");
 });

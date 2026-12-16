@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS relations (
   from_label TEXT NOT NULL DEFAULT '',
   to_label TEXT NOT NULL DEFAULT '',
   properties TEXT NOT NULL DEFAULT '{}',
+  sort_order INTEGER NOT NULL DEFAULT 0,
   CHECK ((from_interface_id IS NULL) <> (from_service_id IS NULL)),
   CHECK ((to_interface_id IS NULL) <> (to_service_id IS NULL)),
   CHECK (

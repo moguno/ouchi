@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { StatusView } from "../src/portal/StatusView";
 import type { StatusResponseView } from "../src/portal/statusPresentation";
@@ -124,10 +130,87 @@ describe("StatusView", () => {
     expect(screen.getByText("310 / 400 GB")).toBeTruthy();
     // Services are not listed on the cards (2026-12-07).
     expect(screen.queryByText("おうちGit")).toBeNull();
-    // The timed-out device keeps its chip but its metrics read as
-    // unknown — stale numbers must not look alive.
-    expect(screen.getByText("デバイス情報不明")).toBeTruthy();
+    // The timed-out device's metrics read as unknown — stale
+    // numbers must not look alive.
+    expect(screen.getAllByText("デバイス情報不明").length).toBeGreaterThan(0);
     expect(screen.queryByText("6 %")).toBeNull();
+  });
+
+  it("shows the map view's alarm bubble on cards, cycling several alarms", () => {
+    vi.useFakeTimers();
+    try {
+      const alarmed: StatusResponseView = {
+        ...status,
+        devices: status.devices.map((device) =>
+          device.id === 1
+            ? {
+                ...device,
+                level: "err",
+                effectiveLevel: "err",
+                aggregatedLevel: "err",
+                properties: {
+                  CPU: {
+                    type: "int",
+                    value: 97,
+                    unit: "%",
+                    important: true,
+                    alarm: { level: "warning", message: "CPU高負荷" },
+                  },
+                  Disks: {
+                    type: "map",
+                    important: true,
+                    items: {
+                      sda: {
+                        type: "range-int",
+                        current: 310,
+                        max: 400,
+                        unit: "GB",
+                      },
+                    },
+                    alarm: { level: "err", message: "ディスク90%" },
+                  },
+                },
+              }
+            : device,
+        ),
+      };
+      const { container } = render(
+        <StatusView data={data} status={alarmed} />,
+      );
+      // Worst alarm colours the bubble; its words cycle every 3s.
+      const bubble = container.querySelector(
+        ".ouchi-status-bubble--alert",
+      );
+      expect(bubble?.textContent).toBe("CPU高負荷");
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(bubble?.textContent).toBe("ディスク90%");
+      // The timed-out device carries the purple timeout bubble.
+      const timeout = container.querySelector(
+        ".ouchi-status-bubble--timeout",
+      );
+      expect(timeout?.textContent).toBe("デバイス情報不明");
+      // The header warning/error chip is abolished (2026-12-14):
+      // the bubble carries the alarm state on its own.
+      expect(container.querySelector(".ouchi-status-chip")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("dims the card of a monitoring-off device", () => {
+    const unmonitored: PortalDataV2 = {
+      ...data,
+      devices: data.devices.map((device) =>
+        device.id === "2" ? { ...device, monitorEnabled: false } : device,
+      ),
+    };
+    render(<StatusView data={unmonitored} status={status} />);
+    const card = screen.getByText("Beelink").closest("article");
+    expect(card?.className).toContain("is-unmonitored");
+    const monitored = screen.getByText("NanoPi-R2S").closest("article");
+    expect(monitored?.className).not.toContain("is-unmonitored");
   });
 
   it("shows only the important-flagged keys on cards, without any warning banner", () => {
@@ -293,8 +376,8 @@ describe("StatusView", () => {
                 properties: {
                   OS: { type: "long-string", value: "Armbian 26.11 trixie" },
                   Cores: { type: "int", value: 4 },
-                  Machine: { type: "string", value: "rockchip64" },
-                  Hostname: { type: "string", value: "nanopi-r2s" },
+                  Machine: { type: "short-string", value: "rockchip64" },
+                  Hostname: { type: "short-string", value: "nanopi-r2s" },
                 },
                 lastModified: recent,
               },
@@ -607,6 +690,16 @@ describe("StatusView", () => {
               ...device,
               properties: {
                 ...device.properties,
+                Files: {
+                  type: "array",
+                  value: [
+                    {
+                      type: "file",
+                      name: "config.yaml",
+                      path: "/file/1/etc/config.yaml",
+                    },
+                  ],
+                },
                 Logs: {
                   type: "array",
                   value: [
@@ -625,11 +718,14 @@ describe("StatusView", () => {
     };
     render(<StatusView data={data} status={withFiles} />);
     fireEvent.click(screen.getByText("NanoPi-R2S"));
-    // The file section groups the array under its key and shows
-    // the on-device directory (the callback prefix stripped).
-    // ("Logs" also labels the same array in the resources
-    // section, where file values render as name-only rows.)
-    expect(screen.getAllByText("Logs").length).toBeGreaterThan(0);
+    // The file section groups each array under its key and
+    // shows the on-device directory (the callback prefix
+    // stripped). File properties live there alone — the
+    // resources section must not repeat them as generic rows.
+    expect(screen.getAllByText("Files")).toHaveLength(1);
+    expect(screen.getAllByText("config.yaml")).toHaveLength(1);
+    expect(screen.getAllByText("Logs")).toHaveLength(1);
+    expect(screen.getAllByText("messages")).toHaveLength(1);
     expect(screen.getByText("/var/log")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "messagesを開く" }));
     // The viewer fetches the content from the reporting plugin:
@@ -685,4 +781,212 @@ describe("StatusView", () => {
     vi.unstubAllGlobals();
   });
 
+});
+
+describe("range-map folded display (2026-12-13)", () => {
+  it("shows gauges on the card and folds in the detail popup", () => {
+    const rangeStatus: StatusResponseView = {
+      timeoutSeconds: 300,
+      devices: [
+        {
+          id: 1,
+          level: "warning",
+          description: "disk",
+          properties: {
+            Disks: {
+              type: "range-map-int",
+              important: true,
+              value: [
+                { label: "/", current: 49, max: 94, unit: "GB" },
+                {
+                  label: "/data",
+                  current: 182,
+                  max: 200,
+                  unit: "GB",
+                  alarm: { level: "warning", message: "/data 91%" },
+                },
+              ],
+            },
+          },
+          lastModified: recent,
+          timedOut: false,
+          effectiveLevel: "warning",
+          aggregatedLevel: "warning",
+        },
+      ],
+      services: [],
+    };
+    const { container } = render(
+      <StatusView data={data} status={rangeStatus} />,
+    );
+    // Card: folded gauges only — no element labels or values.
+    expect(screen.getByText("Disks")).toBeTruthy();
+    expect(screen.queryByText("/data")).toBeNull();
+    expect(
+      container.querySelectorAll(".ouchi-status-range-map-gauges .ouchi-status-segmeter"),
+    ).toHaveLength(2);
+    // Detail: folded by default, tinted by the element alarm.
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    const toggle = screen.getByRole("button", { name: /Disks/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("/data")).toBeNull();
+    expect(
+      container.querySelector(
+        ".ouchi-status-metric-row.is-range-map.ouchi-status-metric-alarm--warning",
+      ),
+    ).toBeTruthy();
+    // Expanded: element lines appear, the alarmed one tinted.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("/data")).toBeTruthy();
+    expect(screen.getByText("182 / 200 GB")).toBeTruthy();
+    expect(
+      container.querySelector(
+        ".ouchi-status-metric-row.is-range-map-item.ouchi-status-metric-alarm--warning",
+      ),
+    ).toBeTruthy();
+  });
+});
+
+describe("array element alarms (2026-12-14)", () => {
+  it("tints the alarmed element lines on the card and in the detail", () => {
+    const arrayStatus: StatusResponseView = {
+      timeoutSeconds: 300,
+      devices: [
+        {
+          id: 1,
+          level: "err",
+          description: "fan",
+          properties: {
+            Fans: {
+              type: "array",
+              important: true,
+              value: [
+                { type: "int", value: 1200, unit: "rpm" },
+                {
+                  type: "int",
+                  value: 0,
+                  unit: "rpm",
+                  alarm: { level: "err", message: "fan2 停止" },
+                },
+                {
+                  type: "short-string",
+                  value: "fan3 低速",
+                  alarm: { level: "warning", message: "fan3 低速" },
+                },
+              ],
+            },
+          },
+          lastModified: recent,
+          timedOut: false,
+          effectiveLevel: "err",
+          aggregatedLevel: "err",
+        },
+      ],
+      services: [],
+    };
+    const { container } = render(
+      <StatusView data={data} status={arrayStatus} />,
+    );
+    // Card: only the alarmed element lines tint, not the whole
+    // value area.
+    expect(
+      container.querySelectorAll(
+        ".ouchi-status-metric-item.ouchi-status-metric-alarm--alert",
+      ),
+    ).toHaveLength(1);
+    expect(
+      container.querySelectorAll(
+        ".ouchi-status-metric-item.ouchi-status-metric-alarm--warning",
+      ),
+    ).toHaveLength(1);
+    expect(
+      container.querySelector("dd.ouchi-status-metric-alarm--alert"),
+    ).toBeNull();
+    // Detail: the same element lines tint there too.
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    const dialog = screen.getByRole("dialog");
+    expect(
+      dialog.querySelectorAll(
+        ".ouchi-status-metric-item.ouchi-status-metric-alarm--alert",
+      ),
+    ).toHaveLength(1);
+    expect(
+      dialog.querySelectorAll(
+        ".ouchi-status-metric-item.ouchi-status-metric-alarm--warning",
+      ),
+    ).toHaveLength(1);
+  });
+});
+
+describe("map element alarms (2026-12-14)", () => {
+  it("tints the alarmed item lines on the card and in the detail", () => {
+    const mapStatus: StatusResponseView = {
+      timeoutSeconds: 300,
+      devices: [
+        {
+          id: 1,
+          level: "err",
+          description: "temp",
+          properties: {
+            Temp: {
+              type: "map",
+              important: true,
+              items: {
+                cpu: { type: "double", value: 55, unit: "°C" },
+                nvme: {
+                  type: "double",
+                  value: 82,
+                  unit: "°C",
+                  alarm: { level: "err", message: "nvme 82°C" },
+                },
+                board: {
+                  type: "double",
+                  value: 61,
+                  unit: "°C",
+                  alarm: { level: "warning", message: "board 61°C" },
+                },
+              },
+            },
+          },
+          lastModified: recent,
+          timedOut: false,
+          effectiveLevel: "err",
+          aggregatedLevel: "err",
+        },
+      ],
+      services: [],
+    };
+    const { container } = render(
+      <StatusView data={data} status={mapStatus} />,
+    );
+    // Card: only the alarmed item lines tint, not the whole
+    // value area.
+    expect(
+      container.querySelectorAll(
+        ".ouchi-status-metric-item.ouchi-status-metric-alarm--alert",
+      ),
+    ).toHaveLength(1);
+    expect(
+      container.querySelectorAll(
+        ".ouchi-status-metric-item.ouchi-status-metric-alarm--warning",
+      ),
+    ).toHaveLength(1);
+    expect(
+      container.querySelector("dd.ouchi-status-metric-alarm--alert"),
+    ).toBeNull();
+    // Detail: the same item lines tint there too.
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    const dialog = screen.getByRole("dialog");
+    expect(
+      dialog.querySelectorAll(
+        ".ouchi-status-metric-item.ouchi-status-metric-alarm--alert",
+      ),
+    ).toHaveLength(1);
+    expect(
+      dialog.querySelectorAll(
+        ".ouchi-status-metric-item.ouchi-status-metric-alarm--warning",
+      ),
+    ).toHaveLength(1);
+  });
 });
