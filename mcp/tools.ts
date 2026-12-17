@@ -128,6 +128,11 @@ const sortOrderProperty = {
 const networkInputProperties = {
   projectId: projectIdProperty,
   name: { type: "string" },
+  kind: {
+    type: "string",
+    description:
+      "ネットワーク種別 local / trunk / internet / vpn（作成時省略は local、更新時省略は保持）",
+  },
   cidr: { type: ["string", "null"] },
   accent: { type: "string" },
   description: { type: ["string", "null"] },
@@ -150,6 +155,17 @@ const deviceInputProperties = {
     description:
       "踏み台デバイスのID（同じプロジェクトのデバイス。null = 直接接続）。" +
       "自分自身・別プロジェクト・循環は400。更新時に省略すると既存値を保持します。",
+  },
+  adminForwardInterfaceId: {
+    type: ["integer", "null"],
+    description:
+      "管理画面の転送元インターフェースID（任意）。adminForwardPort とペアで指定します（両方設定か両方 null）。" +
+      "設定すると管理画面URLは転送元インターフェースの IP と adminForwardPort で組み立てられます（SSHには使いません）。同一プロジェクトのインターフェースのみ。更新時に省略すると既存値を保持します。",
+  },
+  adminForwardPort: {
+    type: ["integer", "null"],
+    description:
+      "転送元インターフェース側のポート番号（1〜65535、任意）。adminForwardInterfaceId とペアで指定します。",
   },
   meterEnabled: { type: "boolean" },
   description: { type: ["string", "null"] },
@@ -229,6 +245,16 @@ const serviceInputProperties = {
     type: ["string", "null"],
     description:
       "http / https のときだけ有効です。指定すると、インターフェースの IP と port から生成する URL よりこちらを優先します。scheme が none のときは無効なので null にしてください。",
+  },
+  forwardInterfaceId: {
+    type: ["integer", "null"],
+    description:
+      "ポートフォワードの転送元インターフェースID（任意）。forwardPort とペアで指定します（両方設定か両方 null）。設定すると URL は転送元インターフェースの IP と forwardPort で組み立てられます。serviceUrl とは同時に指定できません。同一プロジェクトのインターフェースのみ。",
+  },
+  forwardPort: {
+    type: ["integer", "null"],
+    description:
+      "転送元インターフェース側のポート番号（1〜65535、任意）。forwardInterfaceId とペアで指定します。",
   },
   iconKey: { type: ["string", "null"] },
   properties: propertiesSchema,
@@ -807,6 +833,8 @@ const TOOLS: McpTool[] = [
         "sshUser",
         "sshPort",
         "jumpDeviceId",
+        "adminForwardInterfaceId",
+        "adminForwardPort",
         "meterEnabled",
         "description",
         "sortOrder",
@@ -893,6 +921,8 @@ const TOOLS: McpTool[] = [
         "monitorPath",
         "serviceUrl",
         "sshUsername",
+        "forwardInterfaceId",
+        "forwardPort",
         "iconKey",
         "sortOrder",
       ],
@@ -1400,6 +1430,16 @@ function deviceBody(args: ToolArguments): PortalDeviceInput {
     ...(Object.hasOwn(args, "jumpDeviceId")
       ? { jumpDeviceId: args.jumpDeviceId as number | null }
       : {}),
+    ...(Object.hasOwn(args, "adminForwardInterfaceId")
+      ? {
+          adminForwardInterfaceId: args.adminForwardInterfaceId as
+            | number
+            | null,
+        }
+      : {}),
+    ...(Object.hasOwn(args, "adminForwardPort")
+      ? { adminForwardPort: args.adminForwardPort as number | null }
+      : {}),
     meterEnabled: args.meterEnabled as boolean,
     description: args.description as string | null | undefined,
     sortOrder: args.sortOrder as number | undefined,
@@ -1446,6 +1486,16 @@ function serviceBody(args: ToolArguments): PortalServiceInput {
     monitorPath: args.monitorPath as string | null | undefined,
     serviceUrl: args.serviceUrl as string | null | undefined,
     sshUsername: args.sshUsername as string | null | undefined,
+    ...(Object.hasOwn(args, "forwardInterfaceId")
+      ? {
+          forwardInterfaceId: args.forwardInterfaceId as
+            | number
+            | null,
+        }
+      : {}),
+    ...(Object.hasOwn(args, "forwardPort")
+      ? { forwardPort: args.forwardPort as number | null }
+      : {}),
     iconKey:
       args.iconKey as PortalServiceInput["iconKey"],
     ...(Object.hasOwn(args, "properties")

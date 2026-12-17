@@ -17,7 +17,8 @@
   flex-direction: column;
 }
 
-.ouchi-connect-menu a {
+.ouchi-connect-menu a,
+.ouchi-connect-menu button {
   display: block;
   padding: 9px 10px;
   border-radius: 8px;
@@ -29,7 +30,15 @@
   cursor: pointer;
 }
 
-.ouchi-connect-menu a:hover {
+.ouchi-connect-menu button {
+  background: none;
+  border: none;
+  font-family: inherit;
+  text-align: left;
+}
+
+.ouchi-connect-menu a:hover,
+.ouchi-connect-menu button:hover {
   background: #eef4fb;
 }
 

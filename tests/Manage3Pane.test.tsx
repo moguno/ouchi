@@ -212,6 +212,26 @@ describe("Manage3Pane", () => {
     expect(hostname.value).toBe("nanopi-r2s");
   });
 
+  it("puts the new button above the list on every tab", () => {
+    renderPane();
+    const cases: Array<[string, string]> = [
+      ["デバイス", "＋ 新規デバイス"],
+      ["ネットワーク", "＋ 新規ネットワーク"],
+      ["サービス", "＋ 新規サービス"],
+      ["関係", "＋ 新規関係名"],
+    ];
+    for (const [tabLabel, buttonLabel] of cases) {
+      fireEvent.click(screen.getByRole("tab", { name: tabLabel }));
+      const button = screen.getByText(buttonLabel);
+      const list = document.querySelector(".ouchi-m3-list");
+      expect(list).not.toBeNull();
+      expect(
+        button.compareDocumentPosition(list as Node) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
   it("creates a device with defaults, selects it, and focuses Hostname", async () => {
     renderPane();
     api.createDevice.mockResolvedValue({ id: 3 });

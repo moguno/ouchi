@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./styles/project-sidebar.css";
-import { GridIcon, IpamIcon, LauncherIcon, MapIcon, MemoIcon, SettingsIcon, StatusIcon } from "./icons";
+import { GridIcon, IpamIcon, LauncherIcon, MapIcon, MemoIcon, ReportIcon, SettingsIcon, StatusIcon } from "./icons";
 import {
   ProjectActionMenu,
   useHasPluginActions,
 } from "./PluginActionMenu";
 import type { PortalProject } from "./types";
 
-export type PortalNavView = "board" | "launcher" | "memo" | "status" | "ipam" | "manage";
+export type PortalNavView = "board" | "launcher" | "memo" | "status" | "reports" | "ipam" | "manage";
 
 const NAV_ITEMS: Array<{
   view: PortalNavView;
@@ -18,6 +18,7 @@ const NAV_ITEMS: Array<{
   { view: "launcher", label: "ランチャー", Icon: LauncherIcon },
   { view: "memo", label: "メモ", Icon: MemoIcon },
   { view: "status", label: "ステータス", Icon: StatusIcon },
+  { view: "reports", label: "レポート", Icon: ReportIcon },
   { view: "ipam", label: "IPアドレス管理", Icon: IpamIcon },
   { view: "manage", label: "管理", Icon: SettingsIcon },
 ];
@@ -38,6 +39,8 @@ interface ProjectSidebarProps {
   onNavigate: (view: PortalNavView) => void;
   /** When false, the nav offers only the board (read-only mode). */
   navEnabled: boolean;
+  /** Unread report count for the active project (badge). */
+  reportUnreadCount?: number;
 }
 
 export function projectInitial(name: string): string {
@@ -62,6 +65,7 @@ export function ProjectSidebar({
   activeView,
   onNavigate,
   navEnabled,
+  reportUnreadCount = 0,
 }: ProjectSidebarProps) {
   const navItems = navEnabled
     ? NAV_ITEMS
@@ -136,6 +140,11 @@ export function ProjectSidebar({
               type="button"
             >
               <Icon size={18} />
+              {view === "reports" && reportUnreadCount > 0 && (
+                <span className="ouchi-nav-badge" aria-hidden="true">
+                  {reportUnreadCount}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -151,6 +160,11 @@ export function ProjectSidebar({
             >
               <Icon size={18} />
               <span>{label}</span>
+              {view === "reports" && reportUnreadCount > 0 && (
+                <span className="ouchi-nav-badge">
+                  {reportUnreadCount}
+                </span>
+              )}
             </button>
           ))}
         </nav>

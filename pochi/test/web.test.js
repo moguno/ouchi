@@ -40,6 +40,9 @@ test("buildPage は3タブと「いまの状態」と設定タブの初期値を
   // 設定タブの先頭には「SSH の設定」（ユーザー名のテキスト欄）がある
   assert.match(html, /SSH の設定/);
   assert.match(html, /id="sshuser"/);
+  // ネットワーク巡回のオン/オフ（チェックボックス）がある
+  assert.match(html, /ネットワーク巡回/);
+  assert.match(html, /id="netdiscovery"/);
   // 設定タブの項目はステータス / スペックの2表で、列は項目／送る
   // のみ（表示としきい値は ouchi 側へ移行済み。両表とも項目列は
   // 150px 固定で「送る」列の位置を揃える）

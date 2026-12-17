@@ -6,9 +6,13 @@ import type {
   PortalServiceInput,
   ValidationIssue,
   PortalInterfaceKind,
+  PortalNetworkKind,
 } from "../src/portal/types";
 
-export const LEDGER_FORMAT = "ouchi-ledger/22";
+export const LEDGER_FORMAT = "ouchi-ledger/25";
+export const V25_LEDGER_FORMAT = "ouchi-ledger/25";
+export const V24_LEDGER_FORMAT = "ouchi-ledger/24";
+export const V23_LEDGER_FORMAT = "ouchi-ledger/23";
 export const V22_LEDGER_FORMAT = "ouchi-ledger/22";
 export const V21_LEDGER_FORMAT = "ouchi-ledger/21";
 export const V20_LEDGER_FORMAT = "ouchi-ledger/20";
@@ -87,12 +91,19 @@ export interface LedgerDevice {
    * the same project (ledger/22). Present only when configured;
    * absent = direct connection. */
   jumpDevice?: number;
+  /** Admin-web forward source (ledger/25): the ledger id of an
+   * interface in the same project plus the forwarded port.
+   * Present only as a pair when configured; absent = direct. */
+  adminForwardInterface?: number;
+  adminForwardPort?: number;
   interfaces: LedgerInterface[];
 }
 
 export interface LedgerNetwork {
   id: number;
   name: string;
+  /** Network kind (ledger/24); omitted in YAML when local. */
+  kind?: PortalNetworkKind;
   cidr: string | null;
   accent: string;
   description: string | null;
@@ -142,6 +153,11 @@ export interface LedgerService {
   monitorPath: string | null;
   serviceUrl: string | null;
   sshUsername: string | null;
+  /** Forward source (ledger/23): the ledger id of an interface
+   * in the same project, paired with forwardPort. Emitted only
+   * when configured. */
+  forwardInterface?: number;
+  forwardPort?: number;
   iconKey: string | null;
   monitorEnabled: boolean;
   properties: PortalProperties;

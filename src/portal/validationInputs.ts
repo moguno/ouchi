@@ -347,6 +347,8 @@ export function validateServiceInput(
     | "monitorPath"
     | "serviceUrl"
     | "sshUsername"
+    | "forwardInterfaceId"
+    | "forwardPort"
     | "iconKey"
     | "properties"
     | "sortOrder"
@@ -391,6 +393,41 @@ export function validateServiceInput(
     issues.push({
       path: "monitorPath",
       message: "監視パスは / から入力してください",
+    });
+  }
+  if (
+    (input.forwardInterfaceId == null) !== (input.forwardPort == null)
+  ) {
+    issues.push({
+      path: "forwardPort",
+      message: "転送元インターフェースと転送元ポートは両方指定してください",
+    });
+  }
+  if (
+    input.forwardInterfaceId != null &&
+    !data.interfaces.some(
+      (iface) => iface.id === input.forwardInterfaceId,
+    )
+  ) {
+    issues.push({
+      path: "forwardInterfaceId",
+      message: "転送元インターフェースを選択してください",
+    });
+  }
+  if (input.forwardPort != null && !isPort(input.forwardPort)) {
+    issues.push({
+      path: "forwardPort",
+      message: "転送元ポートは1〜65535で入力してください",
+    });
+  }
+  if (
+    input.serviceUrl &&
+    input.serviceUrl.trim() !== "" &&
+    input.forwardInterfaceId != null
+  ) {
+    issues.push({
+      path: "serviceUrl",
+      message: "サービスURLと転送元は同時に指定できません",
     });
   }
   if (input.serviceUrl && !isHttpUrl(input.serviceUrl)) {

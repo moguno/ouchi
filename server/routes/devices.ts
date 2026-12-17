@@ -91,6 +91,59 @@ function jumpDeviceIssues(
   return [];
 }
 
+/**
+ * Admin-web forward source checks (2026-12-18): the pair and
+ * the same-project reference are judged on the merged state
+ * (omitted keys keep the stored values), like the service
+ * forward source. An interface without an IP is accepted; the
+ * admin web URL simply cannot be built yet. Shape errors are
+ * validateDevicePayload's job.
+ */
+function adminForwardIssues(
+  database: PortalDatabase,
+  input: PortalDeviceInput,
+  selfId: number | null,
+): ValidationIssue[] {
+  const existing =
+    selfId !== null ? database.getDevice(selfId) : undefined;
+  const adminForwardInterfaceId = Object.hasOwn(
+    input,
+    "adminForwardInterfaceId",
+  )
+    ? (input.adminForwardInterfaceId ?? null)
+    : (existing?.adminForwardInterfaceId ?? null);
+  const adminForwardPort = Object.hasOwn(input, "adminForwardPort")
+    ? (input.adminForwardPort ?? null)
+    : (existing?.adminForwardPort ?? null);
+  const issues: ValidationIssue[] = [];
+  if (
+    (adminForwardInterfaceId === null) !==
+    (adminForwardPort === null)
+  ) {
+    issues.push({
+      path: "adminForwardPort",
+      message:
+        "転送元インターフェースと転送元ポートは両方指定してください",
+    });
+  }
+  if (
+    adminForwardInterfaceId !== null &&
+    typeof adminForwardInterfaceId === "number" &&
+    Number.isInteger(adminForwardInterfaceId)
+  ) {
+    const forward = database.getInterface(adminForwardInterfaceId);
+    const projectId =
+      input.projectId ?? existing?.projectId ?? 1;
+    if (!forward || forward.projectId !== projectId) {
+      issues.push({
+        path: "adminForwardInterfaceId",
+        message: "転送元インターフェースが存在しません",
+      });
+    }
+  }
+  return issues;
+}
+
 export function registerDevicesRoutes(
   app: Hono,
   database: PortalDatabase,
@@ -117,6 +170,9 @@ export function registerDevicesRoutes(
     issues.push(
       ...jumpDeviceIssues(database, input as PortalDeviceInput, null),
     );
+    issues.push(
+      ...adminForwardIssues(database, input as PortalDeviceInput, null),
+    );
     if (issues.length > 0) {
       const failure = invalid(issues);
       return context.json(failure.body, failure.status);
@@ -142,6 +198,9 @@ export function registerDevicesRoutes(
     issues.push(...projectExistenceIssues(database, input));
     issues.push(
       ...jumpDeviceIssues(database, input as PortalDeviceInput, id),
+    );
+    issues.push(
+      ...adminForwardIssues(database, input as PortalDeviceInput, id),
     );
     if (issues.length > 0) {
       const failure = invalid(issues);

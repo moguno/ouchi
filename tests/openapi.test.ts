@@ -18,11 +18,11 @@ type OpenApiDoc = {
   info: { version: string };
   paths: Record<
     string,
-    Partial<Record<"get" | "post" | "put" | "delete", unknown>>
+    Partial<Record<"get" | "post" | "put" | "patch" | "delete", unknown>>
   >;
 };
 
-const METHODS = ["get", "post", "put", "delete"] as const;
+const METHODS = ["get", "post", "put", "patch", "delete"] as const;
 
 function operationsOf(doc: OpenApiDoc): Set<string> {
   const operations = new Set<string>();
@@ -49,7 +49,7 @@ function routesOfServer(): Set<string> {
   const routes = new Set<string>();
   for (const source of sources) {
     for (const match of source.matchAll(
-      /app\.(get|post|put|delete)\("([^"]+)"/g,
+      /app\.(get|post|put|patch|delete)\("([^"]+)"/g,
     )) {
       const path = match[2]
         .replace(/:([A-Za-z]+)/g, "{$1}")
@@ -91,14 +91,21 @@ describe("docs/openapi-plugin.yaml", () => {
     components: { schemas: Record<string, unknown> };
   };
 
-  it("describes only the mail slot (no duplicated ouchi APIs)", () => {
-    expect(Object.keys(doc.paths)).toEqual(["/events"]);
+  it("describes the mail slot and the plugin-events mouth", () => {
+    // /events is the slot ouchi posts to; /api/plugin-events is
+    // the one ouchi API whose contract this book owns (reports /
+    // notify, 2026-12-17). Other ouchi APIs are not duplicated.
+    expect(Object.keys(doc.paths)).toEqual([
+      "/events",
+      "/api/plugin-events",
+    ]);
     expect(doc.paths["/events"].post).toBeTruthy();
+    expect(doc.paths["/api/plugin-events"].post).toBeTruthy();
   });
 
   it("matches the wire fields the transport sends", () => {
     const transport = read("../server/plugins.ts");
-    for (const field of ["apiBaseUrl", "bootId", "pluginId"]) {
+    for (const field of ["apiBaseUrl", "bootId", "pluginId", "ouchi", "accepts"]) {
       expect(transport).toContain(field);
       expect(JSON.stringify(doc.components.schemas)).toContain(field);
     }

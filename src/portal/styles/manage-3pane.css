@@ -185,9 +185,9 @@
   text-decoration: none;
 }
 
-.ouchi-m3 .ouchi-m3-middle-footer {
-  border-top: 1px solid #e4e8ee;
-  padding: 6px 4px;
+.ouchi-m3 .ouchi-m3-middle-header {
+  border-bottom: 1px solid #e4e8ee;
+  padding: 9px 4px;
 }
 
 .ouchi-m3 .ouchi-m3-plugin-add {
@@ -303,6 +303,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ouchi-m3 .ouchi-m3-select-with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .ouchi-m3 .ouchi-m3-color {

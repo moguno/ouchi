@@ -52,6 +52,10 @@ export type DbOptions = {
   deviceNetworkDescriptionMigrationPath?: string;
   relationSortOrderMigrationPath?: string;
   deviceJumpDeviceMigrationPath?: string;
+  reportsMigrationPath?: string;
+  serviceForwardMigrationPath?: string;
+  networkKindMigrationPath?: string;
+  deviceAdminForwardMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -940,6 +944,93 @@ export function applySchemaAndMigrations(
           );
         database.exec(
           readFileSync(deviceJumpDeviceMigrationPath, "utf8"),
+        );
+      }
+
+      // Plugin report inbox (049, 2026-12-17): reports are
+      // operational history in the database, outside the ledger
+      // YAML. Applied when the table is missing.
+      const reportsTable = database
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'reports'",
+        )
+        .get() as { name: string } | undefined;
+      if (!reportsTable) {
+        const reportsMigrationPath =
+          options.reportsMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "049_reports.sql",
+          );
+        database.exec(readFileSync(reportsMigrationPath, "utf8"));
+      }
+
+      // Services gain a forward (port-forward) source pair
+      // (050, 2026-12-17): forward_interface_id + forward_port,
+      // both null when unset.
+      const serviceColumnsFor050 = database
+        .prepare("PRAGMA table_info(services)")
+        .all() as Array<{ name: string }>;
+      if (
+        !serviceColumnsFor050.some(
+          (column) => column.name === "forward_interface_id",
+        )
+      ) {
+        const serviceForwardMigrationPath =
+          options.serviceForwardMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "050_service_forward.sql",
+          );
+        database.exec(
+          readFileSync(serviceForwardMigrationPath, "utf8"),
+        );
+      }
+
+      // Networks gain a kind (051, 2026-12-17):
+      // local / trunk / internet / vpn, existing rows local.
+      const networkColumnsFor051 = database
+        .prepare("PRAGMA table_info(networks)")
+        .all() as Array<{ name: string }>;
+      if (
+        !networkColumnsFor051.some((column) => column.name === "kind")
+      ) {
+        const networkKindMigrationPath =
+          options.networkKindMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "051_network_kind.sql",
+          );
+        database.exec(readFileSync(networkKindMigrationPath, "utf8"));
+      }
+
+      // Devices gain an admin-web forward source pair (052,
+      // 2026-12-18): admin_forward_interface_id +
+      // admin_forward_port, both null when unset.
+      const deviceColumnsFor052 = database
+        .prepare("PRAGMA table_info(devices)")
+        .all() as Array<{ name: string }>;
+      if (
+        !deviceColumnsFor052.some(
+          (column) => column.name === "admin_forward_interface_id",
+        )
+      ) {
+        const deviceAdminForwardMigrationPath =
+          options.deviceAdminForwardMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "052_device_admin_forward.sql",
+          );
+        database.exec(
+          readFileSync(deviceAdminForwardMigrationPath, "utf8"),
         );
       }
 

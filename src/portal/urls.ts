@@ -4,6 +4,27 @@ import type {
   PortalService,
 } from "./types";
 
+type ForwardFields = Pick<PortalService, "forwardPort" | "forwardIp">;
+
+/**
+ * The authority a service URL is built against: normally the
+ * service interface's IP and the service port. When a forward
+ * (port-forward) source is configured, its IP and forwardPort
+ * replace both; a forward interface without an IP yields null
+ * (no fallback to the direct address).
+ */
+function authority(
+  service: ForwardFields & { port: number },
+  iface: Pick<PortalInterface, "ip">,
+): { ip: string; port: number } | null {
+  if (service.forwardPort != null) {
+    const ip = service.forwardIp?.trim();
+    return ip ? { ip, port: service.forwardPort } : null;
+  }
+  const ip = iface.ip.trim();
+  return ip ? { ip, port: service.port } : null;
+}
+
 function normalizePath(path: string): string {
   const trimmed = path.trim();
   if (!trimmed || trimmed === "/") {
@@ -15,7 +36,13 @@ function normalizePath(path: string): string {
 export function buildServiceUrl(
   service: Pick<
     PortalService,
-    "scheme" | "port" | "topPath" | "serviceUrl" | "sshUsername"
+    | "scheme"
+    | "port"
+    | "topPath"
+    | "serviceUrl"
+    | "sshUsername"
+    | "forwardPort"
+    | "forwardIp"
   >,
   iface: Pick<PortalInterface, "ip">,
 ): string | null {
@@ -26,16 +53,16 @@ export function buildServiceUrl(
   if (explicitUrl) {
     return explicitUrl;
   }
-  const ip = iface.ip.trim();
-  if (!ip) {
+  const target = authority(service, iface);
+  if (!target) {
     return null;
   }
   if (service.scheme === "ssh") {
     const user = service.sshUsername?.trim();
-    const authority = user ? `${user}@${ip}` : ip;
-    return `ssh://${authority}:${service.port}`;
+    const host = user ? `${user}@${target.ip}` : target.ip;
+    return `ssh://${host}:${target.port}`;
   }
-  return `${service.scheme}://${ip}:${service.port}${normalizePath(
+  return `${service.scheme}://${target.ip}:${target.port}${normalizePath(
     service.topPath,
   )}`;
 }
@@ -50,7 +77,7 @@ export function buildServiceUrl(
 export function buildSftpUrl(
   service: Pick<
     PortalService,
-    "scheme" | "port" | "serviceUrl" | "sshUsername"
+    "scheme" | "port" | "serviceUrl" | "sshUsername" | "forwardPort" | "forwardIp"
   >,
   iface: Pick<PortalInterface, "ip">,
 ): string | null {
@@ -63,19 +90,222 @@ export function buildSftpUrl(
       ? `sftp://${explicitUrl.slice("ssh://".length)}`
       : null;
   }
-  const ip = iface.ip.trim();
-  if (!ip) {
+  const target = authority(service, iface);
+  if (!target) {
     return null;
   }
   const user = service.sshUsername?.trim();
-  const authority = user ? `${user}@${ip}` : ip;
-  return `sftp://${authority}:${service.port}`;
+  const host = user ? `${user}@${target.ip}` : target.ip;
+  return `sftp://${host}:${target.port}`;
 }
 
 export interface DeviceConnectTargets {
   sshUrl: string | null;
   sftpUrl: string | null;
   webUrl: string | null;
+  /** Copyable OpenSSH commands, set instead of the URLs when
+   * the device has a jump (bastion) device: an ssh:// URL
+   * cannot express the jump route. */
+  sshCommand: string | null;
+  sftpCommand: string | null;
+}
+
+/** The portal-wide lists a device's connect targets resolve
+ * against: the jump chain (devices) and the admin forward
+ * source / hop addresses (interfaces). */
+export interface DeviceConnectContext {
+  devices?: PortalDevice[];
+  interfaces?: PortalInterface[];
+}
+
+type ConnectDevice = Pick<
+  PortalDevice,
+  | "id"
+  | "ssh"
+  | "sshPort"
+  | "managementInterfaceId"
+  | "jumpDeviceId"
+>;
+
+// Command-string safety (2026-12-18): the copyable command is
+// built from ledger values and pasted into a shell, so every
+// part is validated before it is printed, and anything outside
+// the safe shape suppresses the command instead of being
+// quoted into submission. Usernames mirror the payload
+// validator's shape (validationCore.isUsername) minus a
+// leading "-", which ssh would read as an option even quoted.
+// Hosts must be plain dotted-quad IPv4 without leading zeros
+// (a leading zero reads as octal to some resolvers). The one
+// shell-active character the username shape allows is the
+// backslash (DOMAIN\user); a part containing it is wrapped in
+// single quotes, which the shape itself cannot contain.
+const COMMAND_USERNAME = /^[A-Za-z0-9._@\\-]{1,64}$/;
+
+function isCommandHost(value: string): boolean {
+  const parts = value.split(".");
+  return (
+    parts.length === 4 &&
+    parts.every(
+      (part) =>
+        /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255,
+    )
+  );
+}
+
+function shellQuote(value: string): string {
+  return value.includes("\\") ? `'${value}'` : value;
+}
+
+/** One hop / destination spec: [user@]ip, or null when the
+ * device's maintenance user is not command-safe. */
+function commandDestination(
+  device: Pick<PortalDevice, "ssh">,
+  ip: string,
+): string | null {
+  const host = ip.trim();
+  if (!isCommandHost(host)) {
+    return null;
+  }
+  const user = device.ssh?.user?.trim() ?? "";
+  if (!user) {
+    return host;
+  }
+  if (!COMMAND_USERNAME.test(user) || user.startsWith("-")) {
+    return null;
+  }
+  return `${user}@${host}`;
+}
+
+/** The explicitly configured SSH port, or null when unset.
+ * ssh.port carries the effective port (22 when unset), so the
+ * explicit sshPort field wins when present. */
+function commandPort(
+  device: Pick<PortalDevice, "ssh" | "sshPort">,
+): number | null | undefined {
+  const port =
+    device.sshPort !== undefined ? device.sshPort : device.ssh?.port;
+  if (port === null || port === undefined) {
+    return null;
+  }
+  return Number.isInteger(port) && port >= 1 && port <= 65_535
+    ? port
+    : undefined;
+}
+
+/** A device lookup that accepts both portal id shapes: the
+ * API's numeric string ("12") and the YAML demo's positional
+ * id ("device-12"), which jumpDeviceId (a number) must match
+ * either way. */
+function deviceLookup(
+  devices: PortalDevice[],
+): Map<string, PortalDevice> {
+  const byKey = new Map<string, PortalDevice>();
+  for (const device of devices) {
+    byKey.set(device.id, device);
+    const numeric = /(\d+)$/.exec(device.id)?.[1];
+    if (numeric && !byKey.has(numeric)) {
+      byKey.set(numeric, device);
+    }
+  }
+  return byKey;
+}
+
+/** The address a hop is reached at: its management
+ * interface's IP when designated, else its first addressed
+ * interface — the monitoring targets rule. */
+function hopAddress(
+  device: ConnectDevice,
+  interfaces: PortalInterface[],
+): string | null {
+  const addressed = interfaces.filter(
+    (iface) => iface.deviceId === device.id && iface.ip.trim(),
+  );
+  const chosen =
+    addressed.find(
+      (iface) => iface.id === device.managementInterfaceId,
+    ) ?? addressed[0];
+  return chosen?.ip.trim() ?? null;
+}
+
+/**
+ * The copyable OpenSSH command for a device behind jump
+ * devices (2026-12-18): `ssh -J hop1,hop2 [-p port] dest`,
+ * sftp with -P. The chain resolves from the portal device
+ * list in connection order (the first hop to connect to comes
+ * first, like targets' jumpRoute). Each hop and the
+ * destination use that device's maintenance user (omitted
+ * when unset; the monitoring user is never used) and print a
+ * port only when one is configured. Null when there is no
+ * jump device, the chain is broken or cyclic, a hop has no
+ * address, or any part is not command-safe.
+ */
+export function buildSshJumpCommand(
+  device: ConnectDevice,
+  iface: Pick<PortalInterface, "ip"> | undefined,
+  context: DeviceConnectContext,
+  kind: "ssh" | "sftp",
+): string | null {
+  if (device.jumpDeviceId === null || device.jumpDeviceId === undefined) {
+    return null;
+  }
+  if (!iface?.ip.trim()) {
+    return null;
+  }
+  const devices = context.devices ?? [];
+  const interfaces = context.interfaces ?? [];
+  const byKey = deviceLookup(devices);
+  const chain: PortalDevice[] = [];
+  const seen = new Set<string>([device.id]);
+  let current = byKey.get(String(device.jumpDeviceId));
+  while (current) {
+    if (seen.has(current.id)) {
+      return null;
+    }
+    seen.add(current.id);
+    chain.push(current);
+    current =
+      current.jumpDeviceId === null ||
+      current.jumpDeviceId === undefined
+        ? undefined
+        : byKey.get(String(current.jumpDeviceId));
+    // A jump reference that does not resolve is a broken
+    // chain, not the end of one.
+    if (
+      chain[chain.length - 1].jumpDeviceId !== null &&
+      chain[chain.length - 1].jumpDeviceId !== undefined &&
+      !current
+    ) {
+      return null;
+    }
+  }
+  if (chain.length === 0) {
+    return null;
+  }
+  const hops: string[] = [];
+  for (const hop of chain.reverse()) {
+    const ip = hopAddress(hop, interfaces);
+    if (!ip) {
+      return null;
+    }
+    const destination = commandDestination(hop, ip);
+    const port = commandPort(hop);
+    if (!destination || port === undefined) {
+      return null;
+    }
+    hops.push(port === null ? destination : `${destination}:${port}`);
+  }
+  const destination = commandDestination(device, iface.ip);
+  const port = commandPort(device);
+  if (!destination || port === undefined) {
+    return null;
+  }
+  const portFlag =
+    port === null
+      ? ""
+      : kind === "ssh"
+        ? ` -p ${port}`
+        : ` -P ${port}`;
+  return `${kind} -J ${shellQuote(hops.join(","))}${portFlag} ${shellQuote(destination)}`;
 }
 
 /**
@@ -84,47 +314,76 @@ export interface DeviceConnectTargets {
  * opposed to one of its service tiles: SSH/SFTP and the admin
  * web UI, each gated by the device's own switches.
  *
- * SSH/SFTP: an SSH service of the device wins — built against
- * the given interface, the way the map tiles build theirs.
- * Otherwise the target is the interface itself: the device's
- * own SSH info (user / port) refines it when present, and a
- * bare ssh://<ip>:22 is the floor, so any device with a
- * reachable interface offers SSH (user decision 2026-12-09:
- * usable whether or not an SSH service exists) — unless the
- * device's SSH switch is off.
+ * SSH/SFTP: a device with a jump device gets copyable
+ * `ssh -J` / `sftp -J` commands instead of URLs (a URL cannot
+ * express the route, and the direct address is unreachable by
+ * premise); when the command cannot be built safely the
+ * entries are omitted rather than falling back to the direct
+ * URL. Otherwise an SSH service of the device wins — built
+ * against the given interface, the way the map tiles build
+ * theirs — and failing that the target is the interface
+ * itself: the device's own SSH info (user / port) refines it
+ * when present, and a bare ssh://<ip>:22 is the floor, so any
+ * device with a reachable interface offers SSH (user decision
+ * 2026-12-09: usable whether or not an SSH service exists) —
+ * unless the device's SSH switch is off.
  *
- * Admin web: the registered scheme against the same interface,
- * on the registered port or the scheme's default.
+ * Admin web: the registered scheme against the same
+ * interface, on the registered port or the scheme's default.
+ * With an admin forward source configured, the URL is built
+ * from the forward interface's IP and adminForwardPort
+ * instead (adminWebPort is the device-side port and loses);
+ * a forward interface without an IP yields no URL and no
+ * fallback to the direct address.
  *
- * Null when every entry is switched off or there is no
- * interface to aim at, in which case no button is shown.
+ * Null when every entry is switched off or unbuildable, in
+ * which case no button is shown.
  */
 export function buildDeviceConnectUrls(
   device: Pick<
     PortalDevice,
+    | "id"
     | "ssh"
+    | "sshPort"
     | "sshEnabled"
     | "sftpEnabled"
     | "adminWebEnabled"
     | "adminWebScheme"
     | "adminWebPort"
+    | "adminForwardInterfaceId"
+    | "adminForwardPort"
+    | "managementInterfaceId"
+    | "jumpDeviceId"
   >,
   sshServices: Array<
     Pick<
       PortalService,
-      "scheme" | "port" | "topPath" | "serviceUrl" | "sshUsername"
+      | "scheme"
+      | "port"
+      | "topPath"
+      | "serviceUrl"
+      | "sshUsername"
+      | "forwardPort"
+      | "forwardIp"
     >
   >,
   iface: Pick<PortalInterface, "ip"> | undefined,
+  context: DeviceConnectContext = {},
 ): DeviceConnectTargets | null {
-  if (!iface || !iface.ip.trim()) {
-    return null;
-  }
   let sshUrl: string | null = null;
   let sftpUrl: string | null = null;
+  let sshCommand: string | null = null;
+  let sftpCommand: string | null = null;
   const sshOffered = device.sshEnabled !== false;
   const sftpOffered = device.sftpEnabled !== false;
-  if (sshOffered || sftpOffered) {
+  if (device.jumpDeviceId !== null && device.jumpDeviceId !== undefined) {
+    if (sshOffered) {
+      sshCommand = buildSshJumpCommand(device, iface, context, "ssh");
+    }
+    if (sftpOffered) {
+      sftpCommand = buildSshJumpCommand(device, iface, context, "sftp");
+    }
+  } else if (iface?.ip.trim() && (sshOffered || sftpOffered)) {
     for (const service of sshServices) {
       if (sshOffered && !sshUrl) {
         sshUrl = buildServiceUrl(service, iface);
@@ -154,21 +413,40 @@ export function buildDeviceConnectUrls(
   }
   let webUrl: string | null = null;
   if (device.adminWebEnabled && device.adminWebScheme) {
-    const port =
-      device.adminWebPort ??
-      (device.adminWebScheme === "https" ? 443 : 80);
-    webUrl = `${device.adminWebScheme}://${iface.ip.trim()}:${port}/`;
+    if (
+      device.adminForwardInterfaceId != null ||
+      device.adminForwardPort != null
+    ) {
+      const forward = (context.interfaces ?? []).find(
+        (item) => item.id === device.adminForwardInterfaceId,
+      );
+      const ip = forward?.ip.trim();
+      if (ip && device.adminForwardPort != null) {
+        webUrl = `${device.adminWebScheme}://${ip}:${device.adminForwardPort}/`;
+      }
+    } else if (iface?.ip.trim()) {
+      const port =
+        device.adminWebPort ??
+        (device.adminWebScheme === "https" ? 443 : 80);
+      webUrl = `${device.adminWebScheme}://${iface.ip.trim()}:${port}/`;
+    }
   }
-  if (!sshUrl && !sftpUrl && !webUrl) {
+  if (!sshUrl && !sftpUrl && !webUrl && !sshCommand && !sftpCommand) {
     return null;
   }
-  return { sshUrl, sftpUrl, webUrl };
+  return { sshUrl, sftpUrl, webUrl, sshCommand, sftpCommand };
 }
 
 export function buildMonitorUrl(
   service: Pick<
     PortalService,
-    "scheme" | "port" | "topPath" | "monitorPath" | "serviceUrl"
+    | "scheme"
+    | "port"
+    | "topPath"
+    | "monitorPath"
+    | "serviceUrl"
+    | "forwardPort"
+    | "forwardIp"
   >,
   iface: Pick<PortalInterface, "ip">,
 ): string | null {
@@ -183,12 +461,12 @@ export function buildMonitorUrl(
   if (explicitUrl) {
     return explicitUrl;
   }
-  const ip = iface.ip.trim();
-  if (!ip) {
+  const target = authority(service, iface);
+  if (!target) {
     return null;
   }
   const monitorPath = service.monitorPath.trim() || service.topPath;
-  return `${service.scheme}://${ip}:${service.port}${normalizePath(
+  return `${service.scheme}://${target.ip}:${target.port}${normalizePath(
     monitorPath,
   )}`;
 }

@@ -14,6 +14,9 @@
 //   連番の欠落は tick 欠落としてサイクルを回して自己回復する
 //   （サイクルは毎回 targets を取り直す）。
 // - targets-changed: 次の tick で収集を早める。
+// - action: 宣言したアクション（デバイス監視用のSSH公開鍵を入手）が押された
+//   ときに届く。応答ボディは読まれないので、実行は裏で始め、失敗は
+//   notify にして次の tick で返す（requestId を写す）。
 // - commit-request / 未知の type: 無視する（前方互換）。
 //
 // 応答は即座に返し、サイクルの実行は呼び出し側が応答後に行う
@@ -23,6 +26,9 @@ import { buildPropertySchema } from "./properties.js";
 /** ouchi の tick 間隔（秒）。契約で固定。 */
 export const TICK_SECONDS = 5;
 
+/** 公開鍵送信アクションの id（join 宣言と action イベントで一致させる）。 */
+export const ACTION_SEND_PUBLIC_KEY = "send-public-key";
+
 /** 参入イベント。ouchi 側は全量置き換え保存なので、送る回は毎回完全な情報を送る。 */
 export function buildJoinEvent(settingsPort) {
   return {
@@ -31,6 +37,11 @@ export function buildJoinEvent(settingsPort) {
     displayName: "pochi.local",
     description: "デバイスの死活監視と情報収集を行うプラグイン",
     settings: { port: settingsPort, path: "/" },
+    // プロジェクト対象のアクション1件（targets 省略＝プロジェクト
+    // のみ）。実行すると公開鍵をレポートで ouchi へ投函する。
+    actions: [
+      { id: ACTION_SEND_PUBLIC_KEY, label: "デバイス監視用のSSH公開鍵を入手", presentation: "button" },
+    ],
     // projects 向け表示3値（display.*）と devices 向けファイル
     // 指定・警報しきい値（threshold.*）。組み立ては properties.js。
     propertySchema: buildPropertySchema(),
@@ -43,6 +54,7 @@ export class MailSlot {
     settingsPort = 8091,
     onConnect = null,
     onPluginId = null,
+    onAction = null,
     log = () => {},
     logError = () => {},
   } = {}) {
@@ -50,6 +62,7 @@ export class MailSlot {
     this.settingsPort = settingsPort;
     this.onConnect = onConnect;
     this.onPluginId = onPluginId;
+    this.onAction = onAction;
     this.log = log;
     this.logError = logError;
     this.pluginId = null; // connect で知らされる自分のプラグイン ID
@@ -60,6 +73,7 @@ export class MailSlot {
     this.joinPending = false; // 次の tick 応答で join を返す
     this.cyclePending = false; // 次の tick でサイクルを回す（connect 由来）
     this.targetsChanged = false; // 次の tick でサイクルを早める
+    this.pendingNotifies = []; // 次の tick 応答で返す notify（アクション失敗用）
   }
 
   /**
@@ -80,6 +94,8 @@ export class MailSlot {
         // 応答ボディは読まれない。次の tick で収集を早める。
         this.targetsChanged = true;
         return { response: {}, cycleDue: false };
+      case "action":
+        return this.handleAction(event);
       default:
         // commit-request（pochi にコミット対象はない）・未知の type は無視。
         return { response: {}, cycleDue: false };
@@ -173,6 +189,28 @@ export class MailSlot {
       this.joinPending = false;
       events.push(buildJoinEvent(this.settingsPort));
     }
+    events.push(...this.pendingNotifies.splice(0));
     return { response: events.length > 0 ? { events } : {}, cycleDue };
+  }
+
+  handleAction(event) {
+    if (event.actionId !== ACTION_SEND_PUBLIC_KEY) {
+      return { response: {}, cycleDue: false };
+    }
+    // 応答は即返す。投函は裏で走り、失敗だけ次の tick で notify
+    // する（成功はレポート到着のお知らせが担う）。
+    void Promise.resolve()
+      .then(() => this.onAction?.(event))
+      .catch((error) => {
+        const detail = (error instanceof Error ? error.message : String(error)).slice(0, 120);
+        this.logError(`公開鍵の送信に失敗しました: ${detail}`);
+        this.pendingNotifies.push({
+          type: "notify",
+          kind: "send-public-key-failed",
+          requestId: event.requestId,
+          message: `SSH公開鍵の送信に失敗しました: ${detail}`,
+        });
+      });
+    return { response: {}, cycleDue: false };
   }
 }

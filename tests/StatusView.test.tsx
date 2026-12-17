@@ -350,6 +350,58 @@ describe("StatusView", () => {
     ).toBe("https://192.168.0.12:8443/");
   });
 
+
+  it("offers copyable ssh -J commands and the forwarded admin URL behind a jump device", () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const jumped: PortalDataV2 = {
+      ...data,
+      devices: data.devices.map((device) =>
+        device.id === "2"
+          ? {
+              ...device,
+              ssh: { user: "moguno", port: 22 },
+              sshPort: null,
+              jumpDeviceId: 1,
+              adminWebEnabled: true,
+              adminWebScheme: "https" as const,
+              adminWebPort: 8443,
+              adminForwardInterfaceId: "i1",
+              adminForwardPort: 18443,
+            }
+          : {
+              ...device,
+              ssh: { user: "admin", port: 2222 },
+              sshPort: 2222,
+            },
+      ),
+    };
+    render(<StatusView data={jumped} status={status} />);
+    fireEvent.click(screen.getByRole("button", { name: "Beelinkのメニュー" }));
+    // No direct SSH/SFTP URL items; commands copy instead.
+    expect(screen.queryByRole("menuitem", { name: "SSH" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "SFTP" })).toBeNull();
+    const sshItem = screen.getByRole("menuitem", {
+      name: "SSHコマンドをコピー",
+    });
+    expect(sshItem.getAttribute("title")).toBe(
+      "ssh -J admin@192.168.0.19:2222 moguno@192.168.0.12",
+    );
+    expect(
+      screen
+        .getByRole("menuitem", { name: "SFTPコマンドをコピー" })
+        .getAttribute("title"),
+    ).toBe("sftp -J admin@192.168.0.19:2222 moguno@192.168.0.12");
+    expect(
+      screen.getByRole("menuitem", { name: "管理画面" }).getAttribute("href"),
+    ).toBe("https://192.168.0.19:18443/");
+    fireEvent.click(sshItem);
+    expect(writeText).toHaveBeenCalledWith(
+      "ssh -J admin@192.168.0.19:2222 moguno@192.168.0.12",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("picking SSH from a card's connect menu does not open the detail popup", () => {
     render(<StatusView data={data} status={status} />);
     fireEvent.click(

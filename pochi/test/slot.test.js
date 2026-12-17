@@ -43,6 +43,9 @@ const JOIN = {
   displayName: "pochi.local",
   description: "デバイスの死活監視と情報収集を行うプラグイン",
   settings: { port: 8091, path: "/" },
+  actions: [
+    { id: "send-public-key", label: "デバイス監視用のSSH公開鍵を入手", presentation: "button" },
+  ],
   propertySchema: {
     // 表示3値はプロジェクト単位。ステータス項目の default は重要
     // 既定を写し、スペック項目は全て normal
@@ -70,6 +73,15 @@ const JOIN = {
       displayDeclaration("Storage", "storage", "normal"),
       displayDeclaration("Machine", "machine", "normal"),
       displayDeclaration("Hostname", "hostname", "normal"),
+    ],
+    // 巡回の有効化はネットワーク単位、既定オフ
+    networks: [
+      {
+        name: "discovery",
+        displayName: "ネットワーク巡回",
+        type: "boolean",
+        default: false,
+      },
     ],
     devices: [
       {
@@ -316,4 +328,98 @@ test("POST /events は tick 応答 JSON を返し、cycleDue を応答後に通�
   } finally {
     server.close();
   }
+});
+
+test("action: 公開鍵送信アクションで onAction が呼ばれ、失敗は次の tick で notify になる", async () => {
+  const seen = [];
+  const slot = new MailSlot({
+    onAction: async (event) => {
+      seen.push(event);
+      throw new Error("投函できません");
+    },
+  });
+  const result = slot.handleEvent({
+    type: "action",
+    actionId: "send-public-key",
+    requestId: "req-1",
+    projectId: 1,
+    params: {},
+    target: { type: "project", deviceId: null, interfaceId: null, serviceId: null },
+  });
+  assert.deepEqual(result, { response: {}, cycleDue: false });
+  // 未知のアクションは無視する
+  slot.handleEvent({ type: "action", actionId: "something-else", requestId: "req-2" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(seen.length, 1);
+  const tick = slot.handleEvent({ type: "tick", tick: 1, bootId: "b1", at: "2026-12-17T00:00:00.000Z" });
+  const notify = tick.response.events.find((event) => event.type === "notify");
+  assert.equal(notify.kind, "send-public-key-failed");
+  assert.equal(notify.requestId, "req-1");
+  assert.match(notify.message, /SSH公開鍵の送信に失敗しました/);
+});
+
+test("createPochi: アクション実行でSSHユーザー名と公開鍵をレポート投函する", async () => {
+  const reports = [];
+  const client = {
+    pluginId: 2,
+    setBaseUrl() {},
+    setPluginId(id) {
+      this.pluginId = id;
+    },
+    async postReport(report) {
+      reports.push(report);
+      return { ok: true, status: 201 };
+    },
+    async fetchTargets() {
+      return { reachability: [], info: [], timeoutSeconds: 300, reportTemplates: {} };
+    },
+  };
+  const pochi = createPochi(
+    {
+      ouchiUrl: "http://ouchi:3000",
+      intervalSeconds: 60,
+      pingCount: 3,
+      thresholds: { warn: 85, err: 95 },
+      concurrency: 5,
+      dataDir: "data",
+      sshUser: "ouchi",
+      sshTimeoutMs: 15000,
+      webPort: 0,
+      slotSettingsPort: 8091,
+    },
+    {
+      client,
+      ping: async () => ({ kind: "result", lossPercent: 0 }),
+      keypair: {
+        keyPath: "data/id_ed25519",
+        publicKey: "ssh-ed25519 AAAAPUBLIC pochi@ouchi-pochi",
+        fingerprint: "SHA256:xyz",
+      },
+      loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+      loadSettings: async () => ({
+        settings: { items: {}, thresholds: {}, sshUser: "monitor", networkDiscovery: false },
+        error: null,
+      }),
+    },
+  );
+  pochi.handleSlotEvent({
+    type: "action",
+    actionId: "send-public-key",
+    requestId: "req-9",
+    projectId: 3,
+    params: {},
+    target: { type: "project", deviceId: null, interfaceId: null, serviceId: null },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].id, "send-public-key-req-9");
+  assert.equal(reports[0].projectId, 3);
+  assert.equal(reports[0].level, "info");
+  // SSHユーザー名は設定値、公開鍵は単体の text ブロック（鍵だけコピー用）
+  assert.deepEqual(reports[0].blocks, [
+    { type: "key-value", items: [{ key: "SSHユーザー名", value: "monitor" }] },
+    { type: "text", text: "ssh-ed25519 AAAAPUBLIC pochi@ouchi-pochi" },
+  ]);
+  // 秘密鍵らしきものはどこにも入らない
+  assert.doesNotMatch(JSON.stringify(reports[0]), /PRIVATE|id_ed25519(?!-)/);
 });

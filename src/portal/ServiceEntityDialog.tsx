@@ -130,6 +130,12 @@ export function ServiceEntityDialog({
   const monitorPath = editing?.monitorPath ?? "/";
   const [serviceUrl, setServiceUrl] = useState(editing?.serviceUrl ?? "");
   const [sshUsername, setSshUsername] = useState(editing?.sshUsername ?? "");
+  const [forwardInterfaceId, setForwardInterfaceId] = useState(
+    editing?.forwardInterfaceId ?? "",
+  );
+  const [forwardPort, setForwardPort] = useState(
+    editing?.forwardPort != null ? String(editing.forwardPort) : "",
+  );
   // アイコンはアイコンタブで編集する（新規作成時は未設定）。
   const [iconKey, setIconKey] = useState<PortalIconReference | null>(
     editing ? editing.iconKey : null,
@@ -168,12 +174,19 @@ export function ServiceEntityDialog({
   const selectedIface = data.interfaces.find(
     (item) => item.id === interfaceId,
   );
+  const forwardIface = data.interfaces.find(
+    (item) => item.id === forwardInterfaceId,
+  );
   const candidate = {
     scheme,
     port: Number(port),
     topPath,
     serviceUrl: serviceUrl.trim() || undefined,
     sshUsername: effectiveSshUsername || undefined,
+    forwardPort: forwardInterfaceId
+      ? Number(forwardPort) || null
+      : null,
+    forwardIp: forwardIface?.ip || null,
     petname,
   };
   const servicePreview = selectedIface
@@ -200,6 +213,10 @@ export function ServiceEntityDialog({
       monitorPath: monitorPath.trim(),
       serviceUrl: serviceUrl.trim() || undefined,
       sshUsername: effectiveSshUsername || undefined,
+      forwardInterfaceId: forwardInterfaceId || null,
+      forwardPort: forwardInterfaceId
+        ? Number(forwardPort) || null
+        : null,
       iconKey,
       // 表示順はGUIに出さない。既存値をそのまま保持する。
       sortOrder: editing?.sortOrder,
@@ -248,6 +265,11 @@ export function ServiceEntityDialog({
       monitorPath: monitorPath.trim(),
       serviceUrl: serviceUrl.trim() || undefined,
       sshUsername: effectiveSshUsername || undefined,
+      forwardInterfaceId: forwardInterfaceId || null,
+      forwardPort: forwardInterfaceId
+        ? Number(forwardPort) || null
+        : null,
+      forwardIp: forwardIface?.ip || null,
       monitorEnabled,
       iconKey,
       sortOrder: editing?.sortOrder,
@@ -452,6 +474,7 @@ export function ServiceEntityDialog({
                 errors.serviceUrl ? "service-url-error" : "service-url-help"
               }
               aria-invalid={Boolean(errors.serviceUrl)}
+              disabled={Boolean(forwardInterfaceId)}
               onChange={(event) => setServiceUrl(event.target.value)}
               placeholder="空欄なら所属IPから自動生成"
               type="url"
@@ -478,6 +501,69 @@ export function ServiceEntityDialog({
           {sshUsernameField}
         </div>
       )}
+
+      <div className="ouchi-form-grid ouchi-form-grid--url">
+        <label className="ouchi-field">
+          <span>転送元インターフェース</span>
+          <select
+            aria-describedby={
+              errors.forwardInterfaceId
+                ? "service-forward-interface-error"
+                : undefined
+            }
+            aria-invalid={Boolean(errors.forwardInterfaceId)}
+            disabled={Boolean(serviceUrl.trim())}
+            onChange={(event) => {
+              setForwardInterfaceId(event.target.value);
+              if (event.target.value && !forwardPort) {
+                setForwardPort(port);
+              }
+              if (!event.target.value) {
+                setForwardPort("");
+              }
+            }}
+            value={forwardInterfaceId}
+          >
+            <option value="">（なし）</option>
+            {data.devices.map((device) => (
+              <optgroup
+                key={device.id}
+                label={device.petname || device.name}
+              >
+                {data.interfaces
+                  .filter((iface) => iface.deviceId === device.id)
+                  .map((iface) => (
+                    <option key={iface.id} value={iface.id}>
+                      {device.name} / {iface.name} /{" "}
+                      {iface.ip || "IPなし"}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+          <FieldError id="service-forward-interface-error">
+            {errors.forwardInterfaceId}
+          </FieldError>
+        </label>
+        <label className="ouchi-field">
+          <span>転送元ポート</span>
+          <input
+            aria-describedby={
+              errors.forwardPort
+                ? "service-forward-port-error"
+                : undefined
+            }
+            aria-invalid={Boolean(errors.forwardPort)}
+            disabled={!forwardInterfaceId}
+            inputMode="numeric"
+            onChange={(event) => setForwardPort(event.target.value)}
+            value={forwardPort}
+          />
+          <FieldError id="service-forward-port-error">
+            {errors.forwardPort}
+          </FieldError>
+        </label>
+      </div>
 
       {selectedIface && kind !== "rdp" && (
         <div className="ouchi-url-preview">

@@ -44,7 +44,7 @@ import type {
 } from "../types";
 import type { ManageSelection, ManageTab } from "../managementTypes";
 import { DeviceCategoryIcon } from "../DeviceCard";
-import { ServiceIcon } from "../icons";
+import { NetworkKindIcon, ServiceIcon } from "../icons";
 import { PropertyGrid, type PropertyRow } from "./PropertyGrid";
 import { UtilityTab, type LedgerImportFile } from "../UtilityTab";
 import { PluginsTab } from "../PluginsTab";
@@ -229,21 +229,6 @@ function InterfaceIcon({ kind }: { kind: PortalInterfaceKind }) {
   return (
     <span aria-hidden="true" className="ouchi-m3-interface-icon">
       {content}
-    </span>
-  );
-}
-
-function NetworkIcon() {
-  return (
-    <span aria-hidden="true" className="ouchi-m3-interface-icon">
-      <svg viewBox="0 0 24 24">
-        <g fill="none" stroke="#3a6ea5" strokeWidth="1.8">
-          <circle cx="12" cy="5" r="2.6" />
-          <circle cx="5" cy="19" r="2.6" />
-          <circle cx="19" cy="19" r="2.6" />
-          <path d="M10.5 7.2 6.5 16.8M13.5 7.2l4 9.6M7.6 19h8.8" />
-        </g>
-      </svg>
     </span>
   );
 }
@@ -1177,6 +1162,50 @@ export function Manage3Pane({
           }`}
           onKeyDown={onMiddleKeyDown}
         >
+          {tab !== "settings" && (
+          <div className="ouchi-m3-middle-header">
+            {tab === "devices" && (
+              <button
+                className="ouchi-m3-add"
+                disabled={savingDisabled}
+                onClick={() => void addDevice()}
+                type="button"
+              >
+                ＋ 新規デバイス
+              </button>
+            )}
+            {tab === "services" && (
+              <button
+                className="ouchi-m3-add"
+                disabled={savingDisabled}
+                onClick={() => void addService()}
+                type="button"
+              >
+                ＋ 新規サービス
+              </button>
+            )}
+            {tab === "networks" && (
+              <button
+                className="ouchi-m3-add"
+                disabled={savingDisabled}
+                onClick={() => void addNetwork()}
+                type="button"
+              >
+                ＋ 新規ネットワーク
+              </button>
+            )}
+            {tab === "relations" && (
+              <button
+                className="ouchi-m3-add"
+                disabled={savingDisabled}
+                onClick={() => void addRelationName()}
+                type="button"
+              >
+                ＋ 新規関係名
+              </button>
+            )}
+          </div>
+          )}
           <div className="ouchi-m3-list">
             {tab === "networks" && data.networks.length === 0 && (
               <p className="ouchi-m3-empty">
@@ -1234,7 +1263,7 @@ export function Manage3Pane({
                     false,
                     undefined,
                     "networks",
-                    <NetworkIcon key="icon" />,
+                    <NetworkKindIcon key="icon" kind={network.kind} />,
                   ),
                 )}
             {tab === "relations" &&
@@ -1294,48 +1323,6 @@ export function Manage3Pane({
                     </div>
                   );
                 })}
-          </div>
-          <div className="ouchi-m3-middle-footer">
-            {tab === "devices" && (
-              <button
-                className="ouchi-m3-add"
-                disabled={savingDisabled}
-                onClick={() => void addDevice()}
-                type="button"
-              >
-                ＋ 新規デバイス
-              </button>
-            )}
-            {tab === "services" && (
-              <button
-                className="ouchi-m3-add"
-                disabled={savingDisabled}
-                onClick={() => void addService()}
-                type="button"
-              >
-                ＋ 新規サービス
-              </button>
-            )}
-            {tab === "networks" && (
-              <button
-                className="ouchi-m3-add"
-                disabled={savingDisabled}
-                onClick={() => void addNetwork()}
-                type="button"
-              >
-                ＋ 新規ネットワーク
-              </button>
-            )}
-            {tab === "relations" && (
-              <button
-                className="ouchi-m3-add"
-                disabled={savingDisabled}
-                onClick={() => void addRelationName()}
-                type="button"
-              >
-                ＋ 新規関係名
-              </button>
-            )}
           </div>
         </div>
 
@@ -1416,6 +1403,7 @@ function toNetworkInput(
 ): PortalNetworkInput {
   return {
     name: network.name,
+    kind: network.kind ?? "local",
     cidr: network.cidr ?? null,
     accent: network.accent,
     description: network.description ?? null,

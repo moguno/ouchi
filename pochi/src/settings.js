@@ -8,8 +8,13 @@
 //   threshold.* プロパティへ移行した（2026-12-13、
 //   src/properties.js）。しきい値の現行値は種書き込みの元として
 //   ここに保持し続ける（設定画面では編集しない）。
-// - 全体設定: SSH の接続ユーザー名（sshUser）。項目とは別枠で持ち、
-//   既定値は環境変数 POCHI_SSH_USER（無ければ ouchi）。
+// - 全体設定: SSH の接続ユーザー名（sshUser）とネットワーク巡回
+//   （networkDiscovery、アクティブIP探索の全体オン/オフ。
+//   マスタースイッチで、ネットワークごとの有効化
+//   （pochi.discovery、既定オフ）と両方オンのときだけ巡回する。
+//   src/discovery.js）。項目とは
+//   別枠で持ち、既定値は環境変数 POCHI_SSH_USER（無ければ
+//   ouchi）／ POCHI_NETWORK_DISCOVERY（無ければオン）。
 // - しきい値による警報計算はグループと独立（ユーザー決定）:
 //   項目が有効なら警報に効く。
 // - ファイルが無い場合は既定値で動き、ファイルは保存時に初めて
@@ -42,6 +47,9 @@ const LEGACY_ITEM_NAMES = new Set(["Updates", "Reboot", "Package cache"]);
 
 /** settings.yaml で SSH ユーザー名を書くキー（項目とは別枠の全体設定）。 */
 export const SSH_USER_KEY = "sshUser";
+
+/** settings.yaml でネットワーク巡回のオン/オフを書くキー（全体設定）。 */
+export const NETWORK_DISCOVERY_KEY = "networkDiscovery";
 
 /** SSH ユーザー名の組み込み既定値。 */
 export const DEFAULT_SSH_USER = "ouchi";
@@ -175,7 +183,13 @@ export function defaultSettings(envDefaults = {}) {
     }
   }
   const sshUser = sanitizeSshUser(envDefaults.sshUser) ?? DEFAULT_SSH_USER;
-  return { items, thresholds, sshUser };
+  // ネットワーク巡回は既定オン。環境変数由来の値が真偽値の
+  // ときだけ初期値にし、それ以外はオンに倒す。
+  const networkDiscovery =
+    typeof envDefaults.networkDiscovery === "boolean"
+      ? envDefaults.networkDiscovery
+      : true;
+  return { items, thresholds, sshUser, networkDiscovery };
 }
 
 /** 有効な項目名の集合（収集・送信の絞り込みに使う）。 */
@@ -192,6 +206,7 @@ export function serializeSettings(settings) {
   const lines = [
     "# pochi の設定",
     "# sshUser: SSH 接続に使うユーザー名",
+    "# networkDiscovery: ネットワーク巡回（アクティブIP探索）の全体 on/off",
     "# 項目の書式: 項目名: on/off[, warning, err]",
     "# warning / err は警報しきい値のある項目（CPU / Memory / Swap /",
     "# Disks / Temp）だけが持ち、各デバイスの threshold.* プロパティへ種として",
@@ -201,6 +216,7 @@ export function serializeSettings(settings) {
     "# （警告がログに出ます）。",
     "",
     `${SSH_USER_KEY}: ${settings.sshUser}`,
+    `${NETWORK_DISCOVERY_KEY}: ${settings.networkDiscovery ? "on" : "off"}`,
     "",
   ];
   for (const definition of SETTING_ITEMS) {
@@ -238,6 +254,21 @@ export function parseSettingsYaml(text, defaults) {
       }
       seen.add(name);
       settings.sshUser = validateSshUser(line.slice(colon + 1).trim());
+      continue;
+    }
+    if (name === NETWORK_DISCOVERY_KEY) {
+      if (seen.has(name)) {
+        throw new Error(`settings.yaml で ${NETWORK_DISCOVERY_KEY} が重複しています`);
+      }
+      seen.add(name);
+      const token = line.slice(colon + 1).trim();
+      if (token === "on" || token === "true") settings.networkDiscovery = true;
+      else if (token === "off" || token === "false") settings.networkDiscovery = false;
+      else {
+        throw new Error(
+          `settings.yaml の ${NETWORK_DISCOVERY_KEY} の有効/無効を解釈できません: ${token}`,
+        );
+      }
       continue;
     }
     if (LEGACY_ITEM_NAMES.has(name)) continue;
@@ -313,6 +344,12 @@ export function validateSettingsInput(input, defaults) {
   }
   if (input.sshUser !== undefined) {
     settings.sshUser = validateSshUser(input.sshUser);
+  }
+  if (input.networkDiscovery !== undefined) {
+    if (typeof input.networkDiscovery !== "boolean") {
+      throw new Error("ネットワーク巡回の有効/無効は真偽値で指定してください");
+    }
+    settings.networkDiscovery = input.networkDiscovery;
   }
   return settings;
 }

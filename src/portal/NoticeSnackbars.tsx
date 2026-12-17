@@ -114,9 +114,11 @@ export function useNotices(enabled: boolean): {
 export function NoticeSnackbars({
   notices,
   onDismiss,
+  onOpenReport,
 }: {
   notices: NoticeViewData[];
   onDismiss: (id: number) => void;
+  onOpenReport?: (notice: NoticeViewData) => void;
 }) {
   if (notices.length === 0) {
     return null;
@@ -124,26 +126,50 @@ export function NoticeSnackbars({
   return (
     <div className="ouchi-snackbars" aria-live="polite">
       {notices.map((notice) => {
-        const failure = notice.kind?.endsWith("-failed") ?? false;
+        // Level is the display judgement; the kind "-failed"
+        // suffix only rescues notices from older servers.
+        const level =
+          notice.level ??
+          (notice.kind?.endsWith("-failed") ? "error" : "info");
+        const isReport = notice.reportId !== undefined;
+        const message = isReport
+          ? level === "warning"
+            ? "警告レポートが届きました"
+            : level === "error"
+              ? "異常レポートが届きました"
+              : "レポートが届きました"
+          : notice.message;
         return (
           <div
-            className={`ouchi-snackbar${failure ? " is-failure" : ""}`}
+            className={`ouchi-snackbar is-${level}`}
             key={notice.id}
             role="status"
           >
             <span className="ouchi-snackbar-icon" aria-hidden="true">
-              {failure ? "!" : "✓"}
+              {level === "info" ? "✓" : "!"}
             </span>
             <span className="ouchi-snackbar-body">
               <span className="ouchi-snackbar-who">
                 {notice.pluginName ?? "プラグイン"}
               </span>
-              <span className="ouchi-snackbar-message">{notice.message}</span>
+              <span className="ouchi-snackbar-message">{message}</span>
             </span>
-            {notice.requestId && (
+            {!isReport && notice.requestId && (
               <span className="ouchi-snackbar-request">
                 {notice.requestId}
               </span>
+            )}
+            {isReport && onOpenReport && (
+              <button
+                className="ouchi-snackbar-open"
+                onClick={() => {
+                  onOpenReport(notice);
+                  onDismiss(notice.id);
+                }}
+                type="button"
+              >
+                開く
+              </button>
             )}
             <button
               aria-label="お知らせを閉じる"

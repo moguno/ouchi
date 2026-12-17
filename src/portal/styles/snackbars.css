@@ -58,8 +58,25 @@
   background: #4caf7d;
 }
 
-.ouchi-snackbar.is-failure .ouchi-snackbar-icon {
-  background: #e05252;
+.ouchi-snackbar.is-warning .ouchi-snackbar-icon {
+  background: #f5b921;
+  color: #23283b;
+  font-weight: 700;
+}
+
+.ouchi-snackbar.is-error .ouchi-snackbar-icon {
+  background: #e5484d;
+}
+
+.ouchi-snackbar-open {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: #c9cffc;
+  font-size: 13.5px;
+  padding: 2px 4px;
+  cursor: pointer;
+  flex: none;
 }
 
 .ouchi-snackbar-body {
@@ -99,12 +116,16 @@
   left: 0;
   bottom: 0;
   height: 3px;
-  background: rgba(255, 255, 255, 0.45);
+  background: rgba(76, 175, 125, 0.8);
   animation: ouchi-snackbar-ttl 6s linear forwards;
 }
 
-.ouchi-snackbar.is-failure .ouchi-snackbar-ttl {
-  background: rgba(255, 120, 120, 0.7);
+.ouchi-snackbar.is-warning .ouchi-snackbar-ttl {
+  background: #f5b921;
+}
+
+.ouchi-snackbar.is-error .ouchi-snackbar-ttl {
+  background: #e5484d;
 }
 
 @keyframes ouchi-snackbar-ttl {

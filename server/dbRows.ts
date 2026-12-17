@@ -9,9 +9,13 @@ import type {
   PortalLineEndpointShape,
   PortalProperties,
   PortalInterfaceKind,
+  PortalNetworkKind,
   PortalServiceProtocol,
 } from "../src/portal/types";
-import { PORTAL_INTERFACE_KINDS } from "../src/portal/types";
+import {
+  PORTAL_INTERFACE_KINDS,
+  PORTAL_NETWORK_KINDS,
+} from "../src/portal/types";
 import { normalizeServiceIconReference } from "../src/portal/iconCatalog";
 import { buildMonitorUrl, buildServiceUrl } from "../src/portal/urls";
 import { normalizeProperties } from "../src/portal/validation";
@@ -30,6 +34,7 @@ export type NetworkRow = {
   id: number;
   project_id: number;
   name: string;
+  kind: string | null;
   cidr: string | null;
   accent: string;
   description: string | null;
@@ -62,6 +67,8 @@ export type DeviceRow = {
   sort_order: number;
   management_interface_id: number | null;
   jump_device_id: number | null;
+  admin_forward_interface_id: number | null;
+  admin_forward_port: number | null;
 };
 
 export type InterfaceRow = {
@@ -92,6 +99,9 @@ export type ServiceRow = {
   monitor_path: string | null;
   service_url: string | null;
   ssh_username: string | null;
+  forward_interface_id: number | null;
+  forward_port: number | null;
+  forward_ip: string | null;
   icon_key: string | null;
   favicon_url: string | null;
   ip: string | null;
@@ -217,6 +227,9 @@ export function toApiNetwork(row: NetworkRow): PortalApiNetwork {
     id: asNumber(row.id),
     projectId: asNumber(row.project_id),
     name: row.name,
+    kind: PORTAL_NETWORK_KINDS.includes(row.kind as PortalNetworkKind)
+      ? (row.kind as PortalNetworkKind)
+      : "local",
     cidr: row.cidr,
     accent: row.accent,
     description: row.description,
@@ -284,6 +297,14 @@ export function toApiDevice(
     managementInterfaceId,
     jumpDeviceId:
       row.jump_device_id === null ? null : asNumber(row.jump_device_id),
+    adminForwardInterfaceId:
+      row.admin_forward_interface_id === null
+        ? null
+        : asNumber(row.admin_forward_interface_id),
+    adminForwardPort:
+      row.admin_forward_port === null
+        ? null
+        : asNumber(row.admin_forward_port),
     interfaces,
   };
 }
@@ -296,6 +317,9 @@ export function toApiService(row: ServiceRow): PortalApiService {
     monitorPath: row.monitor_path ?? "",
     serviceUrl: row.service_url ?? "",
     sshUsername: row.ssh_username ?? "",
+    forwardPort:
+      row.forward_port === null ? null : asNumber(row.forward_port),
+    forwardIp: row.forward_ip,
   };
   return {
     id: asNumber(row.id),
@@ -313,6 +337,13 @@ export function toApiService(row: ServiceRow): PortalApiService {
     monitorPath: row.monitor_path,
     serviceUrl: row.service_url,
     sshUsername: row.ssh_username,
+    forwardInterfaceId:
+      row.forward_interface_id === null
+        ? null
+        : asNumber(row.forward_interface_id),
+    forwardPort:
+      row.forward_port === null ? null : asNumber(row.forward_port),
+    forwardIp: row.forward_ip,
     iconKey: normalizeServiceIconReference(row.icon_key, row.favicon_url),
     monitorEnabled: Boolean(row.monitor_enabled),
     sortOrder: asNumber(row.sort_order),

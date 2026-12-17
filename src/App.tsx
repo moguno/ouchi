@@ -1,5 +1,13 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { OuchiPortal } from "./portal";
+
+const TAGLINES = [
+  "AIと創る、おうちネットワーク",
+  "あなたのラボを、AIと創る",
+  "ホームラボも、チームのラボも",
+  "ラボの台帳を、AIと一緒に",
+  "ネットワークの真実を、ひとつの台帳に",
+];
 
 export default function App() {
   const yamlDemo = import.meta.env.VITE_PORTAL_DATA_SOURCE === "yaml";
@@ -11,6 +19,10 @@ export default function App() {
   const goHome = () => {
     goHomeRef.current?.();
   };
+  // Picked once per page load; re-renders keep the same tagline.
+  const [tagline] = useState(
+    () => TAGLINES[Math.floor(Math.random() * TAGLINES.length)],
+  );
 
   return (
     <main className="demo-page">
@@ -35,7 +47,7 @@ export default function App() {
               </button>
             </h1>
             <p className="ouchi-summary demo-portal-subtitle">
-              AIと創る、おうちネットワーク
+              {tagline}
             </p>
             {yamlDemo && (
               <span className="demo-mode-badge">
@@ -50,11 +62,11 @@ export default function App() {
         showTitle={false}
         yamlUrl={yamlDemo ? yamlUrl : undefined}
       />
-      <p className="demo-note">
-        {yamlDemo
-          ? "架空のサンプルデータを使用したGitHub Pages向けデモです。管理画面を試せますが、保存はできません。"
-          : "Reactコンポーネント・デモ / SQLite台帳をHono API経由で表示します"}
-      </p>
+      {yamlDemo && (
+        <p className="demo-note">
+          架空のサンプルデータを使用したGitHub Pages向けデモです。管理画面を試せますが、保存はできません。
+        </p>
+      )}
     </main>
   );
 }

@@ -1,0 +1,1 @@
+{"description":"openwrt.local — OpenWrt ルーターの DHCP リース表を SSH で読み、アクティブMACアドレスとして ouchi.local へ報告するプラグイン","engines":{"node":">=22"},"license":"Apache-2.0","name":"openwrt-local","private":true,"scripts":{"start":"node src/main.js","test":"node --test"},"type":"module","version":"0.1.0"}

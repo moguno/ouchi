@@ -12,9 +12,15 @@ import {
   type PortalDeviceInput,
   type PortalInterface,
   type PortalInterfaceInput,
+  PORTAL_INTERFACE_KIND_LABELS,
+  PORTAL_INTERFACE_KINDS,
   type PortalInterfaceKind,
+  PORTAL_NETWORK_KIND_ICONS,
+  PORTAL_NETWORK_KIND_LABELS,
+  PORTAL_NETWORK_KINDS,
   type PortalNetwork,
   type PortalNetworkInput,
+  type PortalNetworkKind,
   type PortalProperties,
   type PortalRelation,
   type PortalRelationInput,
@@ -178,6 +184,8 @@ export function deviceRows(
   const ownInterfaces = ctx.data.interfaces.filter(
     (iface) => iface.deviceId === device.id,
   );
+  const deviceName = (deviceId: string) =>
+    ctx.data.devices.find((d) => d.id === deviceId)?.name ?? deviceId;
   const pluginRows = pluginPropertyRows(
     "devices",
     ctx.plugins,
@@ -331,7 +339,7 @@ export function deviceRows(
       "SSHポート",
       "監視・管理",
       "SSH ポート。空なら 22 です。",
-      device.ssh?.port,
+      device.sshPort !== undefined ? device.sshPort : device.ssh?.port,
       (value) => save({ sshPort: value }),
     ),
     booleanRow(
@@ -367,6 +375,62 @@ export function deviceRows(
       device.adminWebPort,
       (value) => save({ adminWebPort: value }),
     ),
+    selectRow(
+      "adminForwardInterfaceId",
+      "転送元インターフェース",
+      "監視・管理",
+      "管理画面の転送元インターフェース。管理画面URLはこのIPと転送元ポートで組み立てます。",
+      device.adminForwardInterfaceId ?? "",
+      [
+        { value: "", label: "（なし）" },
+        ...ctx.data.interfaces.map((iface) => ({
+          value: iface.id,
+          label: `${deviceName(iface.deviceId)} / ${iface.name}`,
+        })),
+      ],
+      // The pair is saved together: choosing an interface
+      // keeps the current forward port (or the admin web
+      // port), clearing it clears both.
+      (value) =>
+        save(
+          value
+            ? {
+                adminForwardInterfaceId: Number(value),
+                adminForwardPort:
+                  device.adminForwardPort ??
+                  device.adminWebPort ??
+                  (device.adminWebScheme === "https" ? 443 : 80),
+              }
+            : {
+                adminForwardInterfaceId: null,
+                adminForwardPort: null,
+              },
+        ),
+    ),
+    {
+      ...number(
+        "adminForwardPort",
+        "転送元ポート",
+        "監視・管理",
+        "転送元インターフェース側のポート番号。",
+        device.adminForwardPort ?? null,
+        (value) =>
+          save(
+            value === null
+              ? {
+                  adminForwardInterfaceId: null,
+                  adminForwardPort: null,
+                }
+              : {
+                  adminForwardInterfaceId: device.adminForwardInterfaceId
+                    ? Number(device.adminForwardInterfaceId)
+                    : null,
+                  adminForwardPort: value,
+                },
+          ),
+      ),
+      disabled: device.adminForwardInterfaceId == null,
+    },
     ...legacyPochiRows,
     ...pluginRows.rows,
     memoRow(device.properties, (next) => save({ properties: next })),
@@ -401,17 +465,10 @@ export function interfaceRows(
       "全般",
       "インターフェースの種別。アイコンに反映されます。",
       iface.kind ?? "physical",
-      [
-        { value: "physical", label: "物理" },
-        { value: "logical", label: "論理" },
-        { value: "bridge", label: "ブリッジ" },
-        { value: "lag", label: "LAG" },
-        { value: "wireguard", label: "WireGuard" },
-        { value: "vlan", label: "VLAN" },
-        { value: "tailscale", label: "Tailscale" },
-        { value: "vpn", label: "VPN" },
-        { value: "internet", label: "インターネット" },
-      ],
+      PORTAL_INTERFACE_KINDS.map((kind) => ({
+        value: kind,
+        label: PORTAL_INTERFACE_KIND_LABELS[kind],
+      })),
       (value) => save({ kind: value as PortalInterfaceKind }),
     ),
     stringRow(
@@ -551,14 +608,18 @@ export function serviceRows(
       service.topPath,
       (value) => save({ topPath: value || null }),
     ),
-    stringRow(
-      "serviceUrl",
-      "サービスURL",
-      "全般",
-      "サービスの URL（明示指定）。",
-      service.serviceUrl ?? "",
-      (value) => save({ serviceUrl: value || null }),
-    ),
+    {
+      ...stringRow(
+        "serviceUrl",
+        "サービスURL",
+        "全般",
+        "サービスの URL（明示指定）。",
+        service.serviceUrl ?? "",
+        (value) => save({ serviceUrl: value || null }),
+      ),
+      // Explicit URL and forward source are mutually exclusive.
+      disabled: service.forwardInterfaceId != null,
+    },
     stringRow(
       "sshUsername",
       "SSHユーザー名",
@@ -567,6 +628,56 @@ export function serviceRows(
       service.sshUsername ?? "",
       (value) => save({ sshUsername: value || null }),
     ),
+    {
+      ...selectRow(
+        "forwardInterfaceId",
+        "転送元インターフェース",
+        "全般",
+        "ポートフォワードの転送元インターフェース。URLはこのIPと転送元ポートで組み立てます。",
+        service.forwardInterfaceId ?? "",
+        [
+          { value: "", label: "（なし）" },
+          ...ctx.data.interfaces.map((iface) => ({
+            value: iface.id,
+            label: `${deviceName(iface.deviceId)} / ${iface.name}`,
+          })),
+        ],
+        // The pair is saved together: choosing an interface
+        // keeps the current forward port (or the service port),
+        // clearing it clears both.
+        (value) =>
+          save(
+            value
+              ? {
+                  forwardInterfaceId: Number(value),
+                  forwardPort: service.forwardPort ?? service.port,
+                }
+              : { forwardInterfaceId: null, forwardPort: null },
+          ),
+      ),
+      disabled: Boolean(service.serviceUrl),
+    },
+    {
+      ...number(
+        "forwardPort",
+        "転送元ポート",
+        "全般",
+        "転送元インターフェース側のポート番号。",
+        service.forwardPort ?? null,
+        (value) =>
+          save(
+            value === null
+              ? { forwardInterfaceId: null, forwardPort: null }
+              : {
+                  forwardInterfaceId: service.forwardInterfaceId
+                    ? Number(service.forwardInterfaceId)
+                    : null,
+                  forwardPort: value,
+                },
+          ),
+      ),
+      disabled: service.forwardInterfaceId == null,
+    },
     booleanRow(
       "monitorEnabled",
       "監視",
@@ -610,6 +721,21 @@ export function networkRows(
       network.name,
       (value) => save({ name: value }),
     ),
+    {
+      key: "kind",
+      label: "種別",
+      category: "全般",
+      description: "ネットワークの種別。アイコンに反映されます。",
+      editor: "select",
+      value: network.kind ?? "local",
+      options: PORTAL_NETWORK_KINDS.map((kind) => ({
+        value: kind,
+        label: PORTAL_NETWORK_KIND_LABELS[kind],
+        icon: PORTAL_NETWORK_KIND_ICONS[kind],
+      })),
+      commit: (value) =>
+        save({ kind: value as PortalNetworkKind }),
+    },
     stringRow(
       "cidr",
       "CIDR",

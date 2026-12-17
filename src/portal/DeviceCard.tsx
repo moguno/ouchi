@@ -284,6 +284,8 @@ export function DeviceCard({
   onDemoServiceClick,
   statusInfo,
   serviceStatusInfo,
+  allDevices,
+  allInterfaces,
 }: {
   iface: PortalInterface;
   device: PortalDevice;
@@ -300,6 +302,10 @@ export function DeviceCard({
   onDemoServiceClick: () => void;
   statusInfo?: StatusBubbleInfo | null;
   serviceStatusInfo?: ReadonlyMap<string, StatusBubbleInfo>;
+  /** Portal-wide lists for jump-route / admin-forward
+   * resolution in the connect menu. */
+  allDevices?: PortalDevice[];
+  allInterfaces?: PortalInterface[];
 }) {
   const selected = device.id === selectedDeviceId;
   const petname = device.petname?.trim();
@@ -311,6 +317,7 @@ export function DeviceCard({
     device,
     services.filter((service) => service.scheme === "ssh"),
     iface,
+    { devices: allDevices, interfaces: allInterfaces },
   );
   const style =
     visual.mode === "related" && visual.color

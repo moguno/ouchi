@@ -38,6 +38,9 @@ import {
   createInterface,
   createProject,
   fetchPlugins,
+  fetchActiveIps,
+  fetchActiveMacs,
+  fetchReports,
   fetchStatus,
   updateProject,
   type PluginViewData,
@@ -54,6 +57,7 @@ import {
 } from "./statusPresentation";
 import { MemoView, type MemoTargetKind } from "./MemoView";
 import { StatusView } from "./StatusView";
+import { ReportView } from "./ReportView";
 import {
   PortalConnectorLayer,
   usePortalConnectors,
@@ -78,6 +82,7 @@ const NAV_VIEWS: readonly PortalNavView[] = [
   "launcher",
   "memo",
   "status",
+  "reports",
   "ipam",
   "manage",
 ];
@@ -318,6 +323,33 @@ export function OuchiPortal({
       projectId: activeProject ? Number(activeProject.id) : null,
     });
   }, [demoMode, activeProject]);
+  // Unread report count for the sidebar badge; refreshed with
+  // a slow poll and whenever a notice arrives (below).
+  const activeProjectIdForReports = activeProject?.id;
+  useEffect(() => {
+    if (demoMode || !activeProjectIdForReports) {
+      setReportUnreadCount(0);
+      return;
+    }
+    let cancelled = false;
+    const loadUnread = async () => {
+      try {
+        const data = await fetchReports(
+          Number(activeProjectIdForReports),
+          apiBaseUrl,
+        );
+        if (!cancelled) setReportUnreadCount(data.unreadCount);
+      } catch {
+        // Keep the previous count on transient failures.
+      }
+    };
+    void loadUnread();
+    const timer = setInterval(() => void loadUnread(), 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [apiBaseUrl, demoMode, activeProjectIdForReports, notices]);
   // A project is one whole ouchi and shares nothing with the
   // others: every view below works on the active project's slice.
   const scopedData: PortalDataV2 = useMemo(() => {
@@ -400,6 +432,11 @@ export function OuchiPortal({
   const [statusOpen, setStatusOpen] = useState(false);
   const [ipamOpen, setIpamOpen] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
+  const [reportsOpen, setReportsOpen] = useState(false);
+  const [reportUnreadCount, setReportUnreadCount] = useState(0);
+  const [initialReportId, setInitialReportId] = useState<
+    number | undefined
+  >(undefined);
   // Back to the portal top: leave any sub-view and scroll to the top.
   // Registered into goHomeRef so the app shell's brand header (always
   // visible, even while a sub-view replaces the board) can call it.
@@ -409,6 +446,7 @@ export function OuchiPortal({
     setStatusOpen(false);
     setIpamOpen(false);
     setLauncherOpen(false);
+    setReportsOpen(false);
     pushViewHash("board", activeProject?.id);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -419,11 +457,13 @@ export function OuchiPortal({
       ? "memo"
       : statusOpen
         ? "status"
-        : ipamOpen
-          ? "ipam"
-          : launcherOpen
-            ? "launcher"
-            : "board";
+        : reportsOpen
+          ? "reports"
+          : ipamOpen
+            ? "ipam"
+            : launcherOpen
+              ? "launcher"
+              : "board";
 
   // Sidebar navigation: exactly one view is open at a time.
   // applyView only moves the view state; navigate also records the
@@ -435,6 +475,7 @@ export function OuchiPortal({
     setStatusOpen(view === "status");
     setIpamOpen(view === "ipam");
     setLauncherOpen(view === "launcher");
+    setReportsOpen(view === "reports");
     if (view === "manage") {
       setManageTab("networks");
     }
@@ -870,7 +911,26 @@ export function OuchiPortal({
   const screenReaderSummary = `${scopedData.networks.length}ネットワーク、${scopedData.devices.length}デバイス（VM ${vmCount}）、${scopedData.interfaces.length}インターフェース、${scopedData.relations.length}関係、${scopedData.services.length}サービス`;
   const dialogs = (
     <>
-      <NoticeSnackbars notices={notices} onDismiss={dismissNotice} />
+      <NoticeSnackbars
+        notices={notices}
+        onDismiss={dismissNotice}
+        onOpenReport={(notice) => {
+          if (
+            notice.projectId !== undefined &&
+            String(notice.projectId) !== activeProject?.id
+          ) {
+            applyProject(String(notice.projectId));
+          }
+          setInitialReportId(notice.reportId);
+          applyView("reports");
+          pushViewHash(
+            "reports",
+            notice.projectId !== undefined
+              ? String(notice.projectId)
+              : activeProject?.id,
+          );
+        }}
+      />
       {canOpenManage && dialog && (
         <EntityDialog
           data={scopedData}
@@ -935,6 +995,7 @@ export function OuchiPortal({
       onDelete={requestDeleteProject}
       onEdit={(project) => setProjectDialog({ editing: project })}
       onNavigate={navigate}
+      reportUnreadCount={reportUnreadCount}
       onSelect={selectProject}
       onToggleCollapsed={toggleSidebar}
       projects={projects}
@@ -1000,6 +1061,30 @@ export function OuchiPortal({
     );
   }
 
+  if (canOpenManage && reportsOpen) {
+    return (
+      <>
+        <section
+          aria-label={`${portalTitle || "ouchi.local"} ポータル`}
+          className={`ouchi-portal${className ? ` ${className}` : ""}`}
+        >
+        <div className="ouchi-portal-body">
+          {sidebar}
+          <ReportView
+            apiBaseUrl={apiBaseUrl}
+            disabled={demoMode}
+            initialReportId={initialReportId}
+            onUnreadCountChange={setReportUnreadCount}
+            projectId={activeProject ? Number(activeProject.id) : null}
+          />
+        </div>
+        </section>
+        {dialogs}
+        {projectOverlays}
+      </>
+    );
+  }
+
   if (canOpenManage && ipamOpen) {
     return (
       <>
@@ -1016,6 +1101,18 @@ export function OuchiPortal({
             }
             onRegisterIp={handleIpamRegister}
             saveDisabled={demoMode}
+            fetchActiveIps={
+              demoMode
+                ? undefined
+                : (networkId) =>
+                    fetchActiveIps(apiBaseUrl, Number(networkId))
+            }
+            fetchActiveMacs={
+              demoMode
+                ? undefined
+                : (networkId) =>
+                    fetchActiveMacs(apiBaseUrl, Number(networkId))
+            }
           />
         </div>
         </section>

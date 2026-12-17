@@ -222,6 +222,9 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     networks.push({
       id: idValue(item.id),
       name: textValue(item.name),
+      ...(item.kind !== undefined && item.kind !== "local"
+        ? { kind: item.kind as LedgerNetwork["kind"] }
+        : {}),
       cidr: nullableText(item.cidr),
       accent: textValue(item.accent),
       description: nullableText(item.description ?? item.note),
@@ -365,6 +368,15 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       ...(item.jumpDevice !== undefined
         ? { jumpDevice: item.jumpDevice as number }
         : {}),
+      // Admin-web forward pair (ledger/25): kept as written
+      // here; the pair and reference checks run after all
+      // devices are parsed, below.
+      ...(item.adminForwardInterface !== undefined
+        ? { adminForwardInterface: item.adminForwardInterface as number }
+        : {}),
+      ...(item.adminForwardPort !== undefined
+        ? { adminForwardPort: item.adminForwardPort as number }
+        : {}),
       interfaces,
     });
   });
@@ -416,6 +428,57 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         }
         seen.add(current);
         current = jumpById.get(current);
+      }
+    });
+  }
+
+  // Admin-web forward references (ledger/25): the pair is
+  // both keys or neither, the port is a real port, and the
+  // interface must exist in this document. Import rejects the
+  // document otherwise, like the write-time API checks.
+  {
+    const interfaceIds = new Set(
+      devices.flatMap((device) =>
+        device.interfaces.map((iface) => iface.id),
+      ),
+    );
+    devices.forEach((device, index) => {
+      const hasInterface = device.adminForwardInterface !== undefined;
+      const hasPort = device.adminForwardPort !== undefined;
+      if (hasInterface !== hasPort) {
+        issues.push({
+          path: `devices[${index}].adminForwardPort`,
+          message:
+            "転送元インターフェースと転送元ポートは両方指定してください",
+        });
+        return;
+      }
+      if (!hasInterface) return;
+      if (
+        typeof device.adminForwardInterface !== "number" ||
+        !Number.isInteger(device.adminForwardInterface) ||
+        device.adminForwardInterface <= 0
+      ) {
+        issues.push({
+          path: `devices[${index}].adminForwardInterface`,
+          message: "転送元インターフェースのIDが不正です",
+        });
+      } else if (!interfaceIds.has(device.adminForwardInterface)) {
+        issues.push({
+          path: `devices[${index}].adminForwardInterface`,
+          message: "転送元インターフェースが台帳内に存在しません",
+        });
+      }
+      if (
+        typeof device.adminForwardPort !== "number" ||
+        !Number.isInteger(device.adminForwardPort) ||
+        device.adminForwardPort < 1 ||
+        device.adminForwardPort > 65_535
+      ) {
+        issues.push({
+          path: `devices[${index}].adminForwardPort`,
+          message: "転送元ポートは1〜65535で入力してください",
+        });
       }
     });
   }
@@ -546,6 +609,16 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       monitorPath: nullableText(item.monitorPath),
       serviceUrl: nullableText(item.serviceUrl),
       sshUsername: nullableText(item.sshUsername ?? item.username),
+      // Forward pair (ledger/23): absent keys are null, so the
+      // payload validator's pair and exclusion checks apply.
+      forwardInterfaceId:
+        item.forwardInterface === undefined
+          ? null
+          : (item.forwardInterface as number),
+      forwardPort:
+        item.forwardPort === undefined
+          ? null
+          : (item.forwardPort as number),
       monitorEnabled: item.monitorEnabled === true,
       iconKey,
       properties: normalizeProperties(item.properties),
@@ -587,6 +660,19 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         message: "faviconUrlが不正です",
       });
     }
+    if (
+      item.forwardInterface !== undefined &&
+      !devices.some((device) =>
+        device.interfaces.some(
+          (iface) => iface.id === item.forwardInterface,
+        ),
+      )
+    ) {
+      issues.push({
+        path: `services[${index}].forwardInterface`,
+        message: "転送元インターフェースが台帳内に存在しません",
+      });
+    }
     services.push({
       id: idValue(item.id),
       device: idValue(item.device),
@@ -600,6 +686,12 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       monitorPath: nullableText(item.monitorPath),
       serviceUrl: nullableText(item.serviceUrl),
       sshUsername: nullableText(item.sshUsername ?? item.username),
+      ...(item.forwardInterface !== undefined
+        ? { forwardInterface: item.forwardInterface as number }
+        : {}),
+      ...(item.forwardPort !== undefined
+        ? { forwardPort: item.forwardPort as number }
+        : {}),
       iconKey,
       monitorEnabled: item.monitorEnabled === true,
       properties: normalizeProperties(item.properties),

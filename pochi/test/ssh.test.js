@@ -25,7 +25,7 @@ import {
   buildSshReport,
   buildRemoteCommand,
   collectViaSsh,
-  buildJumpSpec,
+  buildProxyCommand,
   shellQuote,
   buildFileCommand,
   parseFileOutput,
@@ -1450,42 +1450,100 @@ test("collectFilesViaSsh: ssh の引数（-p・ユーザー）とコマンドを
   assert.deepEqual(empty, []);
 });
 
-// ---- 踏み台経路（jumpRoute / ProxyJump） ----
+// ---- 踏み台経路（jumpRoute / 明示 ProxyCommand） ----
 
-test("buildJumpSpec: 1段・多段・ポート有無を user@ip:port のカンマ区切りにする", () => {
-  // 1段、ポート未指定は既定22を明示する
+const PROXY_OPTS = {
+  keyPath: "/tmp/key",
+  knownHostsPath: "/tmp/known_hosts",
+  user: "monitor",
+  timeoutMs: 15000,
+};
+
+test("buildProxyCommand: 1段は共通オプション明示の ssh -W になる", () => {
+  // -J は踏み台用サブプロセスへ鍵・BatchMode・ホスト鍵設定が
+  // 伝播しないため使わない。踏み台への ssh にも全部明示する。
   assert.equal(
-    buildJumpSpec([{ deviceId: 2, deviceName: "host-b", ip: "192.0.2.11" }], "ouchi"),
-    "ouchi@192.0.2.11:22",
-  );
-  // 多段は接続順のまま、ポート指定ホップはそのポート
-  assert.equal(
-    buildJumpSpec(
-      [
-        { deviceId: 3, deviceName: "host-c", ip: "192.0.2.12", sshPort: 2200 },
-        { deviceId: 2, deviceName: "host-b", ip: "192.0.2.11" },
-      ],
-      "monitor",
+    buildProxyCommand(
+      [{ deviceId: 2, deviceName: "host-b", ip: "192.0.2.11", sshPort: 2200 }],
+      "192.0.2.10",
+      22,
+      PROXY_OPTS,
     ),
-    "monitor@192.0.2.12:2200,monitor@192.0.2.11:22",
+    "'ssh' '-i' '/tmp/key' '-o' 'BatchMode=yes' " +
+      "'-o' 'StrictHostKeyChecking=accept-new' '-o' 'ConnectTimeout=15' " +
+      "'-o' 'UserKnownHostsFile=/tmp/known_hosts' " +
+      "'-W' '[192.0.2.10]:22' '-p' '2200' 'monitor@192.0.2.11'",
   );
-  // IPv6 は角括弧で囲む
-  assert.equal(buildJumpSpec([{ ip: "2001:db8::1" }], "ouchi"), "ouchi@[2001:db8::1]:22");
+  // ポート未指定のホップと宛先は既定22を明示する
+  const plain = buildProxyCommand([{ ip: "192.0.2.11" }], "192.0.2.10", null, PROXY_OPTS);
+  assert.ok(plain.includes("'-W' '[192.0.2.10]:22' '-p' '22' 'monitor@192.0.2.11'"));
 });
 
-test("buildJumpSpec: 経路が無い・不正な形は null（直接接続に倒す）", () => {
-  assert.equal(buildJumpSpec(null, "ouchi"), null);
-  assert.equal(buildJumpSpec(undefined, "ouchi"), null);
-  assert.equal(buildJumpSpec([], "ouchi"), null);
-  assert.equal(buildJumpSpec("192.0.2.11", "ouchi"), null);
-  assert.equal(buildJumpSpec([{ deviceId: 2 }], "ouchi"), null);
-  assert.equal(buildJumpSpec([{ ip: 123 }], "ouchi"), null);
+test("buildProxyCommand: 多段は ProxyCommand の入れ子で、各段にオプションが伝播する", () => {
+  const command = buildProxyCommand(
+    [
+      { deviceId: 3, deviceName: "host-c", ip: "192.0.2.12", sshPort: 2200 },
+      { deviceId: 2, deviceName: "host-b", ip: "192.0.2.11" },
+    ],
+    "192.0.2.10",
+    2222,
+    PROXY_OPTS,
+  );
+  // 外側（最後のホップ host-b へ）は宛先へ -W、内側は host-b へ -W
+  assert.ok(command.includes("'-W' '[192.0.2.10]:2222' '-p' '22' 'monitor@192.0.2.11'"));
+  assert.ok(command.includes("[192.0.2.11]:22"));
+  assert.ok(command.includes("monitor@192.0.2.12"));
+  assert.ok(command.includes("ProxyCommand="));
+  // 鍵・BatchMode・ホスト鍵・known_hosts・タイムアウトが両段にある
+  for (const token of [
+    "BatchMode=yes",
+    "StrictHostKeyChecking=accept-new",
+    "UserKnownHostsFile=/tmp/known_hosts",
+    "ConnectTimeout=15",
+    "/tmp/key",
+  ]) {
+    assert.equal(command.split(token).length - 1, 2, token);
+  }
 });
 
-test("collectViaSsh: jumpRoute があると -J が付き、無い・不正なら付かない", async () => {
+test("buildProxyCommand: IPv6 のホップと宛先、埋め込み値のクォート", () => {
+  const command = buildProxyCommand(
+    [{ ip: "2001:db8::1" }],
+    "2001:db8::2",
+    22,
+    { ...PROXY_OPTS, keyPath: "/tmp/my key's" },
+  );
+  assert.ok(command.includes("'-W' '[2001:db8::2]:22'"));
+  assert.ok(command.includes("'monitor@2001:db8::1'"));
+  // 空白と単一引用符を含む鍵パスも安全にクォートされる
+  assert.ok(command.includes("'/tmp/my key'\\''s'"));
+});
+
+test("buildProxyCommand: 経路が無い・不正な形は null（直接接続に倒す）", () => {
+  for (const jumpRoute of [
+    null,
+    undefined,
+    [],
+    "192.0.2.11",
+    [{ deviceId: 2 }],
+    [{ ip: 123 }],
+    [{ ip: "192.0.2.11;id" }],
+    [{ ip: "$(id)" }],
+    [{ ip: "-oProxyCommand=id" }],
+  ]) {
+    assert.equal(
+      buildProxyCommand(jumpRoute, "192.0.2.10", 22, PROXY_OPTS),
+      null,
+      JSON.stringify(jumpRoute),
+    );
+  }
+});
+
+test("collectViaSsh: jumpRoute があると ProxyCommand が付き、-J は使わない", async () => {
   const captured = {};
   await collectViaSsh("192.0.2.10", {
     keyPath: "/tmp/key",
+    knownHostsPath: "/tmp/known_hosts",
     user: "monitor",
     jumpRoute: [
       { deviceId: 3, deviceName: "host-c", ip: "192.0.2.12", sshPort: 2200 },
@@ -1493,9 +1551,11 @@ test("collectViaSsh: jumpRoute があると -J が付き、無い・不正なら
     ],
     exec: capturingExec(captured),
   });
-  const at = captured.args.indexOf("-J");
-  assert.ok(at >= 0);
-  assert.equal(captured.args[at + 1], "monitor@192.0.2.12:2200,monitor@192.0.2.11:22");
+  assert.ok(!captured.args.includes("-J"));
+  const proxy = captured.args.find((arg) => arg.startsWith("ProxyCommand="));
+  assert.ok(proxy);
+  assert.ok(proxy.includes("monitor@192.0.2.11"));
+  assert.ok(proxy.includes("monitor@192.0.2.12"));
   assert.ok(captured.args.includes("monitor@192.0.2.10"));
 
   for (const jumpRoute of [null, undefined, [], "x", [{ deviceId: 2 }]]) {
@@ -1505,11 +1565,14 @@ test("collectViaSsh: jumpRoute があると -J が付き、無い・不正なら
       jumpRoute,
       exec: capturingExec(plain),
     });
-    assert.ok(!plain.args.includes("-J"), `jumpRoute=${JSON.stringify(jumpRoute)}`);
+    assert.ok(
+      !plain.args.some((arg) => arg.startsWith("ProxyCommand=")),
+      `jumpRoute=${JSON.stringify(jumpRoute)}`,
+    );
   }
 });
 
-test("collectFilesViaSsh: jumpRoute があると -J が付く（コールバック取得も同じ経路）", async () => {
+test("collectFilesViaSsh: jumpRoute があると ProxyCommand が付く（コールバック取得も同じ経路）", async () => {
   const captured = {};
   const exec = (cmd, args, options, callback) => {
     captured.cmd = cmd;
@@ -1532,9 +1595,10 @@ test("collectFilesViaSsh: jumpRoute があると -J が付く（コールバッ�
       exec,
     },
   );
-  const at = captured.args.indexOf("-J");
-  assert.ok(at >= 0);
-  assert.equal(captured.args[at + 1], "monitor@192.0.2.11:2200");
+  assert.ok(!captured.args.includes("-J"));
+  const proxy = captured.args.find((arg) => arg.startsWith("ProxyCommand="));
+  assert.ok(proxy);
+  assert.ok(proxy.includes("'-W' '[192.0.2.10]:22' '-p' '2200' 'monitor@192.0.2.11'"));
   assert.equal(entries.length, 1);
   assert.equal(entries[0].content.toString("utf8"), "hello");
 });

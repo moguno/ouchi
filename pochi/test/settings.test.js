@@ -334,3 +334,34 @@ test("loadSettings: 壊れたファイルは既定値＋エラーに倒す", asy
   assert.ok(error instanceof Error);
   assert.deepEqual(settings, defaults);
 });
+
+test("networkDiscovery: 既定オン、環境変数由来の初期値、yaml 往復、入力検証", () => {
+  assert.equal(defaultSettings().networkDiscovery, true);
+  assert.equal(defaultSettings({ networkDiscovery: false }).networkDiscovery, false);
+  assert.equal(defaultSettings({ networkDiscovery: "off" }).networkDiscovery, true);
+
+  const settings = defaultSettings();
+  settings.networkDiscovery = false;
+  const text = serializeSettings(settings);
+  assert.match(text, /^networkDiscovery: off$/m);
+  assert.equal(parseSettingsYaml(text, defaultSettings()).networkDiscovery, false);
+  // 行の無い旧ファイルでは既定（オン）のまま
+  assert.equal(parseSettingsYaml("CPU: off\n", defaultSettings()).networkDiscovery, true);
+  assert.throws(
+    () => parseSettingsYaml("networkDiscovery: maybe\n", defaultSettings()),
+    /有効\/無効/,
+  );
+  assert.throws(
+    () => parseSettingsYaml("networkDiscovery: on\nnetworkDiscovery: off\n", defaultSettings()),
+    /重複/,
+  );
+
+  assert.equal(
+    validateSettingsInput({ networkDiscovery: false }, defaultSettings()).networkDiscovery,
+    false,
+  );
+  assert.throws(
+    () => validateSettingsInput({ networkDiscovery: "off" }, defaultSettings()),
+    /真偽値/,
+  );
+});

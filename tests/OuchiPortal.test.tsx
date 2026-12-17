@@ -204,6 +204,7 @@ const apiData: PortalApiData = {
     id: index + 1,
     projectId: 1,
     name: network.name,
+    kind: "local" as const,
     cidr: network.cidr ?? null,
     accent: network.accent,
     description: null,
@@ -233,6 +234,10 @@ const apiData: PortalApiData = {
     sortOrder: (index + 1) * 10,
     managementInterfaceId: null,
     jumpDeviceId: device.jumpDeviceId ?? null,
+    adminForwardInterfaceId: device.adminForwardInterfaceId
+      ? Number(device.adminForwardInterfaceId)
+      : null,
+    adminForwardPort: device.adminForwardPort ?? null,
     interfaces: portalData.interfaces
       .filter((iface) => iface.deviceId === device.id)
       .map((iface) => ({
@@ -264,6 +269,11 @@ const apiData: PortalApiData = {
     monitorPath: item.monitorPath,
     serviceUrl: item.serviceUrl ?? null,
     sshUsername: item.sshUsername ?? null,
+    forwardInterfaceId: item.forwardInterfaceId
+      ? Number(item.forwardInterfaceId)
+      : null,
+    forwardPort: item.forwardPort ?? null,
+    forwardIp: item.forwardIp ?? null,
     iconKey: item.iconKey,
     monitorEnabled: item.monitorEnabled ?? false,
     sortOrder: (index + 1) * 10,
@@ -2906,6 +2916,7 @@ it("sends a network create request and reloads the API snapshot", async () => {
             id: 4,
             projectId: 1,
             name: "新規ネットワーク",
+            kind: "local",
             cidr: null,
             accent: "#6259d8",
             description: null,

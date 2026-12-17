@@ -139,10 +139,26 @@ export function registerInterfacesRoutes(
     }
     const serviceCount = database.interfaceServiceCount(id);
     const relationCount = database.interfaceRelationCount(id);
-    if (serviceCount > 0 || relationCount > 0) {
+    const forwardServiceCount =
+      database.interfaceForwardServiceCount(id);
+    const adminForwardDeviceCount =
+      database.interfaceAdminForwardDeviceCount(id);
+    if (
+      serviceCount > 0 ||
+      relationCount > 0 ||
+      forwardServiceCount > 0 ||
+      adminForwardDeviceCount > 0
+    ) {
       const failure = conflict(
         "サービスや関係が紐づいているためインターフェースを削除できません",
-        { blockers: { services: serviceCount, relations: relationCount } },
+        {
+          blockers: {
+            services: serviceCount,
+            relations: relationCount,
+            forwardServices: forwardServiceCount,
+            adminForwardDevices: adminForwardDeviceCount,
+          },
+        },
       );
       return context.json(failure.body, failure.status);
     }

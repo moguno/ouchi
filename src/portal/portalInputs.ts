@@ -34,13 +34,22 @@ export function toDeviceInput(device: PortalDevice): PortalDeviceInput {
     instructionProperties: device.instructionProperties ?? {},
     category: device.category,
     sshUser: device.ssh?.user || null,
-    sshPort: device.ssh?.port ?? null,
+    // Explicitly configured port only: ssh.port defaults to
+    // 22, and writing that back would turn "unset" into 22.
+    sshPort:
+      device.sshPort !== undefined
+        ? device.sshPort
+        : (device.ssh?.port ?? null),
     sshEnabled: device.sshEnabled ?? true,
     sftpEnabled: device.sftpEnabled ?? true,
     monitorEnabled: device.monitorEnabled ?? true,
     adminWebEnabled: device.adminWebEnabled ?? false,
     adminWebScheme: device.adminWebScheme ?? null,
     adminWebPort: device.adminWebPort ?? null,
+    adminForwardInterfaceId: device.adminForwardInterfaceId
+      ? Number(device.adminForwardInterfaceId)
+      : null,
+    adminForwardPort: device.adminForwardPort ?? null,
     meterEnabled: device.meterEnabled ?? false,
     description: device.description || null,
     sortOrder: device.sortOrder,
@@ -90,6 +99,10 @@ export function toServiceInput(service: PortalService): PortalServiceInput {
     monitorPath: service.monitorPath || null,
     serviceUrl: service.serviceUrl || null,
     sshUsername: service.sshUsername || null,
+    forwardInterfaceId: service.forwardInterfaceId
+      ? Number(service.forwardInterfaceId)
+      : null,
+    forwardPort: service.forwardPort ?? null,
     monitorEnabled: service.monitorEnabled ?? false,
     iconKey: service.iconKey,
     sortOrder: service.sortOrder,

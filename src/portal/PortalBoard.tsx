@@ -1,7 +1,7 @@
 import "./styles/portal-board.css";
 import "./styles/portal-board-v2.css";
 import type { CSSProperties } from "react";
-import { ExternalLinkIcon } from "./icons";
+import { ExternalLinkIcon, NetworkKindIcon } from "./icons";
 import {
   DEVICE_CATEGORY_LABELS,
   PORTAL_DEVICE_CATEGORIES,
@@ -140,6 +140,7 @@ function NetworkCard({
           <span className="ouchi-network-glyph" aria-hidden="true">
             {network.name.slice(0, 1)}
           </span>
+          <NetworkKindIcon kind={network.kind} size={20} />
           <span id={`network-${network.id}`}>{network.name}</span>
         </span>
         <span className="ouchi-network-meta">
@@ -196,6 +197,8 @@ function NetworkCard({
                       );
                       return (
                         <DeviceCard
+                          allDevices={data.devices}
+                          allInterfaces={data.interfaces}
                           key={iface.id}
                           demoMode={demoMode}
                           device={device}
@@ -401,6 +404,7 @@ export function ListBoard({
                   <span className="ouchi-network-glyph" aria-hidden="true">
                     {network.name.slice(0, 1)}
                   </span>
+                  <NetworkKindIcon kind={network.kind} size={20} />
                   <strong>{network.name}</strong>
                 </span>
                 <p>{network.cidr || "CIDRなし"}</p>

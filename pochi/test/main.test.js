@@ -1193,3 +1193,120 @@ test("createPochi: コールバック取得は宣言時に保持した jumpRoute
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].jumpRoute, JUMP_ROUTE);
 });
+
+// ---- ネットワーク巡回（アクティブIP探索） ----
+
+function discoveryClient() {
+  const client = fakeClient();
+  client.pluginId = 2;
+  client.activeIpReports = [];
+  client.fetchNetworks = async () => [
+    {
+      id: 1,
+      name: "LAN",
+      cidr: "192.168.0.0/30",
+      instructionProperties: { "pochi.discovery": "1" },
+    },
+  ];
+  client.reportActiveIps = async (networkId, addresses, ttlSeconds) => {
+    client.activeIpReports.push({ networkId, addresses, ttlSeconds });
+    return { ok: true, status: 200 };
+  };
+  return client;
+}
+
+test("createPochi: 巡回は初回周期で走り、周期内は再実行しない", async () => {
+  const client = discoveryClient();
+  const pochi = createPochi(CONFIG, {
+    client,
+    ping: async (ip) => ({ kind: "result", lossPercent: ip.endsWith(".1") ? 0 : 100 }),
+    keypair: null,
+    sshCollect: fakeSshCollect(VALUES_WITH_OS),
+    loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+    loadSettings: async () => ({
+      settings: defaultSettings(),
+      source: "default",
+      error: null,
+    }),
+  });
+  await pochi.runCycle();
+  // 巡回は監視と並行に走るので、完了を待ってから確認する
+  await pochi.runDiscoveryIfDue();
+  assert.equal(client.activeIpReports.length, 1);
+  assert.deepEqual(client.activeIpReports[0].addresses, [{ ip: "192.168.0.1" }]);
+  assert.equal(client.activeIpReports[0].ttlSeconds, 600);
+  // 期日前なので2回目は走らない
+  await pochi.runCycle();
+  assert.equal(client.activeIpReports.length, 1);
+});
+
+test("createPochi: pluginId 未判明の間は巡回せず、判明した次の周期で巡回する", async () => {
+  const client = discoveryClient();
+  client.pluginId = null;
+  const pochi = createPochi(CONFIG, {
+    client,
+    ping: async (ip) => ({ kind: "result", lossPercent: ip.endsWith(".1") ? 0 : 100 }),
+    keypair: null,
+    sshCollect: fakeSshCollect(VALUES_WITH_OS),
+    loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+    loadSettings: async () => ({
+      settings: defaultSettings(),
+      source: "default",
+      error: null,
+    }),
+  });
+  await pochi.runCycle();
+  await pochi.runDiscoveryIfDue();
+  assert.equal(client.activeIpReports.length, 0);
+  // 監視本体には影響しない
+  assert.equal(client.statusReports.length, 1);
+  // pluginId が判明したら、巡回周期を待たず次の周期で巡回する
+  client.pluginId = 2;
+  await pochi.runCycle();
+  await pochi.runDiscoveryIfDue();
+  assert.equal(client.activeIpReports.length, 1);
+  assert.deepEqual(client.activeIpReports[0].addresses, [{ ip: "192.168.0.1" }]);
+});
+
+test("createPochi: 設定で巡回オフなら走らず、監視は通常どおり回る", async () => {
+  const client = discoveryClient();
+  const settings = defaultSettings();
+  settings.networkDiscovery = false;
+  const pochi = createPochi(CONFIG, {
+    client,
+    ping: async () => ({ kind: "result", lossPercent: 0 }),
+    keypair: null,
+    sshCollect: fakeSshCollect(VALUES_WITH_OS),
+    loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+    loadSettings: async () => ({ settings, source: "file", error: null }),
+  });
+  await pochi.runCycle();
+  assert.equal(client.activeIpReports.length, 0);
+  assert.equal(client.statusReports.length, 1);
+});
+
+test("createPochi: 巡回の失敗（ouchi 到達不可）でも監視は止まらない", async () => {
+  const client = discoveryClient();
+  client.fetchNetworks = async () => {
+    throw new Error("接続できません");
+  };
+  const pochi = createPochi(CONFIG, {
+    client,
+    ping: async () => ({ kind: "result", lossPercent: 0 }),
+    keypair: null,
+    sshCollect: fakeSshCollect(VALUES_WITH_OS),
+    loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+    loadSettings: async () => ({
+      settings: defaultSettings(),
+      source: "default",
+      error: null,
+    }),
+  });
+  await pochi.runCycle();
+  await pochi.runDiscoveryIfDue();
+  assert.equal(client.activeIpReports.length, 0);
+  assert.equal(client.statusReports.length, 1);
+  // 次周期も通常どおり回る
+  await pochi.runCycle();
+  assert.equal(client.statusReports.length, 2);
+});

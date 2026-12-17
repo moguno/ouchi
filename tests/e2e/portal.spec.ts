@@ -25,7 +25,7 @@ for (const viewport of viewports) {
       page.getByRole("heading", { level: 1, name: "ouchi.local" }),
     ).toBeVisible();
     await expect(page.locator(".demo-portal-subtitle")).toHaveText(
-      "AIと創る、おうちネットワーク",
+      /^(AIと創る、おうちネットワーク|あなたのラボを、AIと創る|ホームラボも、チームのラボも|ラボの台帳を、AIと一緒に|ネットワークの真実を、ひとつの台帳に)$/,
     );
     await expect(page.getByText("おうちGit", { exact: true })).toBeVisible();
     await expect(page.getByText("Notion", { exact: true })).toBeVisible();

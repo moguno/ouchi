@@ -25,7 +25,7 @@ test("itemSlug: ouchi 側の正規化規則（小文字化、英数字以外→-
   assert.equal(itemSlug("  --A__B--  "), "a-b");
 });
 
-test("buildPropertySchema: projects は表示3値、devices はファイル指定としきい値", () => {
+test("buildPropertySchema: projects は表示3値、devices はファイル指定としきい値、networks は巡回有効化", () => {
   const schema = buildPropertySchema();
   // ステータス13項目＋スペック10項目ぶんの display.*
   // （map / array 項目も全体で1つ）
@@ -57,10 +57,22 @@ test("buildPropertySchema: projects は表示3値、devices はファイル指�
       "display.hostname",
     ],
   );
+  // networks は巡回の有効化1件（boolean、既定オフ）
+  assert.deepEqual(schema.networks, [
+    {
+      name: "discovery",
+      displayName: "ネットワーク巡回",
+      type: "boolean",
+      default: false,
+    },
+  ]);
   // 宣言件数の上限（対象ごと32・全体64）に収まる
   assert.ok(schema.projects.length <= 32);
   assert.ok(schema.devices.length <= 32);
-  assert.ok(schema.projects.length + schema.devices.length <= 64);
+  assert.ok(schema.networks.length <= 32);
+  assert.ok(
+    schema.projects.length + schema.devices.length + schema.networks.length <= 64,
+  );
   for (const declaration of schema.projects) {
     assert.equal(declaration.type, "select");
     assert.deepEqual(declaration.options, [

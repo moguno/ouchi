@@ -91,7 +91,13 @@ export function DeviceEntityDialog({
   );
   const [sshUser, setSshUser] = useState(editing?.ssh?.user ?? "");
   const [sshPort, setSshPort] = useState(
-    editing?.ssh?.port !== undefined ? String(editing.ssh.port) : "",
+    editing?.sshPort !== undefined
+      ? editing.sshPort === null
+        ? ""
+        : String(editing.sshPort)
+      : editing?.ssh?.port !== undefined
+        ? String(editing.ssh.port)
+        : "",
   );
   const [sshEnabled, setSshEnabled] = useState(
     editing?.sshEnabled ?? true,
@@ -202,6 +208,12 @@ export function DeviceEntityDialog({
       // 表示順はGUIに出さない。既存値をそのまま保持する。
       sortOrder: editing?.sortOrder,
       managementInterfaceId: managementInterfaceId === "" ? null : managementInterfaceId,
+      // Edited in the 3-pane management screen only; carried
+      // through so a dialog save does not clear them.
+      jumpDeviceId: editing?.jumpDeviceId ?? null,
+      adminForwardInterfaceId: editing?.adminForwardInterfaceId ?? null,
+      adminForwardPort: editing?.adminForwardPort ?? null,
+      sshPort: sshPort.trim() === "" ? null : Number(sshPort),
     };
 
     const issues = validateDeviceInput(

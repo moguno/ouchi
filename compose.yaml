@@ -11,10 +11,6 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ouchi-data:/app/data
-    environment:
-      OUCHI_ICONIFY_URL: http://iconify:3000
-    depends_on:
-      - iconify
 
   ouchi-mcp:
     image: ghcr.io/moguno/ouchi:latest
@@ -29,17 +25,6 @@ services:
       OUCHI_REST_URL: http://ouchi-portal:3000
     depends_on:
       - ouchi-portal
-
-  # Iconify API (third-party, https://iconify.design): serves the
-  # service icons and the icon picker search on the local network, so
-  # the portal never depends on the public API's rate limits. The
-  # portal proxies it under /iconify; no port is published. The cache
-  # volume keeps the downloaded icon data across recreations.
-  iconify:
-    image: iconify/api:3.2.0
-    restart: unless-stopped
-    volumes:
-      - iconify-cache:/data/iconify-api/cache
 
   # pochi.local: the bundled simple monitor. Opt-in via the "pochi"
   # profile — a plain `docker compose up -d` does not start it;
@@ -70,7 +55,33 @@ services:
     cap_add:
       - NET_RAW
 
+  # openwrt.local: OpenWrt lease observer plugin. Opt-in via the
+  # "openwrt" profile — a plain `docker compose up -d` does not
+  # start it; use `docker compose --profile openwrt up -d --build`.
+  # It SSHes to the router (dedicated key in its volume), reads
+  # /tmp/dhcp.leases every 60s and reports active MAC addresses.
+  # Register port 8093 in the portal's plugin tab, then pick the
+  # target network on its settings page (:8093 by default).
+  ouchi-openwrt:
+    profiles: ["openwrt"]
+    build: ./examples/openwrt.local
+    image: ouchi-openwrt:local
+    container_name: ouchi-openwrt
+    restart: unless-stopped
+    environment:
+      OUCHI_URL: http://ouchi-portal:3000
+      OPENWRT_DATA_DIR: /data
+      # Announced settings port must match the published host port.
+      OPENWRT_SETTINGS_PORT: "${OPENWRT_WEB_HOST_PORT:-8093}"
+    # The SSH key pair, settings and known_hosts live here.
+    volumes:
+      - ouchi-openwrt-data:/data
+    ports:
+      - "${OPENWRT_WEB_HOST_PORT:-8093}:8093"
+    depends_on:
+      - ouchi-portal
+
 volumes:
   ouchi-data:
-  iconify-cache:
   ouchi-pochi-data:
+  ouchi-openwrt-data:

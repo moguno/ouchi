@@ -350,7 +350,10 @@ export function StatusView({
       (service) =>
         service.scheme === "ssh" && deviceIfaceIds.has(service.interfaceId),
     );
-    return buildDeviceConnectUrls(device, sshServices, iface);
+    return buildDeviceConnectUrls(device, sshServices, iface, {
+      devices: data.devices,
+      interfaces: data.interfaces,
+    });
   };
 
   const cardFor = (device: PortalDevice, networkKey: string) => {

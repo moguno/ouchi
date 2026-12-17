@@ -62,10 +62,36 @@ export type PortalIconKind = "url" | "iconify" | "unset";
  */
 export type PortalIconReference = `url:${string}` | `iconify:${string}`;
 
+/** What sort of network this is (migration 051). The icon is
+ * derived from the kind and never stored. */
+export type PortalNetworkKind = "local" | "trunk" | "internet" | "vpn";
+
+export const PORTAL_NETWORK_KINDS: PortalNetworkKind[] = [
+  "local",
+  "trunk",
+  "internet",
+  "vpn",
+];
+
+export const PORTAL_NETWORK_KIND_LABELS: Record<PortalNetworkKind, string> = {
+  local: "ローカル",
+  trunk: "幹線",
+  internet: "インターネット",
+  vpn: "VPN",
+};
+
+export const PORTAL_NETWORK_KIND_ICONS: Record<PortalNetworkKind, string> = {
+  local: "mdi:lan-connect",
+  trunk: "mdi:transit-connection-variant",
+  internet: "mdi:web",
+  vpn: "mdi:shield-lock-outline",
+};
+
 export interface PortalNetwork {
   projectId?: string;
   id: string;
   name: string;
+  kind?: PortalNetworkKind;
   cidr?: string;
   accent: string;
   description?: string;
@@ -107,6 +133,18 @@ export interface PortalDevice {
   adminWebEnabled?: boolean;
   adminWebScheme?: "http" | "https" | null;
   adminWebPort?: number | null;
+  /** Admin-web forward source (ledger/25): the interface whose
+   * IP the admin web URL is built against, paired with
+   * adminForwardPort. Client-side string id, like
+   * managementInterfaceId. Null/absent = direct. */
+  adminForwardInterfaceId?: string | null;
+  adminForwardPort?: number | null;
+  /** Explicitly configured SSH port (null = unset). ssh.port
+   * carries the effective port (22 when unset); this keeps the
+   * distinction for the jump command, which only prints a port
+   * when one is configured. Absent = unknown (demo data), in
+   * which case ssh.port is taken as configured. */
+  sshPort?: number | null;
   resources?: PortalDeviceResources;
   /** Information-retrieval interface (client-side string id). */
   managementInterfaceId?: string | null;
@@ -125,6 +163,18 @@ export type PortalInterfaceKind =
   | "tailscale"
   | "vpn"
   | "internet";
+
+export const PORTAL_INTERFACE_KIND_LABELS: Record<PortalInterfaceKind, string> = {
+  physical: "物理",
+  logical: "論理",
+  bridge: "ブリッジ",
+  lag: "LAG",
+  wireguard: "WireGuard",
+  vlan: "VLAN",
+  tailscale: "Tailscale",
+  vpn: "VPN",
+  internet: "インターネット",
+};
 
 export const PORTAL_INTERFACE_KINDS: PortalInterfaceKind[] = [
   "physical",
@@ -210,6 +260,14 @@ export interface PortalService {
   monitorPath: string;
   serviceUrl?: string;
   sshUsername?: string;
+  /** Forward (port-forward) source interface id, paired with
+   * forwardPort. When set, URLs are built from that interface's
+   * IP and forwardPort instead of the service's own. */
+  forwardInterfaceId?: string | null;
+  forwardPort?: number | null;
+  /** Resolved IP of the forward interface (null when it has no
+   * IP, in which case no URL is built). */
+  forwardIp?: string | null;
   monitorEnabled?: boolean;
   iconKey: PortalIconReference | null;
   url?: string | null;
@@ -309,6 +367,7 @@ export interface PortalApiNetwork {
   id: number;
   projectId: number;
   name: string;
+  kind: PortalNetworkKind;
   cidr: string | null;
   accent: string;
   description: string | null;
@@ -360,6 +419,12 @@ export interface PortalApiDevice {
   adminWebEnabled: boolean;
   adminWebScheme: "http" | "https" | null;
   adminWebPort: number | null;
+  /** Admin-web forward source: interface id + forwarded port,
+   * both set or both null. When set, the admin web URL is
+   * built from that interface's IP and adminForwardPort
+   * (adminWebPort is the device-side port and loses). */
+  adminForwardInterfaceId: number | null;
+  adminForwardPort: number | null;
   meterEnabled: boolean;
   description: string | null;
   sortOrder: number;
@@ -426,6 +491,9 @@ export interface PortalApiService {
   monitorPath: string | null;
   serviceUrl: string | null;
   sshUsername: string | null;
+  forwardInterfaceId: number | null;
+  forwardPort: number | null;
+  forwardIp: string | null;
   iconKey: PortalIconReference | null;
   monitorEnabled: boolean;
   sortOrder: number;
@@ -462,6 +530,7 @@ export interface PortalProjectInput {
 export interface PortalNetworkInput {
   projectId?: number;
   name: string;
+  kind?: PortalNetworkKind;
   cidr?: string | null;
   accent: string;
   description?: string | null;
@@ -486,6 +555,8 @@ export interface PortalDeviceInput {
   adminWebEnabled?: boolean;
   adminWebScheme?: "http" | "https" | null;
   adminWebPort?: number | null;
+  adminForwardInterfaceId?: number | null;
+  adminForwardPort?: number | null;
   meterEnabled: boolean;
   description?: string | null;
   sortOrder?: number;
@@ -543,6 +614,8 @@ export interface PortalServiceInput {
   monitorPath?: string | null;
   serviceUrl?: string | null;
   sshUsername?: string | null;
+  forwardInterfaceId?: number | null;
+  forwardPort?: number | null;
   monitorEnabled?: boolean;
   iconKey?: PortalIconReference | null;
   sortOrder?: number;

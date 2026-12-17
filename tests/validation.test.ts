@@ -1,11 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { PortalDataV2 } from "../src/portal/types";
 import {
+  PORTAL_INTERFACE_KIND_LABELS,
+  PORTAL_NETWORK_KIND_ICONS,
+  PORTAL_NETWORK_KIND_LABELS,
+} from "../src/portal/types";
+import {
+  buildDeviceConnectUrls,
   buildMonitorUrl,
   buildRdpFile,
   buildServiceUrl,
   buildSftpUrl,
+  buildSshJumpCommand,
 } from "../src/portal/urls";
+import type {
+  PortalDevice,
+  PortalInterface,
+} from "../src/portal/types";
 import {
   isCidr,
   isHttpUrl,
@@ -655,6 +666,41 @@ describe("URL assembly", () => {
     );
   });
 
+  it("builds service and monitor URLs from the forward source", () => {
+    const service = {
+      scheme: "http" as const,
+      port: 8080,
+      topPath: "/app",
+      monitorPath: "/health",
+      forwardPort: 18080,
+      forwardIp: "192.168.0.50",
+    };
+    expect(buildServiceUrl(service, { ip: "10.0.0.5" })).toBe(
+      "http://192.168.0.50:18080/app",
+    );
+    expect(buildMonitorUrl(service, { ip: "10.0.0.5" })).toBe(
+      "http://192.168.0.50:18080/health",
+    );
+    // A forward interface without an IP yields no URL and no
+    // fallback to the direct address.
+    const noIp = { ...service, forwardIp: null };
+    expect(buildServiceUrl(noIp, { ip: "10.0.0.5" })).toBeNull();
+    expect(buildMonitorUrl(noIp, { ip: "10.0.0.5" })).toBeNull();
+    // SSH keeps the username against the forward authority.
+    const ssh = {
+      scheme: "ssh" as const,
+      port: 22,
+      topPath: "/",
+      monitorPath: "/",
+      sshUsername: "root",
+      forwardPort: 10022,
+      forwardIp: "192.168.0.50",
+    };
+    expect(buildServiceUrl(ssh, { ip: "10.0.0.5" })).toBe(
+      "ssh://root@192.168.0.50:10022",
+    );
+  });
+
   it("builds ssh URLs with and without a sshUsername, and no monitor URL", () => {
     const ssh = {
       scheme: "ssh" as const,
@@ -707,6 +753,246 @@ describe("URL assembly", () => {
       ),
     ).toBeNull();
     expect(buildSftpUrl(ssh, { ip: "" })).toBeNull();
+  });
+
+
+  it("builds ssh -J commands through the jump chain", () => {
+    const device = (
+      partial: Partial<PortalDevice> & { id: string },
+    ): PortalDevice => ({
+      name: partial.id,
+      category: "physical",
+      ...partial,
+    });
+    const iface = (
+      id: string,
+      deviceId: string,
+      ip: string,
+    ): PortalInterface => ({
+      id,
+      deviceId,
+      name: "eth0",
+      networkId: null,
+      ip,
+      properties: {},
+      pluginProperties: {},
+      instructionProperties: {},
+    });
+    // inner -> bastion (user + configured port) -> outer (no
+    // user, no configured port: ssh.port defaults to 22 but
+    // sshPort null keeps it out of the command).
+    const outer = device({
+      id: "1",
+      ssh: { user: "", port: 22 },
+      sshPort: null,
+      jumpDeviceId: null,
+    });
+    const bastion = device({
+      id: "2",
+      ssh: { user: "admin", port: 2222 },
+      sshPort: 2222,
+      jumpDeviceId: 1,
+      managementInterfaceId: "22",
+    });
+    const inner = device({
+      id: "3",
+      ssh: { user: "moguno", port: 22 },
+      sshPort: null,
+      jumpDeviceId: 2,
+    });
+    const devices = [outer, bastion, inner];
+    const interfaces = [
+      iface("11", "1", "192.168.0.1"),
+      iface("21", "2", "192.168.0.2"),
+      // The management interface wins for the hop address.
+      iface("22", "2", "10.0.0.2"),
+      iface("31", "3", "10.0.0.3"),
+    ];
+    const context = { devices, interfaces };
+    expect(
+      buildSshJumpCommand(inner, { ip: "10.0.0.3" }, context, "ssh"),
+    ).toBe("ssh -J 192.168.0.1,admin@10.0.0.2:2222 moguno@10.0.0.3");
+    expect(
+      buildSshJumpCommand(inner, { ip: "10.0.0.3" }, context, "sftp"),
+    ).toBe("sftp -J 192.168.0.1,admin@10.0.0.2:2222 moguno@10.0.0.3");
+
+    // A configured destination port prints with -p / -P.
+    const innerPort = { ...inner, sshPort: 2200 };
+    expect(
+      buildSshJumpCommand(innerPort, { ip: "10.0.0.3" }, context, "ssh"),
+    ).toBe(
+      "ssh -J 192.168.0.1,admin@10.0.0.2:2222 -p 2200 moguno@10.0.0.3",
+    );
+    expect(
+      buildSshJumpCommand(innerPort, { ip: "10.0.0.3" }, context, "sftp"),
+    ).toBe(
+      "sftp -J 192.168.0.1,admin@10.0.0.2:2222 -P 2200 moguno@10.0.0.3",
+    );
+
+    // No jump device, no command.
+    expect(
+      buildSshJumpCommand(outer, { ip: "192.168.0.1" }, context, "ssh"),
+    ).toBeNull();
+
+    // A backslash username (DOMAIN\user) is single-quoted.
+    const domainBastion = {
+      ...bastion,
+      ssh: { user: "DOMAIN\\admin", port: 22 },
+      sshPort: null,
+      jumpDeviceId: null,
+    };
+    expect(
+      buildSshJumpCommand(
+        inner,
+        { ip: "10.0.0.3" },
+        { devices: [domainBastion, inner], interfaces },
+        "ssh",
+      ),
+    ).toBe("ssh -J 'DOMAIN\\admin@10.0.0.2' moguno@10.0.0.3");
+
+    // Unsafe ledger values suppress the command entirely:
+    // shell metacharacters in a username, a leading "-" (ssh
+    // would read it as an option), a non-IPv4 hop address, a
+    // broken chain, and a cycle.
+    for (const bad of [
+      { ...bastion, ssh: { user: "a;rm -rf /", port: 22 } },
+      { ...bastion, ssh: { user: "-oProxyCommand=x", port: 22 } },
+      { ...bastion, ssh: { user: "$(id)", port: 22 } },
+    ]) {
+      expect(
+        buildSshJumpCommand(
+          inner,
+          { ip: "10.0.0.3" },
+          { devices: [outer, bad, inner], interfaces },
+          "ssh",
+        ),
+      ).toBeNull();
+    }
+    expect(
+      buildSshJumpCommand(
+        inner,
+        { ip: "10.0.0.3" },
+        {
+          devices,
+          interfaces: interfaces.map((item) =>
+            item.id === "22" ? { ...item, ip: "host;id" } : item,
+          ),
+        },
+        "ssh",
+      ),
+    ).toBeNull();
+    expect(
+      buildSshJumpCommand(
+        { ...inner, jumpDeviceId: 999 },
+        { ip: "10.0.0.3" },
+        context,
+        "ssh",
+      ),
+    ).toBeNull();
+    expect(
+      buildSshJumpCommand(
+        inner,
+        { ip: "10.0.0.3" },
+        {
+          devices: [
+            { ...outer, jumpDeviceId: 2 },
+            bastion,
+            inner,
+          ],
+          interfaces,
+        },
+        "ssh",
+      ),
+    ).toBeNull();
+    // A hop with no addressed interface breaks the route.
+    expect(
+      buildSshJumpCommand(
+        inner,
+        { ip: "10.0.0.3" },
+        {
+          devices,
+          interfaces: interfaces.filter((item) => item.deviceId !== "1"),
+        },
+        "ssh",
+      ),
+    ).toBeNull();
+  });
+
+  it("offers commands instead of URLs behind a jump device, and builds the admin URL from the forward source", () => {
+    const bastion: PortalDevice = {
+      id: "2",
+      name: "bastion",
+      category: "physical",
+      ssh: { user: "admin", port: 22 },
+      sshPort: null,
+      jumpDeviceId: null,
+    };
+    const inner: PortalDevice = {
+      id: "3",
+      name: "inner",
+      category: "vm",
+      ssh: { user: "moguno", port: 22 },
+      sshPort: null,
+      jumpDeviceId: 2,
+      adminWebEnabled: true,
+      adminWebScheme: "https",
+      adminWebPort: 8443,
+      adminForwardInterfaceId: "21",
+      adminForwardPort: 18443,
+    };
+    const interfaces: PortalInterface[] = [
+      {
+        id: "21",
+        deviceId: "2",
+        name: "eth0",
+        networkId: null,
+        ip: "192.168.0.2",
+        properties: {},
+        pluginProperties: {},
+        instructionProperties: {},
+      },
+    ];
+    const targets = buildDeviceConnectUrls(inner, [], { ip: "10.0.0.3" }, {
+      devices: [bastion, inner],
+      interfaces,
+    });
+    expect(targets?.sshUrl).toBeNull();
+    expect(targets?.sftpUrl).toBeNull();
+    expect(targets?.sshCommand).toBe(
+      "ssh -J admin@192.168.0.2 moguno@10.0.0.3",
+    );
+    expect(targets?.sftpCommand).toBe(
+      "sftp -J admin@192.168.0.2 moguno@10.0.0.3",
+    );
+    // The forward IP + forward port win over the device-side
+    // adminWebPort.
+    expect(targets?.webUrl).toBe("https://192.168.0.2:18443/");
+
+    // A forward interface without an IP yields no admin URL
+    // and no fallback to the direct address.
+    const noIp = buildDeviceConnectUrls(inner, [], { ip: "10.0.0.3" }, {
+      devices: [bastion, inner],
+      interfaces: [
+        { ...interfaces[0], ip: "" },
+        { ...interfaces[0], id: "22" },
+      ],
+    });
+    expect(noIp?.webUrl).toBeNull();
+    expect(noIp?.sshCommand).toBe(
+      "ssh -J admin@192.168.0.2 moguno@10.0.0.3",
+    );
+
+    // Without a jump device the direct URLs stay, and without
+    // a forward source the admin URL is the direct one.
+    const direct = buildDeviceConnectUrls(
+      { ...inner, jumpDeviceId: null, adminForwardInterfaceId: null, adminForwardPort: null },
+      [],
+      { ip: "10.0.0.3" },
+      { devices: [bastion, inner], interfaces },
+    );
+    expect(direct?.sshUrl).toBe("ssh://moguno@10.0.0.3:22");
+    expect(direct?.sshCommand).toBeNull();
+    expect(direct?.webUrl).toBe("https://10.0.0.3:8443/");
   });
 
   it("builds .rdp file contents for scheme rdp and no URL", () => {
@@ -768,5 +1054,31 @@ describe("URL assembly", () => {
     ).toBe("https://www.notion.so/");
     expect(isHttpUrl("https://example.com")).toBe(true);
     expect(isHttpUrl("javascript:alert(1)")).toBe(false);
+  });
+
+  it("labels interface and network kinds in Japanese", () => {
+    expect(PORTAL_INTERFACE_KIND_LABELS).toEqual({
+      physical: "物理",
+      logical: "論理",
+      bridge: "ブリッジ",
+      lag: "LAG",
+      wireguard: "WireGuard",
+      vlan: "VLAN",
+      tailscale: "Tailscale",
+      vpn: "VPN",
+      internet: "インターネット",
+    });
+    expect(PORTAL_NETWORK_KIND_LABELS).toEqual({
+      local: "ローカル",
+      trunk: "幹線",
+      internet: "インターネット",
+      vpn: "VPN",
+    });
+    expect(PORTAL_NETWORK_KIND_ICONS).toEqual({
+      local: "mdi:lan-connect",
+      trunk: "mdi:transit-connection-variant",
+      internet: "mdi:web",
+      vpn: "mdi:shield-lock-outline",
+    });
   });
 });

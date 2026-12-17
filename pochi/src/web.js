@@ -127,6 +127,7 @@ export function buildPage({ publicKey, fingerprint, state = null, settingsData =
   .sshrow { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
   .sshrow label { font-size: 13px; font-weight: 600; white-space: nowrap; }
   .sshrow input[type="text"] { font-family: inherit; font-size: 13px; padding: 6px 10px; border-radius: 6px; border: 1px solid #d8d8e4; background: #fff; color: #222; width: 200px; }
+  .sshrow input[type="checkbox"] { width: 16px; height: 16px; accent-color: #6259d8; margin: 0; }
   /* 項目の表はステータス / スペックの2表とも項目列 150px 固定で、
      「送る」列の x 位置を揃える（承認済みモックどおり）。 */
   table.stable { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: 13px; }
@@ -192,6 +193,12 @@ ${buildStateRows(state)}
       <input type="text" id="sshuser" autocomplete="off" spellcheck="false">
     </div>
 
+    <h2>ネットワーク巡回</h2>
+    <div class="sshrow">
+      <input type="checkbox" id="netdiscovery">
+      <label for="netdiscovery">アクティブIPアドレスの探索（全体）</label>
+    </div>
+
     <h2>ステータス</h2>
     <table class="stable" id="stable-status">
       <colgroup><col style="width:150px"><col style="width:52px"><col></colgroup>
@@ -252,6 +259,11 @@ ${buildStateRows(state)}
   var sshUserEl = document.getElementById('sshuser');
   sshUserEl.value = state.sshUser || '';
   sshUserEl.addEventListener('input', function () { state.sshUser = sshUserEl.value; });
+
+  // ネットワーク巡回（アクティブIP探索）のオン/オフ。
+  var netDiscoveryEl = document.getElementById('netdiscovery');
+  netDiscoveryEl.checked = state.networkDiscovery !== false;
+  netDiscoveryEl.addEventListener('change', function () { state.networkDiscovery = netDiscoveryEl.checked; });
 
   function checkbox(checked, disabled, onchange) {
     var cb = document.createElement('input');
@@ -314,6 +326,7 @@ ${buildStateRows(state)}
   document.getElementById('sreset').addEventListener('click', function () {
     state = clone(DATA.defaults);
     sshUserEl.value = state.sshUser || '';
+    netDiscoveryEl.checked = state.networkDiscovery !== false;
     showMessage('', false);
     renderSettings();
   });

@@ -4,6 +4,8 @@ import { EventApi } from "./eventApi";
 import { NoticeStore, sanitizeNotifyEvent } from "./notices";
 import { MailSlotTransport } from "./plugins";
 import { StatusStore } from "./status";
+import { ActiveIpStore } from "./activeIps";
+import { ActiveMacStore } from "./activeMacs";
 import { registerPluginRoutes } from "./routes/plugins";
 import { registerMonitoringRoutes } from "./routes/monitoring";
 import { registerProjectRoutes } from "./routes/projects";
@@ -14,17 +16,22 @@ import { registerInterfacesRoutes } from "./routes/interfaces";
 import { registerServicesRoutes } from "./routes/services";
 import { registerRelationsRoutes } from "./routes/relations";
 import { registerPluginPropertyRoutes } from "./routes/pluginProperties";
+import { registerActiveIpsRoutes } from "./routes/activeIps";
+import { registerActiveMacsRoutes } from "./routes/activeMacs";
+import { ReportStore } from "./reports";
+import { registerReportsRoutes } from "./routes/reports";
+import { IconifyStore } from "./iconify";
 
 export interface CreateAppOptions {
-  /**
-   * Upstream Iconify API the /iconify proxy forwards to. Defaults to
-   * the public API; the shipped compose setup points it at the
-   * self-hosted iconify service instead.
-   */
-  iconifyApiBase?: string;
+  /** Bundled Iconify data store. Injectable for tests. */
+  iconifyStore?: IconifyStore;
   /** In-memory status store. Injectable for tests; the server uses
    * one store per process, created at startup. */
   statusStore?: StatusStore;
+  /** In-memory volatile active-IP store. Injectable for tests. */
+  activeIpStore?: ActiveIpStore;
+  /** In-memory volatile active-MAC store. Injectable for tests. */
+  activeMacStore?: ActiveMacStore;
   /** Internal event API. Injectable for tests. */
   eventApi?: EventApi;
   /** Mail-slot transport. Injectable for tests. */
@@ -36,16 +43,12 @@ export interface CreateAppOptions {
   startPluginTransport?: boolean;
 }
 
-const DEFAULT_ICONIFY_API_BASE = "https://api.iconify.design";
-
 export function createApp(
   database: PortalDatabase,
   options: CreateAppOptions = {},
 ) {
   const app = new Hono();
-  const iconifyApiBase = (
-    options.iconifyApiBase ?? DEFAULT_ICONIFY_API_BASE
-  ).replace(/\/+$/, "");
+  const iconifyStore = options.iconifyStore ?? new IconifyStore();
   const statusStore =
     options.statusStore ??
     new StatusStore(Date.now, (pluginId) => {
@@ -81,7 +84,7 @@ export function createApp(
           .find((item) => item.id === event.pluginId);
         noticeStore.add({
           pluginId: event.pluginId,
-          pluginName: plugin?.name ?? null,
+          pluginName: plugin?.displayName ?? plugin?.name ?? null,
           payload,
         });
       }
@@ -98,36 +101,40 @@ export function createApp(
     }),
   );
 
-  // Iconify icons are served through the portal origin so the browser
-  // never talks to the public API directly: the upstream is the
-  // self-hosted API when one is configured, the public API otherwise.
-  app.get("/iconify/*", async (context) => {
-    const url = new URL(context.req.url);
-    const upstream =
-      iconifyApiBase + url.pathname.slice("/iconify".length) + url.search;
-    try {
-      const response = await fetch(upstream, {
-        signal: AbortSignal.timeout(10_000),
-      });
-      const headers: Record<string, string> = {};
-      const contentType = response.headers.get("content-type");
-      if (contentType) {
-        headers["Content-Type"] = contentType;
-      }
-      const cacheControl = response.headers.get("cache-control");
-      if (cacheControl) {
-        headers["Cache-Control"] = cacheControl;
-      }
-      return new Response(await response.arrayBuffer(), {
-        status: response.status,
-        headers,
-      });
-    } catch {
-      return context.json(
-        { error: "Iconify API に接続できません" },
-        502,
-      );
+  // Iconify icons are served by the portal itself from the bundled
+  // @iconify/json data (every set), in the URL shape the frontend
+  // already uses: /iconify/<prefix>/<name>.svg and /iconify/search.
+  app.get("/iconify/search", (context) => {
+    const query = context.req.query("query") ?? "";
+    const limitParam = Number(context.req.query("limit") ?? 48);
+    const limit =
+      Number.isFinite(limitParam) && limitParam > 0
+        ? Math.min(Math.floor(limitParam), 999)
+        : 48;
+    return context.json(iconifyStore.search(query, limit));
+  });
+  app.get("/iconify/:prefix/:file", (context) => {
+    const file = context.req.param("file");
+    if (!file.endsWith(".svg")) {
+      return context.json({ error: "アイコンが見つかりません" }, 404);
     }
+    const svg = iconifyStore.renderSvg(
+      context.req.param("prefix"),
+      file.slice(0, -".svg".length),
+      {
+        width: context.req.query("width"),
+        height: context.req.query("height"),
+      },
+    );
+    if (svg === null) {
+      return context.json({ error: "アイコンが見つかりません" }, 404);
+    }
+    return new Response(svg, {
+      headers: {
+        "Content-Type": "image/svg+xml; charset=utf-8",
+        "Cache-Control": "public, max-age=604800",
+      },
+    });
   });
 
   app.get("/api/portal", (context) =>
@@ -148,11 +155,24 @@ export function createApp(
   registerMonitoringRoutes(app, { database, statusStore });
 
   registerNetworksRoutes(app, database);
+  registerActiveIpsRoutes(app, {
+    database,
+    activeIpStore: options.activeIpStore ?? new ActiveIpStore(),
+  });
+  registerActiveMacsRoutes(app, {
+    database,
+    activeMacStore: options.activeMacStore ?? new ActiveMacStore(),
+  });
   registerDevicesRoutes(app, database);
   registerInterfacesRoutes(app, database);
   registerServicesRoutes(app, database);
   registerRelationsRoutes(app, database);
   registerPluginPropertyRoutes(app, database);
+  registerReportsRoutes(app, {
+    database,
+    reportStore: new ReportStore(database),
+    noticeStore,
+  });
 
   app.notFound((context) =>
     context.json({ error: "APIエンドポイントが見つかりません" }, 404),

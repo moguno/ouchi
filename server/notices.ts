@@ -6,6 +6,8 @@
 // snackbars. ouchi does not interpret the content beyond carrying
 // the plugin's name and the arrival time.
 
+export type NoticeLevel = "info" | "warning" | "error";
+
 export interface Notice {
   id: number;
   pluginId: number;
@@ -13,6 +15,13 @@ export interface Notice {
   kind: string | null;
   requestId: string | null;
   message: string;
+  /** Display level (syslog-derived, shared with report levels
+   * and the status balloons' warning/error vocabulary). */
+  level: NoticeLevel;
+  /** Set on report-arrival notices: the report to open. */
+  reportId?: number;
+  /** Set on report-arrival notices: the report's project. */
+  projectId?: number;
   receivedAt: string;
 }
 
@@ -20,6 +29,19 @@ export interface NotifyPayload {
   kind: string | null;
   requestId: string | null;
   message: string;
+  level: NoticeLevel;
+}
+
+/** Level derivation for senders that predate the level field:
+ * a kind ending in "-failed" is an error, anything else info. */
+export function deriveNoticeLevel(
+  level: unknown,
+  kind: string | null,
+): NoticeLevel {
+  if (level === "info" || level === "warning" || level === "error") {
+    return level;
+  }
+  return kind?.endsWith("-failed") ? "error" : "info";
 }
 
 const MAX_NOTICES = 50;
@@ -46,21 +68,41 @@ export function sanitizeNotifyEvent(event: unknown): NotifyPayload | null {
   if (message === null) {
     return null;
   }
+  const kind = textOrNull(record.kind, MAX_FIELD_LENGTH);
   return {
-    kind: textOrNull(record.kind, MAX_FIELD_LENGTH),
+    kind,
     requestId: textOrNull(record.requestId, MAX_FIELD_LENGTH),
     message,
+    level: deriveNoticeLevel(record.level, kind),
   };
 }
 
 export class NoticeStore {
   private notices: Notice[] = [];
   private nextId = 1;
+  /** (source, id) pairs of notify events seen via
+   * POST /api/plugin-events, for in-memory deduplication. */
+  private seenNotifyKeys = new Set<string>();
+
+  /** True when this notify event was already accepted. */
+  markNotifySeen(source: string, eventId: string): boolean {
+    const key = `${source}\n${eventId}`;
+    if (this.seenNotifyKeys.has(key)) return true;
+    this.seenNotifyKeys.add(key);
+    if (this.seenNotifyKeys.size > 1000) {
+      this.seenNotifyKeys = new Set(
+        [...this.seenNotifyKeys].slice(-500),
+      );
+    }
+    return false;
+  }
 
   add(input: {
     pluginId: number;
     pluginName: string | null;
     payload: NotifyPayload;
+    reportId?: number;
+    projectId?: number;
   }): Notice {
     const notice: Notice = {
       id: this.nextId,
@@ -69,6 +111,13 @@ export class NoticeStore {
       kind: input.payload.kind,
       requestId: input.payload.requestId,
       message: input.payload.message,
+      level: input.payload.level,
+      ...(input.reportId !== undefined
+        ? { reportId: input.reportId }
+        : {}),
+      ...(input.projectId !== undefined
+        ? { projectId: input.projectId }
+        : {}),
       receivedAt: new Date().toISOString(),
     };
     this.nextId += 1;

@@ -5,6 +5,10 @@ import "./styles/connect-menu.css";
 interface SshConnectMenuButtonProps {
   sshUrl?: string | null;
   sftpUrl?: string | null;
+  /** Copyable OpenSSH commands for a device behind jump
+   * devices, offered instead of the URLs. */
+  sshCommand?: string | null;
+  sftpCommand?: string | null;
   /** The device's admin web UI, offered under SSH/SFTP when the
    * device registers one (device connect button only; service
    * tiles never pass it). */
@@ -33,6 +37,8 @@ interface SshConnectMenuButtonProps {
 export function SshConnectMenuButton({
   sshUrl,
   sftpUrl,
+  sshCommand,
+  sftpCommand,
   webUrl,
   triggerClassName,
   triggerLabel,
@@ -132,6 +138,21 @@ export function SshConnectMenuButton({
                 SSH
               </a>
             )}
+            {sshCommand && (
+              <button
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(sshCommand)
+                    .catch(() => undefined);
+                  setOpen(false);
+                }}
+                role="menuitem"
+                title={sshCommand}
+                type="button"
+              >
+                SSHコマンドをコピー
+              </button>
+            )}
             {sftpUrl && (
               <a
                 href={sftpUrl}
@@ -142,6 +163,21 @@ export function SshConnectMenuButton({
               >
                 SFTP
               </a>
+            )}
+            {sftpCommand && (
+              <button
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(sftpCommand)
+                    .catch(() => undefined);
+                  setOpen(false);
+                }}
+                role="menuitem"
+                title={sftpCommand}
+                type="button"
+              >
+                SFTPコマンドをコピー
+              </button>
             )}
             {webUrl && (
               <a
@@ -178,13 +214,17 @@ export function DeviceConnectButton({
     sshUrl: string | null;
     sftpUrl: string | null;
     webUrl: string | null;
+    sshCommand?: string | null;
+    sftpCommand?: string | null;
   };
   deviceName: string;
 }) {
   return (
     <SshConnectMenuButton
       menuAlign="left"
+      sftpCommand={targets.sftpCommand}
       sftpUrl={targets.sftpUrl}
+      sshCommand={targets.sshCommand}
       sshUrl={targets.sshUrl}
       triggerClassName="ouchi-connect-trigger"
       triggerLabel={`${deviceName}のメニュー`}

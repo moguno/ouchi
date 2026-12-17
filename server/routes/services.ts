@@ -68,11 +68,53 @@ export function registerServicesRoutes(
         message: "インターフェースが見つかりません",
       });
     }
-    if (
-      existingId &&
-      !database.getService(existingId)
-    ) {
+    const existing = existingId
+      ? database.getService(existingId)
+      : undefined;
+    if (existingId && !existing) {
       issues.push({ path: "id", message: "サービスが見つかりません" });
+    }
+    // Forward source (2026-12-17): the pair and the serviceUrl
+    // exclusion are judged on the merged state (omitted keys
+    // keep the stored values), and the forward interface must
+    // exist in the same project. An interface without an IP is
+    // accepted; the URL simply cannot be built yet.
+    const forwardInterfaceId = Object.hasOwn(value, "forwardInterfaceId")
+      ? (value.forwardInterfaceId ?? null)
+      : (existing?.forwardInterfaceId ?? null);
+    const forwardPort = Object.hasOwn(value, "forwardPort")
+      ? (value.forwardPort ?? null)
+      : (existing?.forwardPort ?? null);
+    if ((forwardInterfaceId === null) !== (forwardPort === null)) {
+      issues.push({
+        path: "forwardPort",
+        message:
+          "転送元インターフェースと転送元ポートは両方指定してください",
+      });
+    }
+    const serviceUrl = Object.hasOwn(value, "serviceUrl")
+      ? value.serviceUrl
+      : existing?.serviceUrl;
+    if (
+      typeof serviceUrl === "string" &&
+      serviceUrl.trim() !== "" &&
+      forwardInterfaceId !== null
+    ) {
+      issues.push({
+        path: "serviceUrl",
+        message: "サービスURLと転送元は同時に指定できません",
+      });
+    }
+    if (forwardInterfaceId !== null) {
+      const forward = database.getInterface(forwardInterfaceId);
+      const projectId =
+        value.projectId ?? existing?.projectId ?? 1;
+      if (!forward || forward.projectId !== projectId) {
+        issues.push({
+          path: "forwardInterfaceId",
+          message: "転送元インターフェースが存在しません",
+        });
+      }
     }
     return issues;
   };

@@ -31,7 +31,7 @@
     "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.build.json",
     "build:demo": "vite build",
     "build:pages": "vite build --mode pages --outDir pages-dist",
-    "build:server": "esbuild server/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=server-dist/index.js --packages=external",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=server-dist/index.js --packages=external && node scripts/generate-iconify-index.mjs",
     "build:mcp": "esbuild mcp/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=mcp-dist/index.js --packages=external",
     "build": "npm run typecheck && npm run build:lib && npm run build:demo && npm run build:server && npm run build:mcp",
     "start": "node server-dist/index.js",
@@ -65,9 +65,10 @@
     "vitest": "^4.0.15"
   },
   "dependencies": {
-    "@hono/node-server": "^1.19.14",
+    "@hono/node-server": "^2.1.13",
+    "@iconify/json": "^2.2.570",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "hono": "^4.12.14",
+    "hono": "^4.13.27",
     "yaml": "^2.9.0"
   }
 }

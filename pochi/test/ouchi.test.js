@@ -398,3 +398,74 @@ test("normalizeTargets: info の jumpRoute を取り込み、不正値は踏み�
   assert.equal(targets.info[1].jumpRoute, null);
   assert.equal(targets.info[2].jumpRoute, null);
 });
+
+test("OuchiClient: ネットワーク一覧取得とアクティブIP報告（pluginId 名乗り）", async () => {
+  const calls = [];
+  const client = new OuchiClient("http://ouchi:3000", {
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      if (url.endsWith("/api/networks")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ id: 1, name: "LAN", cidr: "192.168.0.0/24" }],
+        };
+      }
+      return { ok: true, status: 200 };
+    },
+  });
+  const networks = await client.fetchNetworks();
+  assert.deepEqual(networks, [{ id: 1, name: "LAN", cidr: "192.168.0.0/24" }]);
+  // pluginId 未設定では同梱しない
+  await client.reportActiveIps(1, [{ ip: "192.168.0.10" }], 600);
+  assert.equal(calls[1].url, "http://ouchi:3000/api/networks/1/active-ips");
+  assert.equal(calls[1].init.method, "PUT");
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    ttlSeconds: 600,
+    addresses: [{ ip: "192.168.0.10" }],
+  });
+  client.setPluginId(2);
+  await client.reportActiveIps(1, [], 600);
+  assert.deepEqual(JSON.parse(calls[2].init.body), {
+    ttlSeconds: 600,
+    addresses: [],
+    pluginId: 2,
+  });
+});
+
+test("OuchiClient: postReport は CloudEvents 形式で plugin-events へ投函する", async () => {
+  const calls = [];
+  const client = new OuchiClient("http://ouchi:3000", {
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return { ok: true, status: 201 };
+    },
+  });
+  // pluginId 未判明では送らない
+  await assert.rejects(
+    client.postReport({ id: "x", projectId: 1, title: "t", blocks: [] }),
+    /プラグインIDが未判明/,
+  );
+  assert.equal(calls.length, 0);
+  client.setPluginId(2);
+  await client.postReport({
+    id: "send-public-key-req-1",
+    projectId: 1,
+    title: "pochi.local SSH公開鍵",
+    blocks: [{ type: "text", text: "ssh-ed25519 AAAA pochi@ouchi-pochi" }],
+  });
+  assert.equal(calls[0].url, "http://ouchi:3000/api/plugin-events");
+  assert.equal(calls[0].init.method, "POST");
+  const body = JSON.parse(calls[0].init.body);
+  assert.equal(body.specversion, "1.0");
+  assert.equal(body.id, "send-public-key-req-1");
+  assert.equal(body.source, "pochi.local");
+  assert.equal(body.type, "report");
+  assert.deepEqual(body.data, {
+    pluginId: 2,
+    projectId: 1,
+    level: "info",
+    title: "pochi.local SSH公開鍵",
+    blocks: [{ type: "text", text: "ssh-ed25519 AAAA pochi@ouchi-pochi" }],
+  });
+});

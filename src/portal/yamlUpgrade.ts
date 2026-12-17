@@ -8,7 +8,10 @@ import {
 } from "./colorValue";
 import { isLineEndpointShape } from "./validation";
 
-export const LEDGER_FORMAT = "ouchi-ledger/22";
+export const LEDGER_FORMAT = "ouchi-ledger/25";
+export const V25_LEDGER_FORMAT = "ouchi-ledger/25";
+export const V24_LEDGER_FORMAT = "ouchi-ledger/24";
+export const V23_LEDGER_FORMAT = "ouchi-ledger/23";
 export const V22_LEDGER_FORMAT = "ouchi-ledger/22";
 export const V21_LEDGER_FORMAT = "ouchi-ledger/21";
 export const V20_LEDGER_FORMAT = "ouchi-ledger/20";
@@ -863,4 +866,56 @@ export function upgradeV21Document(
     return root;
   }
   return { ...root, format: V22_LEDGER_FORMAT };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/22: services gain the
+ * optional forwardInterface / forwardPort pair (the ledger id
+ * of a forward-source interface in the same project and the
+ * forwarded port; absent = no forward). Nothing to rewrite —
+ * pre-/23 documents simply have no forward source — but the
+ * format advances so a pre-/23 reader does not silently drop
+ * the pair on a round trip.
+ */
+export function upgradeV22Document(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V22_LEDGER_FORMAT) {
+    return root;
+  }
+  return { ...root, format: V23_LEDGER_FORMAT };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/23: networks gain the
+ * optional kind key (local / trunk / internet / vpn; absent =
+ * local). Nothing to rewrite — pre-/24 documents simply have
+ * no kind — but the format advances so a pre-/24 reader does
+ * not silently drop a non-local kind on a round trip.
+ */
+export function upgradeV23Document(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V23_LEDGER_FORMAT) {
+    return root;
+  }
+  return { ...root, format: V24_LEDGER_FORMAT };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/24: devices gain the
+ * optional adminForwardInterface / adminForwardPort pair (the
+ * ledger id of an admin-web forward-source interface in the
+ * same project and the forwarded port; absent = direct).
+ * Nothing to rewrite — pre-/25 documents simply have no admin
+ * forward source — but the format advances so a pre-/25 reader
+ * does not silently drop the pair on a round trip.
+ */
+export function upgradeV24Document(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V24_LEDGER_FORMAT) {
+    return root;
+  }
+  return { ...root, format: V25_LEDGER_FORMAT };
 }

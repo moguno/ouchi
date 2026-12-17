@@ -1049,7 +1049,7 @@ describe("REST API v1", () => {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/22");
+    expect(document.format).toBe("ouchi-ledger/25");
     expect(document.relations).toContainEqual(
       expect.objectContaining({
         relationName: expect.any(Number),
@@ -1135,7 +1135,7 @@ describe("REST API v1", () => {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/22");
+    expect(document.format).toBe("ouchi-ledger/25");
     for (const relation of document.relations) {
       expect(relation).not.toHaveProperty("port");
       expect(relation).not.toHaveProperty("protocol");
@@ -1354,7 +1354,7 @@ describe("REST API v1", () => {
       settings: { properties: Record<string, string> };
       networks: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/22");
+    expect(document.format).toBe("ouchi-ledger/25");
     expect(document.settings.properties).toEqual({ 運用: "メモ" });
     expect(document.networks[0]).toEqual(
       expect.objectContaining({
@@ -1411,6 +1411,119 @@ describe("REST API v1", () => {
     } finally {
       importedDatabase.close();
     }
+  });
+
+  it("stores network kind, defaults to local, and round-trips it through ledger/25", async () => {
+    const post = (body: unknown) =>
+      app.request("/api/networks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const trunk = await json<PortalApiNetwork>(
+      await post({
+        name: "幹線LAN",
+        kind: "trunk",
+        cidr: "192.168.98.0/24",
+        accent: "#4ba755",
+        description: null,
+      }),
+    );
+    expect(trunk.kind).toBe("trunk");
+
+    const plain = await json<PortalApiNetwork>(
+      await post({
+        name: "既定LAN",
+        cidr: "192.168.97.0/24",
+        accent: "#4ba755",
+        description: null,
+      }),
+    );
+    expect(plain.kind).toBe("local");
+
+    // Unknown kind and explicit null are 400.
+    expect(
+      (await post({ name: "不正LAN", kind: "wan", accent: "#4ba755" }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await post({ name: "不正LAN", kind: null, accent: "#4ba755" }))
+        .status,
+    ).toBe(400);
+
+    // Update omitting kind keeps it; explicit null is 400.
+    const kept = await app.request(`/api/networks/${trunk.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "幹線LAN",
+        cidr: "192.168.98.0/24",
+        accent: "#4ba755",
+        description: "補足",
+      }),
+    });
+    expect(kept.status).toBe(200);
+    expect((await json<PortalApiNetwork>(kept)).kind).toBe("trunk");
+    const nulled = await app.request(`/api/networks/${trunk.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "幹線LAN",
+        kind: null,
+        cidr: "192.168.98.0/24",
+        accent: "#4ba755",
+        description: null,
+      }),
+    });
+    expect(nulled.status).toBe(400);
+
+    // Export: /25, kind only when not local.
+    const exported = await (
+      await app.request("/api/export?project=1")
+    ).text();
+    const document = parseYaml(exported) as any;
+    expect(document.format).toBe("ouchi-ledger/25");
+    expect(
+      document.networks.find((n: any) => n.name === "幹線LAN").kind,
+    ).toBe("trunk");
+    expect(
+      document.networks.find((n: any) => n.name === "既定LAN").kind,
+    ).toBeUndefined();
+
+    // Re-import keeps the kind.
+    const imported = await app.request("/api/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/yaml" },
+      body: exported,
+    });
+    expect(imported.status).toBe(200);
+    expect(
+      database.listNetworks().find((n) => n.name === "幹線LAN")?.kind,
+    ).toBe("trunk");
+
+    // A /23 document (no kind keys) imports as local.
+    const legacy = exported
+      .replace("ouchi-ledger/25", "ouchi-ledger/23")
+      .replace(/^\s*kind:.*\n/gm, "");
+    const legacyImported = await app.request("/api/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/yaml" },
+      body: legacy,
+    });
+    expect(legacyImported.status).toBe(200);
+    expect(
+      database.listNetworks().find((n) => n.name === "幹線LAN")?.kind,
+    ).toBe("local");
+
+    // Import rejects an unknown kind.
+    const bad = parseYaml(exported) as any;
+    bad.networks[0].kind = "wan";
+    const badImported = await app.request("/api/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/yaml" },
+      body: stringifyYaml(bad),
+    });
+    expect(badImported.status).toBe(400);
   });
 
   it("stores network DHCP ranges, preserves them on partial updates, and round-trips them through YAML", async () => {
@@ -2000,7 +2113,7 @@ describe("REST API v1", () => {
       project: string;
       devices: Array<{ hostname: string; project?: string }>;
     };
-    expect(defaultDocument.format).toBe("ouchi-ledger/22");
+    expect(defaultDocument.format).toBe("ouchi-ledger/25");
     expect(defaultDocument.project).toBe("デフォルト");
     expect(
       defaultDocument.devices.some((item) => item.hostname === "ups-1"),
@@ -2943,7 +3056,7 @@ describe("REST API v1", () => {
       deviceKeys: unknown[];
     };
 
-    expect(document.format).toBe("ouchi-ledger/22");
+    expect(document.format).toBe("ouchi-ledger/25");
     expect(document.relationNames).toHaveLength(2);
     expect(document.relationNames[0]).toEqual(
       expect.objectContaining({
@@ -4098,14 +4211,14 @@ describe("REST API v1", () => {
       expect(response.status).toBe(400);
     }
 
-    // Export: ouchi-ledger/22, no sortOrder key, array order is
+    // Export: ouchi-ledger/25, no sortOrder key, array order is
     // the display order.
     const exported = await (await app.request("/api/export?project=1")).text();
     const document = parseYaml(exported) as {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/22");
+    expect(document.format).toBe("ouchi-ledger/25");
     for (const relation of document.relations) {
       expect(relation).not.toHaveProperty("sortOrder");
     }
@@ -4345,7 +4458,7 @@ describe("REST API v1", () => {
         await app.request("/api/export?project=1")
       ).text();
       const document = parseYaml(exported) as any;
-      expect(document.format).toBe("ouchi-ledger/22");
+      expect(document.format).toBe("ouchi-ledger/25");
       const exportedInner = document.devices.find(
         (device: any) => device.hostname === "ledger-inner",
       );
@@ -4374,7 +4487,7 @@ describe("REST API v1", () => {
 
       // A /21 document (no jumpDevice keys) imports with null.
       const legacy = exported
-        .replace("ouchi-ledger/22", "ouchi-ledger/21")
+        .replace("ouchi-ledger/25", "ouchi-ledger/21")
         .replace(/^\s*jumpDevice:.*\n/gm, "");
       const legacyImported = await app.request("/api/import", {
         method: "POST",
@@ -4434,6 +4547,589 @@ describe("REST API v1", () => {
         ).status,
       ).toBe(400);
       expect(inner.jumpDeviceId).toBe(bastion.id);
+    });
+  });
+
+  describe("service forward source （転送元）", () => {
+    async function createDevice(hostname: string) {
+      const response = await app.request("/api/devices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hostname,
+          category: "physical",
+          meterEnabled: false,
+        }),
+      });
+      expect(response.status).toBe(201);
+      return json<{ id: number }>(response);
+    }
+    async function addInterface(
+      deviceId: number,
+      ip: string | null,
+      name = "eth0",
+    ) {
+      const response = await app.request("/api/interfaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId, name, networkId: 1, ip }),
+      });
+      expect(response.status).toBe(201);
+      return json<{ id: number }>(response);
+    }
+    async function createService(extra: Record<string, unknown>) {
+      return app.request("/api/services", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          petname: "vm-web",
+          port: 8080,
+          protocol: "tcp",
+          scheme: "http",
+          topPath: "/app",
+          monitorPath: "/health",
+          monitorEnabled: true,
+          ...extra,
+        }),
+      });
+    }
+
+    it("builds service and monitor URLs from the forward source", async () => {
+      const host = await createDevice("forward-host");
+      const hostIface = await addInterface(host.id, "192.168.0.50");
+      const vm = await createDevice("forward-vm");
+      const vmIface = await addInterface(vm.id, "10.0.0.5");
+
+      const created = await json<any>(
+        await createService({
+          interfaceId: vmIface.id,
+          forwardInterfaceId: hostIface.id,
+          forwardPort: 18080,
+        }),
+      );
+      expect(created.forwardInterfaceId).toBe(hostIface.id);
+      expect(created.forwardPort).toBe(18080);
+      expect(created.forwardIp).toBe("192.168.0.50");
+      expect(created.url).toBe("http://192.168.0.50:18080/app");
+      expect(created.monitorUrl).toBe(
+        "http://192.168.0.50:18080/health",
+      );
+
+      // targets carries the same forwarded monitor URL.
+      const targets = await json<any>(
+        await app.request("/api/monitoring/targets"),
+      );
+      const entry = targets.services.find(
+        (service: any) => service.id === created.id,
+      );
+      expect(entry.url).toBe("http://192.168.0.50:18080/health");
+
+      // Omitting the pair on update keeps it; explicit nulls clear.
+      const { id, url, monitorUrl, forwardIp, ...rest } = created;
+      const { forwardInterfaceId, forwardPort, ...withoutForward } = rest;
+      const kept = await json<any>(
+        await app.request(`/api/services/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(withoutForward),
+        }),
+      );
+      expect(kept.forwardInterfaceId).toBe(hostIface.id);
+      const cleared = await json<any>(
+        await app.request(`/api/services/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...rest,
+            forwardInterfaceId: null,
+            forwardPort: null,
+          }),
+        }),
+      );
+      expect(cleared.forwardInterfaceId).toBeNull();
+      expect(cleared.url).toBe("http://10.0.0.5:8080/app");
+    });
+
+    it("rejects half pairs, serviceUrl exclusion, and bad references", async () => {
+      const host = await createDevice("forward-host2");
+      const hostIface = await addInterface(host.id, "192.168.0.51");
+      const vm = await createDevice("forward-vm2");
+      const vmIface = await addInterface(vm.id, "10.0.0.6");
+
+      for (const extra of [
+        { forwardInterfaceId: hostIface.id },
+        { forwardPort: 18081 },
+        { forwardInterfaceId: hostIface.id, forwardPort: 0 },
+        { forwardInterfaceId: hostIface.id, forwardPort: 70000 },
+        { forwardInterfaceId: 999999, forwardPort: 18081 },
+        {
+          forwardInterfaceId: hostIface.id,
+          forwardPort: 18081,
+          serviceUrl: "http://example.com/",
+        },
+      ]) {
+        const response = await createService({
+          interfaceId: vmIface.id,
+          ...extra,
+        });
+        expect(response.status).toBe(400);
+      }
+
+      // Another project's interface is not a valid forward source.
+      const project = await json<any>(
+        await app.request("/api/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "forward-other" }),
+        }),
+      );
+      const otherDevice = await json<any>(
+        await app.request("/api/devices", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: project.id,
+            hostname: "forward-other-host",
+            category: "physical",
+            meterEnabled: false,
+          }),
+        }),
+      );
+      const otherIface = await json<any>(
+        await app.request("/api/interfaces", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: project.id,
+            deviceId: otherDevice.id,
+            name: "eth0",
+            networkId: null,
+            ip: "192.168.9.9",
+          }),
+        }),
+      );
+      expect(
+        (
+          await createService({
+            interfaceId: vmIface.id,
+            forwardInterfaceId: otherIface.id,
+            forwardPort: 18081,
+          })
+        ).status,
+      ).toBe(400);
+    });
+
+    it("accepts an IP-less forward interface and blocks its deletion", async () => {
+      const host = await createDevice("forward-host3");
+      const hostIface = await addInterface(host.id, null);
+      const vm = await createDevice("forward-vm3");
+      const vmIface = await addInterface(vm.id, "10.0.0.7");
+      const created = await json<any>(
+        await createService({
+          interfaceId: vmIface.id,
+          forwardInterfaceId: hostIface.id,
+          forwardPort: 18082,
+        }),
+      );
+      expect(created.forwardIp).toBeNull();
+      // No fallback to the direct address.
+      expect(created.url).toBeNull();
+      expect(created.monitorUrl).toBeNull();
+
+      const deletion = await app.request(
+        `/api/interfaces/${hostIface.id}`,
+        { method: "DELETE" },
+      );
+      expect(deletion.status).toBe(409);
+      const body = await json<any>(deletion);
+      expect(body.blockers.forwardServices).toBe(1);
+    });
+
+    it("round-trips the forward pair through ledger/23 and imports /22", async () => {
+      const host = await createDevice("forward-ledger-host");
+      const hostIface = await addInterface(host.id, "192.168.0.52");
+      const vm = await createDevice("forward-ledger-vm");
+      const vmIface = await addInterface(vm.id, "10.0.0.8");
+      await createService({
+        interfaceId: vmIface.id,
+        forwardInterfaceId: hostIface.id,
+        forwardPort: 18083,
+      });
+
+      const exported = await (
+        await app.request("/api/export?project=1")
+      ).text();
+      const document = parseYaml(exported) as any;
+      expect(document.format).toBe("ouchi-ledger/25");
+      const exportedService = document.services.find(
+        (service: any) => service.petname === "vm-web",
+      );
+      expect(exportedService.forwardInterface).toBe(hostIface.id);
+      expect(exportedService.forwardPort).toBe(18083);
+
+      // Import into a fresh database: ids remap, pair survives.
+      const importedDatabase = new PortalDatabase({
+        seedPath: fixtureSeedPath,
+        filename: join(directory, "forward-import.sqlite"),
+      });
+      try {
+        const importedApp = createApp(importedDatabase);
+        const response = await importedApp.request("/api/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/yaml" },
+          body: exported,
+        });
+        expect(response.status).toBe(200);
+        const services = importedDatabase.listServices();
+        const imported = services.find(
+          (service) => service.petname === "vm-web",
+        )!;
+        expect(imported.forwardPort).toBe(18083);
+        expect(imported.forwardIp).toBe("192.168.0.52");
+        expect(imported.url).toBe("http://192.168.0.52:18083/app");
+      } finally {
+        importedDatabase.close();
+      }
+
+      // A /22 document (no forward keys) still imports.
+      const legacy = parseYaml(exported) as any;
+      legacy.format = "ouchi-ledger/22";
+      for (const service of legacy.services) {
+        delete service.forwardInterface;
+        delete service.forwardPort;
+      }
+      expect(
+        (
+          await app.request("/api/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/yaml" },
+            body: stringifyYaml(legacy),
+          })
+        ).status,
+      ).toBe(200);
+
+      // Broken pairs and unknown references are rejected.
+      for (const mutate of [
+        (doc: any) => {
+          delete doc.services.find(
+            (service: any) => service.petname === "vm-web",
+          ).forwardPort;
+        },
+        (doc: any) => {
+          doc.services.find(
+            (service: any) => service.petname === "vm-web",
+          ).forwardInterface = 999999;
+        },
+        (doc: any) => {
+          doc.services.find(
+            (service: any) => service.petname === "vm-web",
+          ).serviceUrl = "http://example.com/";
+        },
+      ]) {
+        const broken = parseYaml(exported) as any;
+        // The /22 import above cleared the pair; restore it first.
+        const target = broken.services.find(
+          (service: any) => service.petname === "vm-web",
+        );
+        target.forwardInterface = hostIface.id;
+        target.forwardPort = 18083;
+        mutate(broken);
+        expect(
+          (
+            await app.request("/api/import", {
+              method: "POST",
+              headers: { "Content-Type": "application/yaml" },
+              body: stringifyYaml(broken),
+            })
+          ).status,
+        ).toBe(400);
+      }
+    });
+  });
+
+
+  describe("device admin forward source （管理画面の転送元）", () => {
+    async function createDevice(
+      hostname: string,
+      extra: Record<string, unknown> = {},
+    ) {
+      return app.request("/api/devices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hostname,
+          category: "physical",
+          meterEnabled: false,
+          ...extra,
+        }),
+      });
+    }
+    async function addInterface(
+      deviceId: number,
+      ip: string | null,
+      extra: Record<string, unknown> = {},
+    ) {
+      const response = await app.request("/api/interfaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId,
+          name: "eth0",
+          networkId: 1,
+          ip,
+          ...extra,
+        }),
+      });
+      expect(response.status).toBe(201);
+      return json<{ id: number }>(response);
+    }
+
+    it("stores the pair, keeps it on omission, clears on nulls", async () => {
+      const host = await json<any>(await createDevice("admin-fwd-host"));
+      const hostIface = await addInterface(host.id, "192.168.0.60");
+
+      // adminWebEnabled off still accepts the pair (inert), and
+      // adminWebPort coexists (the forward port wins in the URL).
+      const created = await json<any>(
+        await createDevice("admin-fwd-inner", {
+          adminWebEnabled: false,
+          adminWebScheme: "https",
+          adminWebPort: 8443,
+          adminForwardInterfaceId: hostIface.id,
+          adminForwardPort: 18443,
+        }),
+      );
+      expect(created.adminForwardInterfaceId).toBe(hostIface.id);
+      expect(created.adminForwardPort).toBe(18443);
+      expect(created.adminWebPort).toBe(8443);
+
+      const { id, interfaces, ...rest } = created;
+      const {
+        adminForwardInterfaceId,
+        adminForwardPort,
+        ...withoutForward
+      } = rest;
+      const kept = await json<any>(
+        await app.request(`/api/devices/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(withoutForward),
+        }),
+      );
+      expect(kept.adminForwardInterfaceId).toBe(hostIface.id);
+      expect(kept.adminForwardPort).toBe(18443);
+
+      // Half of the pair on update is judged on the merged
+      // state: clearing only the port is a 400.
+      expect(
+        (
+          await app.request(`/api/devices/${id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...rest, adminForwardPort: null }),
+          })
+        ).status,
+      ).toBe(400);
+
+      const cleared = await json<any>(
+        await app.request(`/api/devices/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...rest,
+            adminForwardInterfaceId: null,
+            adminForwardPort: null,
+          }),
+        }),
+      );
+      expect(cleared.adminForwardInterfaceId).toBeNull();
+      expect(cleared.adminForwardPort).toBeNull();
+    });
+
+    it("rejects half pairs, bad ports, and bad references", async () => {
+      const host = await json<any>(await createDevice("admin-fwd-host2"));
+      const hostIface = await addInterface(host.id, "192.168.0.61");
+
+      for (const [index, extra] of [
+        { adminForwardInterfaceId: hostIface.id },
+        { adminForwardPort: 18444 },
+        { adminForwardInterfaceId: hostIface.id, adminForwardPort: 0 },
+        {
+          adminForwardInterfaceId: hostIface.id,
+          adminForwardPort: 70000,
+        },
+        { adminForwardInterfaceId: 999999, adminForwardPort: 18444 },
+        { adminForwardInterfaceId: "x", adminForwardPort: 18444 },
+      ].entries()) {
+        const response = await createDevice(
+          `admin-fwd-bad-${index}`,
+          extra,
+        );
+        expect(response.status).toBe(400);
+      }
+
+      // Another project's interface is not a valid source.
+      const project = await json<any>(
+        await app.request("/api/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "admin-fwd-other" }),
+        }),
+      );
+      const otherDevice = await json<any>(
+        await createDevice("admin-fwd-other-host", {
+          projectId: project.id,
+        }),
+      );
+      const otherIface = await addInterface(otherDevice.id, "192.168.9.10", {
+        projectId: project.id,
+        networkId: null,
+      });
+      expect(
+        (
+          await createDevice("admin-fwd-cross", {
+            adminForwardInterfaceId: otherIface.id,
+            adminForwardPort: 18444,
+          })
+        ).status,
+      ).toBe(400);
+    });
+
+    it("accepts an IP-less forward interface and blocks its deletion", async () => {
+      const host = await json<any>(await createDevice("admin-fwd-host3"));
+      const hostIface = await addInterface(host.id, null);
+      const created = await json<any>(
+        await createDevice("admin-fwd-inner3", {
+          adminWebEnabled: true,
+          adminWebScheme: "http",
+          adminForwardInterfaceId: hostIface.id,
+          adminForwardPort: 18090,
+        }),
+      );
+      expect(created.adminForwardInterfaceId).toBe(hostIface.id);
+
+      const deletion = await app.request(
+        `/api/interfaces/${hostIface.id}`,
+        { method: "DELETE" },
+      );
+      expect(deletion.status).toBe(409);
+      const body = await json<any>(deletion);
+      expect(body.blockers.adminForwardDevices).toBe(1);
+    });
+
+    it("round-trips the pair through ledger/25 and imports /24", async () => {
+      const host = await json<any>(
+        await createDevice("admin-fwd-ledger-host"),
+      );
+      const hostIface = await addInterface(host.id, "192.168.0.62");
+      await createDevice("admin-fwd-ledger-inner", {
+        adminWebEnabled: true,
+        adminWebScheme: "https",
+        adminWebPort: 8443,
+        adminForwardInterfaceId: hostIface.id,
+        adminForwardPort: 18445,
+      });
+
+      const exported = await (
+        await app.request("/api/export?project=1")
+      ).text();
+      const document = parseYaml(exported) as any;
+      expect(document.format).toBe("ouchi-ledger/25");
+      const exportedDevice = document.devices.find(
+        (device: any) => device.hostname === "admin-fwd-ledger-inner",
+      );
+      expect(exportedDevice.adminForwardInterface).toBe(hostIface.id);
+      expect(exportedDevice.adminForwardPort).toBe(18445);
+      const plainDevice = document.devices.find(
+        (device: any) => device.hostname === "admin-fwd-ledger-host",
+      );
+      expect(plainDevice.adminForwardInterface).toBeUndefined();
+      expect(plainDevice.adminForwardPort).toBeUndefined();
+
+      // Import into a fresh database: ids remap, pair survives.
+      const importedDatabase = new PortalDatabase({
+        seedPath: fixtureSeedPath,
+        filename: join(directory, "admin-forward-import.sqlite"),
+      });
+      try {
+        const importedApp = createApp(importedDatabase);
+        const response = await importedApp.request("/api/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/yaml" },
+          body: exported,
+        });
+        expect(response.status).toBe(200);
+        const imported = importedDatabase
+          .listDevices()
+          .find((device) => device.hostname === "admin-fwd-ledger-inner")!;
+        expect(imported.adminForwardPort).toBe(18445);
+        const importedHost = importedDatabase
+          .listDevices()
+          .find((device) => device.hostname === "admin-fwd-ledger-host")!;
+        expect(imported.adminForwardInterfaceId).toBe(
+          importedHost.interfaces[0].id,
+        );
+      } finally {
+        importedDatabase.close();
+      }
+
+      // A /24 document (no admin forward keys) still imports,
+      // as no forward source.
+      const legacy = parseYaml(exported) as any;
+      legacy.format = "ouchi-ledger/24";
+      for (const device of legacy.devices) {
+        delete device.adminForwardInterface;
+        delete device.adminForwardPort;
+      }
+      expect(
+        (
+          await app.request("/api/import", {
+            method: "POST",
+            headers: { "Content-Type": "application/yaml" },
+            body: stringifyYaml(legacy),
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        database
+          .listDevices()
+          .find((device) => device.hostname === "admin-fwd-ledger-inner")
+          ?.adminForwardInterfaceId,
+      ).toBeNull();
+
+      // Broken pairs and unknown references are rejected.
+      for (const mutate of [
+        (doc: any) => {
+          delete doc.devices.find(
+            (device: any) =>
+              device.hostname === "admin-fwd-ledger-inner",
+          ).adminForwardPort;
+        },
+        (doc: any) => {
+          doc.devices.find(
+            (device: any) =>
+              device.hostname === "admin-fwd-ledger-inner",
+          ).adminForwardInterface = 999999;
+        },
+        (doc: any) => {
+          doc.devices.find(
+            (device: any) =>
+              device.hostname === "admin-fwd-ledger-inner",
+          ).adminForwardPort = 70000;
+        },
+      ]) {
+        const broken = parseYaml(exported) as any;
+        mutate(broken);
+        expect(
+          (
+            await app.request("/api/import", {
+              method: "POST",
+              headers: { "Content-Type": "application/yaml" },
+              body: stringifyYaml(broken),
+            })
+          ).status,
+        ).toBe(400);
+      }
     });
   });
 

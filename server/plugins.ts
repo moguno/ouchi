@@ -42,6 +42,11 @@ import type { EventApi, OutboundEvent } from "./eventApi";
 // across (migration 044) stay registered with port null and
 // receive no deliveries.
 
+/** ouchi's own version, announced on connect so a plugin can
+ * tell what it is talking to. Kept in step with the OpenAPI
+ * books' info.version. */
+export const OUCHI_VERSION = "2.0.0-rc9";
+
 export interface PluginView extends PluginRecord {
   lastOkAt: number | null;
   lastAttemptAt: number | null;
@@ -619,6 +624,13 @@ export class MailSlotTransport {
             type: "connect",
             apiBaseUrl: this.apiBaseUrl,
             bootId: this.bootId,
+            // What this ouchi accepts back over
+            // POST /api/plugin-events (no port: the plugin
+            // already knows the way here, apiBaseUrl above).
+            ouchi: {
+              version: OUCHI_VERSION,
+              accepts: ["report", "notify"],
+            },
             // The plugin's own registered id: a plugin learns
             // who it is only here, and status reports name it
             // (pluginId) so the portal can call back for the

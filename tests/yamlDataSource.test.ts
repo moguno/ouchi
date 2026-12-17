@@ -780,6 +780,6 @@ describe("YAML data source", () => {
           "format: ouchi-ledger/99",
         ),
       ),
-    ).toThrow(/formatは「ouchi-ledger\/22」/);
+    ).toThrow(/formatは「ouchi-ledger\/25」/);
   });
 });

@@ -29,6 +29,33 @@ describe("NoticeSnackbars", () => {
     expect(screen.getByText("req-abc")).toBeTruthy();
   });
 
+  it("shows warning level and report arrival with open", () => {
+    const onOpenReport = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+      <NoticeSnackbars
+        notices={[
+          notice({
+            id: 9,
+            kind: "report",
+            level: "warning",
+            message: "パッケージ更新 151件",
+            reportId: 42,
+            projectId: 1,
+          }),
+        ]}
+        onDismiss={onDismiss}
+        onOpenReport={onOpenReport}
+      />,
+    );
+    expect(screen.getByText("警告レポートが届きました")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "開く" }));
+    expect(onOpenReport).toHaveBeenCalledWith(
+      expect.objectContaining({ reportId: 42 }),
+    );
+    expect(onDismiss).toHaveBeenCalledWith(9);
+  });
+
   it("marks failures and reports dismissals", () => {
     const onDismiss = vi.fn();
     render(

@@ -9,8 +9,8 @@ import {
  * Service icons come in three flavours: unset (null), which renders
  * one bundled placeholder icon; an explicit image URL (`url:`); and
  * an Iconify reference (`iconify:<prefix>:<name>`), rendered through
- * the portal's own /iconify proxy (which fronts a self-hosted Iconify
- * API or the public one). Legacy references from earlier models are
+ * the portal's own /iconify routes, which serve the bundled
+ * `@iconify/json` data. Legacy references from earlier models are
  * normalized on read: `dashboard:slug` becomes its CDN image URL, and
  * bundled generic / preset references and the retired `favicon`
  * reference become unset.
@@ -20,8 +20,7 @@ const DASHBOARD_ICON_CDN_BASE =
 
 /**
  * Icons are requested from the portal origin under /iconify, which the
- * portal server proxies to the configured Iconify API (a self-hosted
- * instance in the shipped compose setup, the public API otherwise).
+ * portal server serves itself from the bundled `@iconify/json` data.
  * Static builds without a portal server (the GitHub Pages demo) set
  * VITE_ICONIFY_API_BASE to the public API instead.
  */

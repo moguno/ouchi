@@ -6,6 +6,8 @@ import {
   type PortalInterface,
   type PortalLineEndpointShape,
   type PortalNetwork,
+  type PortalNetworkKind,
+  PORTAL_NETWORK_KINDS,
   type PortalProperties,
   type PortalRelation,
   type PortalRelationName,
@@ -48,6 +50,9 @@ import {
   upgradeV19Document,
   upgradeV20Document,
   upgradeV21Document,
+  upgradeV22Document,
+  upgradeV23Document,
+  upgradeV24Document,
   upgradeV2Document,
   upgradeV3Document,
   upgradeV4Document,
@@ -90,7 +95,10 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     );
   }
 
-  const root = upgradeV21Document(
+  const root = upgradeV24Document(
+    upgradeV23Document(
+    upgradeV22Document(
+    upgradeV21Document(
     upgradeV20Document(
     upgradeV19Document(
     upgradeV18Document(
@@ -116,6 +124,9 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
           ),
         ),
       ),
+    ),
+    ),
+    ),
     ),
     ),
     ),
@@ -159,6 +170,11 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       id: `network-${index + 1}`,
       projectId: "project-1",
       name,
+      kind: PORTAL_NETWORK_KINDS.includes(
+        network.kind as PortalNetworkKind,
+      )
+        ? (network.kind as PortalNetworkKind)
+        : "local",
       cidr: nullableText(network.cidr),
       accent: normalizeAccent(network.accent),
       description: nullableText(network.description ?? network.note),
@@ -246,6 +262,11 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
         ? device.adminWebScheme
         : null;
     portalDevice.adminWebPort = nullableNumber(device.adminWebPort);
+    portalDevice.sshPort = sshPort ?? null;
+    // Admin-web forward pair (ledger/25): resolved after all
+    // interfaces exist, below.
+    portalDevice.adminForwardPort =
+      nullableNumber(device.adminForwardPort) ?? null;
     // Jump device (ledger/22): the document id remaps to the
     // portal device id of the same position.
     const jumpDocId = nullableNumber(device.jumpDevice);
@@ -339,6 +360,25 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
         }
       }
     }
+  });
+
+  // Admin-web forward source (ledger/25) and the management
+  // interface reference interfaces by document id; resolve
+  // them now that every interface exists.
+  devicesRaw.forEach((item, index) => {
+    if (!isRecord(item)) return;
+    const portalDevice = devices[index];
+    if (!portalDevice) return;
+    const forwardDocId = nullableNumber(item.adminForwardInterface);
+    portalDevice.adminForwardInterfaceId =
+      forwardDocId !== undefined && forwardDocId !== null
+        ? (interfaceByDocId.get(forwardDocId)?.id ?? null)
+        : null;
+    const managementDocId = nullableNumber(item.managementInterface);
+    portalDevice.managementInterfaceId =
+      managementDocId !== undefined && managementDocId !== null
+        ? (interfaceByDocId.get(managementDocId)?.id ?? null)
+        : null;
   });
 
   const relationNameByName = new Map<string, PortalRelationName>();
@@ -566,6 +606,21 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       monitorPath: text(service.monitorPath) || "/",
       serviceUrl: nullableText(service.serviceUrl),
       sshUsername: nullableText(service.sshUsername),
+      // Forward pair (ledger/23): resolve the document id to
+      // the portal interface and carry its IP for URL building.
+      forwardInterfaceId:
+        nullableNumber(service.forwardInterface) !== undefined
+          ? (interfaceByDocId.get(
+              nullableNumber(service.forwardInterface)!,
+            )?.id ?? null)
+          : null,
+      forwardPort: nullableNumber(service.forwardPort) ?? null,
+      forwardIp:
+        nullableNumber(service.forwardInterface) !== undefined
+          ? (interfaceByDocId.get(
+              nullableNumber(service.forwardInterface)!,
+            )?.ip || null)
+          : null,
       monitorEnabled: service.monitorEnabled === true,
       iconKey: normalizeServiceIconReference(
         service.iconKey,

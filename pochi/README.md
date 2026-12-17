@@ -46,7 +46,7 @@ pochi は次の順番で情報を取りに行きます。上の方法で取れ�
 
 SSH の接続先ポートは通常 22 です。機器側で SSH のポートを変えている場合は、ouchi の台帳でその機器の SSH ポートを指定してください。pochi は台帳（targets）で知らされたポートへ接続します。指定が無ければ 22 に接続します（接続ユーザーは台帳では指定しません。pochi 側の設定で決まります）。
 
-直接は届かない機器には、ouchi の台帳で踏み台デバイスを指定できます。pochi は台帳（targets）で知らされた経路（jumpRoute）を SSH の ProxyJump で辿って接続します。踏み台にも踏み台が指定されていれば多段になります。接続ユーザーと鍵は経路全体で共通なので、踏み台側にも同じユーザーを作って pochi の公開鍵を登録してください。踏み台経由で届かない場合は、直接 ping には落とさず、その機器も到達不可として報告します。
+直接は届かない機器には、ouchi の台帳で踏み台デバイスを指定できます。pochi は台帳（targets）で知らされた経路（jumpRoute）を SSH の ProxyCommand で辿って接続します。踏み台にも踏み台が指定されていれば多段になります。接続ユーザーと鍵は経路全体で共通なので、踏み台側にも同じユーザーを作って pochi の公開鍵を登録してください。踏み台経由で届かない場合は、直接 ping には落とさず、その機器も到達不可として報告します。
 
 相手の機器に pochi 専用の常駐プログラムを入れる必要はありません。
 
@@ -95,6 +95,12 @@ SSH で情報を取りに行くときの接続ユーザー名は、設定タブ�
 
 ユーザー名を変えたら、**変更先のユーザーの `authorized_keys` に pochi の公開鍵を登録してください**。使う鍵ペア自体は変わらないので、登録し直すのは鍵の置き場所だけです。登録が済んでいないユーザー名に変えると、その機器からは SSH で情報が取れなくなります（ping で死活だけは確認します）。
 
+### ネットワーク巡回（アクティブIP探索）
+
+見回りとは別に5分ごとに、ouchi の台帳で CIDR が設定され、巡回が有効化されたネットワークを ping スイープし、応答のあったアドレスを ouchi の揮発エンティティ「アクティブIPアドレス」（`PUT /api/networks/:id/active-ips`）へ報告します。台帳に無いアドレスは IPAM 画面に「?」バッジとして出ます。有効化はネットワークごとで、既定はオフです。ouchi の管理画面でネットワークを選ぶと、右ペインのプラグインカテゴリー（pochi.local）に「ネットワーク巡回」のオン/オフが出ます（値はレジストリの指示層に `pochi.discovery` として保存されます）。有効化したネットワークは CIDR のサイズによらず巡回します。MAC アドレスは付けません（pochi は bridge ネットワークのコンテナで動き、LAN の ARP は見えないためです）。
+
+設定タブの「ネットワーク巡回」は全体のマスタースイッチです（既定はオン。環境変数 `POCHI_NETWORK_DISCOVERY=off` は初期値、保存済みの設定が優先）。全体とネットワークごとの両方がオンのときだけ巡回します。巡回の失敗で見回りは止まりません。
+
 ### レジストリで指定するファイルとログ
 
 機器のレジストリに次のキーを書くと、その機器のファイルをポータルで見られるようになります。pochi はプロパティスキーマを宣言しているので（後述）、ouchi の3ペイン管理画面でデバイスタブから機器を選ぶと、右ペインのプラグインカテゴリー（pochi.local）に `log.files` / `file.files` の編集欄が出ます。値はレジストリの指示層に `pochi.log.files` / `pochi.file.files` として保存されます。仕組みは**コールバックパス方式**です: 見回りの報告では中身を載せず、パスの宣言だけを status 報告の properties に同梱します（status 報告には自分のプラグイン ID も同梱します）。ポータルでファイルを開くと、ポータルが pochi の発表ポート + コールバックパスへ取りに来て、pochi がその場で SSH して中身を返します。
@@ -106,7 +112,7 @@ SSH で情報を取りに行くときの接続ユーザー名は、設定タブ�
 決まりごとは次のとおりです。
 
 - pochi が応答するのは、**直近の報告で申告したパスだけ**です（許可リスト方式）。申告していないパスへのリクエストは 404 で、リクエストされたパス文字列をそのまま読み取りに使うことはありません
-- 中身はリクエストが来た時点で SSH で読みに行きます。接続するユーザー・ポート・鍵は、通常の情報収集と同じものを使います。踏み台が指定された機器では、情報収集と同じ経路（ProxyJump）を通ります
+- 中身はリクエストが来た時点で SSH で読みに行きます。接続するユーザー・ポート・鍵は、通常の情報収集と同じものを使います。踏み台が指定された機器では、情報収集と同じ経路を通ります
 - 応答は `text/plain` で、上限は1ファイル 1MB（超える分は切り捨て）です。対象ファイルが消えている・読めない場合は 404、機器に SSH で届かない場合は 502 を返します
 - レジストリは見回りのたびに読み直すので、キーを書き換えると、次の見回りから反映されます。キーが無い・空になった機器では、宣言の付かない status 報告（全量置き換え）で前回までのファイル表示が消え、許可リストからも外れます。レジストリの取得に失敗した見回りでは前回の宣言を維持し、許可リストも前回のままにします
 - レジストリの取得に失敗しても、見回りや他の報告は止まりません
@@ -129,6 +135,8 @@ OS の名前の横に出るアイコンは、対応表ファイル `os-icons.yam
 | `POCHI_ERR_TEMP_C` | `95` | 異常になる温度（℃）。同上 |
 | `POCHI_SETTINGS_PORT` | `8091` | プラグイン登録時に名乗る設定画面のポート（ホスト側） |
 | `POCHI_SSH_USER` | `ouchi` | SSH の接続ユーザー名。設定画面の初期値です（保存済みの設定があればそちらが優先） |
+| `POCHI_NETWORK_DISCOVERY` | （オン） | `off` でネットワーク巡回を初期オフにします（保存済みの設定が優先） |
+| `POCHI_DISCOVERY_INTERVAL_SECONDS` | `300` | ネットワーク巡回の間隔（秒） |
 
 その他の変数（タイムアウトやポートなど）は、ソースコードの `src/main.js` を参照してください。
 
@@ -138,16 +146,16 @@ pochi は ouchi のプラグイン第1号です。登録はポート番号だけ
 
 - **受け口**: 案内ページと同じ Web サーバーの `POST /events`（application/json）。重い処理は応答の後ろで実行し、応答は即座に返します
 - **connect**: 登録時などに届きます。含まれる `apiBaseUrl` を ouchi API の接続先として採用します（`OUCHI_URL` より優先）。直後の tick で参入イベント（join）を返し、収集サイクルも回して情報を送り直します
-- **プロパティスキーマ宣言**: join では名前・説明・設定画面のポートとパスに加え、`displayName` と `propertySchema` を毎回全量置き換えで送信します（送らなかったフィールドは消えます）。pochi の `displayName` は `pochi.local` で、`propertySchema` はプロジェクト（projects）向けにステータス／スペック項目ごとの表示3値 `display.*`（select 型、保存値は `important` / `normal` / `hidden`、default はステータス項目が重要既定、スペック項目は全て `normal`）、デバイス（devices）向けに `log.files` / `file.files`（array 型、コロン区切りのパス一覧）と警報しきい値 `threshold.*.warning` / `threshold.*.err`（number 型、default は 85 / 95）を宣言します。スキーマの型は string／number／boolean／select／color／icon／array／map の8種で、pochi が使うのは select／array／number です。宣言により、ouchi の3ペイン管理画面の右ペインにプラグインカテゴリーとして編集欄が組み込まれ、値はレジストリ指示層（`pochi.display.*` / `pochi.log.files` / `pochi.file.files` / `pochi.threshold.*`）に保存されます。表示3値の効き方は項目の行き先で分かれます。ステータス項目は pochi が全て送り、ouchi がカード・詳細・吹き出し・集約・警報帯を出し分けます。スペック項目は ouchi 側で出し分けず、pochi が毎周期プロジェクト指示層の `pochi.display.*` を読んで（デバイスの `projectId` から `GET /api/projects/:id`）、`hidden` の項目は収集・送信自体を省きます（`important` / `normal` / 未設定は従来どおり送ります。読み取りに失敗した周期は直前に読めた設定、無ければ全送信に倒します）
+- **プロパティスキーマ宣言**: join では名前・説明・設定画面のポートとパスに加え、`displayName` と `propertySchema` を毎回全量置き換えで送信します（送らなかったフィールドは消えます）。pochi の `displayName` は `pochi.local` で、`propertySchema` はプロジェクト（projects）向けにステータス／スペック項目ごとの表示3値 `display.*`（select 型、保存値は `important` / `normal` / `hidden`、default はステータス項目が重要既定、スペック項目は全て `normal`）、デバイス（devices）向けに `log.files` / `file.files`（array 型、コロン区切りのパス一覧）と警報しきい値 `threshold.*.warning` / `threshold.*.err`（number 型、default は 85 / 95）、ネットワーク（networks）向けに巡回の有効化 `discovery`（boolean 型、default はオフ）を宣言します。スキーマの型は string／number／boolean／select／color／icon／array／map の8種で、pochi が使うのは select／array／number／boolean です。宣言により、ouchi の3ペイン管理画面の右ペインにプラグインカテゴリーとして編集欄が組み込まれ、値はレジストリ指示層（`pochi.display.*` / `pochi.log.files` / `pochi.file.files` / `pochi.threshold.*` / `pochi.discovery`）に保存されます。表示3値の効き方は項目の行き先で分かれます。ステータス項目は pochi が全て送り、ouchi がカード・詳細・吹き出し・集約・警報帯を出し分けます。スペック項目は ouchi 側で出し分けず、pochi が毎周期プロジェクト指示層の `pochi.display.*` を読んで（デバイスの `projectId` から `GET /api/projects/:id`）、`hidden` の項目は収集・送信自体を省きます（`important` / `normal` / 未設定は従来どおり送ります。読み取りに失敗した周期は直前に読めた設定、無ければ全送信に倒します）
 - **tick**: 5秒ごとの時報です。収集周期はこのカウントで作ります（60秒 = 12 tick）。応答ボディ `{"events":[...]}` にプラグイン発のイベントを相乗りさせます。`bootId` が変わったら（ouchi の再起動）join を出し直してサイクルを回し、連番が飛んだら tick 欠落として targets を取り直して自己回復します
 - **targets-changed**: 次の tick で収集を早めます。**commit-request** は pochi にコミット対象がないので無視します。未知の type も無視します（前方互換）
-- **使っていない仕様**: pochi はアクションを宣言していません（ポータルにボタンを出しません）。レジストリへの書き込みは、警報しきい値の種（`pochi.threshold.*` をプラグイン層へ、値が変わったキーだけ）に限ります。指示層には書きません
+- **アクション**: プロジェクト対象の「デバイス監視用のSSH公開鍵を入手」を1件宣言します。実行すると、設定の SSH ユーザー名（`sshUser`）と pochi の SSH 公開鍵（秘密鍵は送りません）をレポートとして ouchi の受信箱へ投函し（`POST /api/plugin-events`）、到着お知らせから開いてコピーできます。失敗時は notify で知らせます。レジストリへの書き込みは、警報しきい値の種（`pochi.threshold.*` をプラグイン層へ、値が変わったキーだけ）に限ります。指示層には書きません
 - **純粋な tick 駆動**: 収集サイクルは tick だけが起点です。内蔵タイマーはありません。登録して tick が届くまでは収集は始まらず、監視は止まったままになります（案内ページと受け口は起動直後から動いています）
 - ouchi への報告（targets 取得と、active / status / spec / file の PUT）は従来どおり既存 API を使います
 
 ## 開発者向けメモ
 
 - 実装は Node.js 22 以上、依存パッケージなし。テストは `npm test`（node --test）
-- 報告の宛先は ouchi の `GET /api/monitoring/targets`（version 4）が返すテンプレートで解決します。報告は資源ごとに分かれていて、到達確認は `PUT /api/devices/:id/active`（ボディは `{active: boolean, message?}` のみ。到達確認はデバイス単位で、情報取得に成功したデバイスは到達あり、ダメなら ping の結果で決めます。踏み台指定のあるデバイスは targets の info に jumpRoute（接続順の配列）が付き、SSH は ProxyJump で多段接続します。届かなければ直接 ping には落とさず active: false で報告します。不正な jumpRoute は無視して直接接続・ping に倒します）、稼働系は `PUT /api/devices/:id/status`、機器の属性（OS や CPU 型番、機種名・ホスト名）は `PUT /api/devices/:id/spec` に送ります。status のボディは `{description, properties}` が基本で、本体に level / message は持ちません。深刻度は各 property の `alarm {level, message}` が担い、CPU / Memory / Swap / Disks（最大使用率）/ Temp（最大温度）がデバイスごとのしきい値（警告%／異常%、温度は℃。レジストリ指示層＞プラグイン層の種＞`settings.yaml` の値の順で解決し、不正値は種に倒します）以上になると、そのトップレベルのキーに alarm が付きます（Fans / NIC / IOWait / Top 系 / TCP ports / UDP ports は警報対象外）。Memory と Swap は GB 単位・小数1桁の `range-double`（使用量／総量）で送り、alarm 判定は表示単位によらず使用率 % で行います（Swap は総量が0の機器では省きます）。Disks / Temp / Top CPU / Top Memory はラベル付き範囲の並び（`range-map-int` / `range-map-double`）で送り、Disks と Temp は要素（ディスクごと・センサーごと）にも同じしきい値で alarm が付きます（トップレベルは従来どおり最悪値）。NIC はインターフェース名をキーにした map（値は状態・速度の文字列）、TCP ports / UDP ports は番号だけの `short-array` です。Fans は上限の無い回転数なので map のままです。Package updates は Debian 系・RHEL 系・Arch 系だけに出る `map`（Updates 行は `int`、再起動要否は要のときだけ Reboot 行に `short-string` の required、キャッシュ鮮度は Cache age 行に `int` + 単位 days）で、警告は要素警報としてセキュリティ更新あり（件数行に付き、メッセージにセキュリティ件数）・再起動要・キャッシュ1週間以上未更新の行にだけ warning が付きます（トップレベル alarm は付けません。通常アップデートのみでは付きません。取得はキャッシュ参照のみで、apt update 等の更新系コマンドは走らせません）。status の property には、項目の重要既定に基づく `important: true` も移行期間として送り続けます（表示の正は ouchi 側の `display.*` で、そちらが優先されます。alarm と両立します）。status には、connect / tick で知らされた自分のプラグイン ID（`pluginId`）も同梱します（ファイルのコールバック先解決のため）
+- 報告の宛先は ouchi の `GET /api/monitoring/targets`（version 4）が返すテンプレートで解決します。報告は資源ごとに分かれていて、到達確認は `PUT /api/devices/:id/active`（ボディは `{active: boolean, message?}` のみ。到達確認はデバイス単位で、情報取得に成功したデバイスは到達あり、ダメなら ping の結果で決めます。踏み台指定のあるデバイスは targets の info に jumpRoute（接続順の配列）が付き、SSH は明示 ProxyCommand で多段接続します。届かなければ直接 ping には落とさず active: false で報告します。不正な jumpRoute は無視して直接接続・ping に倒します）、稼働系は `PUT /api/devices/:id/status`、機器の属性（OS や CPU 型番、機種名・ホスト名）は `PUT /api/devices/:id/spec` に送ります。status のボディは `{description, properties}` が基本で、本体に level / message は持ちません。深刻度は各 property の `alarm {level, message}` が担い、CPU / Memory / Swap / Disks（最大使用率）/ Temp（最大温度）がデバイスごとのしきい値（警告%／異常%、温度は℃。レジストリ指示層＞プラグイン層の種＞`settings.yaml` の値の順で解決し、不正値は種に倒します）以上になると、そのトップレベルのキーに alarm が付きます（Fans / NIC / IOWait / Top 系 / TCP ports / UDP ports は警報対象外）。Memory と Swap は GB 単位・小数1桁の `range-double`（使用量／総量）で送り、alarm 判定は表示単位によらず使用率 % で行います（Swap は総量が0の機器では省きます）。Disks / Temp / Top CPU / Top Memory はラベル付き範囲の並び（`range-map-int` / `range-map-double`）で送り、Disks と Temp は要素（ディスクごと・センサーごと）にも同じしきい値で alarm が付きます（トップレベルは従来どおり最悪値）。NIC はインターフェース名をキーにした map（値は状態・速度の文字列）、TCP ports / UDP ports は番号だけの `short-array` です。Fans は上限の無い回転数なので map のままです。Package updates は Debian 系・RHEL 系・Arch 系だけに出る `map`（Updates 行は `int`、再起動要否は要のときだけ Reboot 行に `short-string` の required、キャッシュ鮮度は Cache age 行に `int` + 単位 days）で、警告は要素警報としてセキュリティ更新あり（件数行に付き、メッセージにセキュリティ件数）・再起動要・キャッシュ1週間以上未更新の行にだけ warning が付きます（トップレベル alarm は付けません。通常アップデートのみでは付きません。取得はキャッシュ参照のみで、apt update 等の更新系コマンドは走らせません）。status の property には、項目の重要既定に基づく `important: true` も移行期間として送り続けます（表示の正は ouchi 側の `display.*` で、そちらが優先されます。alarm と両立します）。status には、connect / tick で知らされた自分のプラグイン ID（`pluginId`）も同梱します（ファイルのコールバック先解決のため）
 - レジストリのファイル指定（`pochi.file.files` / `pochi.log.files`）は `GET /api/devices/:id` の pluginProperties / instructionProperties から、有効値（指示層が優先）を毎周期解決します（`src/files.js`）。報告はコールバックパス方式で、エントリは `{type:"file", name, path}` のみ（content は載せない）、path は `/file/<デバイスID><元の絶対パス>`（ログは `/log/...`）。Files / Logs の array として status の properties に同梱します。レジストリ取得に成功した周期は宣言を付け替え（パスが無ければ付けず、全量置き換えで古い表示が消えます）。レジストリ取得に失敗した周期は前回の宣言を維持します。応答側は案内ページと同じ Web サーバーで、許可リスト（直近の報告で申告したパスのみ、報告のたびにデバイス単位で入れ替え）に完全一致した GET にだけ、その場で SSH 取得した中身を text/plain で返します（全文／ログは tail 300 行、1MB 上限、対象消滅は 404、SSH 失敗は 502）
 - 収集項目ごとの取得元（sysfs のパス、アイコンの対応表など）の詳細は、ソースコードとテストが正本です

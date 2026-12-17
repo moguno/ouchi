@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local プラグイン API（メールスロット）
-  version: 2.0.0-rc8
+  version: 2.0.0-rc9
   description: |
     ouchi.local のプラグインを作る人向けの定義。プラグイン側がサーバとなり、
     ouchi がイベントを HTTP POST で投函する受け口（メールスロット）を記述する。
@@ -13,8 +13,10 @@ info:
     - プラグインは ouchi と同じホストに同居するものだけ。リモートプラグインは不可。
     - 登録は ouchi の管理画面で、プラグインがホストに公開しているポート番号を登録することによる。イベントは http://<配達ホスト>:<port>/events へ届く（配達ホストの既定は host.docker.internal）。プラグインから
       自己登録する仕組みはない。登録されたものだけが ouchi に知られる。
-    - ouchi は登録プラグインのスロットへイベントを投函する。プラグインに
-      メールスロットはあっても、ouchi 側にイベント受信用の口はない（非対称）。
+    - ouchi は登録プラグインのスロットへイベントを投函する。逆向きの
+      事実の通知（レポート／notify）は POST /api/plugin-events
+      （CloudEvents 1.0 structured）で受け付ける。接続イベントの
+      ouchi.accepts が受け付け種別を知らせる。
     - 配達はベストエフォート。再送はなく、欠落は許容される。欠落は tick と
       ouchi API の取り直しで自然に癒える前提で設計すること。
     - スロットは 1500ms 以内に応答すること。重い処理は応答を返してから裏で行う。
@@ -33,6 +35,9 @@ info:
     - PUT /api/devices/{id}/active（デバイス到達確認の報告）
     - PUT /api/devices/{id}/spec（属性報告 spec。Machine/Hostname もここ）
     - PUT /api/services/{id}/status（サービスステータス報告）
+    - POST /api/plugin-events（レポート／notify の投函。この冊が正）
+    - PUT /api/networks/{id}/active-ips（応答中 IP の観測報告。揮発、送信元 pluginId 必須）
+    - PUT /api/networks/{id}/active-macs（MAC アドレスの観測報告。揮発、送信元 pluginId 必須）
     - PUT /api/plugin-properties/{entityType}/{entityId}（レジストリへの書き込み）
     - DELETE /api/plugin-properties/{entityType}/{entityId}/{key}（自分のレジストリの掃除）
 
@@ -117,6 +122,65 @@ paths:
                     settings:
                       port: 8091
                       path: /
+  /api/plugin-events:
+    post:
+      tags: [メールスロット]
+      summary: プラグインイベントの投函（レポート／notify）
+      description: |
+        ouchi 本体の受け口（この冊が契約の正）。CloudEvents 1.0
+        structured mode のみ。type report はプロジェクトのレポート
+        受信箱へ履歴として保存され、到着お知らせ（スナックバー）が
+        出る。type notify はお知らせになる（tick 相乗り notify と併存）。
+        未知 type は 202 で受けて破棄する（前方互換）。冪等キーは
+        (source, id): 再送は既存レポートを返し、お知らせは再発行
+        しない。ユーザーが削除した後の再送は新規作成になる。
+        サイズ上限: ペイロード 256KB、title 200文字、blocks 50件
+        （レポートはファイル転送口にしない）。
+      operationId: postPluginEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PluginEventEnvelope"
+            example:
+              specversion: "1.0"
+              id: "01JEXAMPLE"
+              source: "pochi.local"
+              type: report
+              data:
+                pluginId: 2
+                projectId: 1
+                level: warning
+                title: "パッケージ更新 151件"
+                blocks:
+                  - type: key-value
+                    items:
+                      - { key: "更新", value: 151 }
+      responses:
+        "201":
+          description: レポートを受信した
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: integer }
+        "200":
+          description: 重複再送（既存レポート）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, duplicate]
+                properties:
+                  id: { type: integer }
+                  duplicate: { type: boolean, enum: [true] }
+        "202":
+          description: notify 受理、または未知 type の破棄
+        "400":
+          description: 入力不正（issues 形式）
 components:
   schemas:
     OutboundEvent:
@@ -176,6 +240,14 @@ components:
         pluginId:
           type: integer
           description: 自分のプラグインID（登録時の採番）。status 報告の pluginId に入れて名乗る（ファイルのコールバック先解決に使う）
+        ouchi:
+          type: object
+          description: ouchi 自身の情報。accepts は POST /api/plugin-events で受け付ける type の一覧（ポートは載せない。送り先は apiBaseUrl が知らせている）
+          properties:
+            version: { type: string, example: "2.0.0-rc9" }
+            accepts:
+              type: array
+              items: { type: string, enum: [report, notify] }
     TickEvent:
       type: object
       required: [type, tick, bootId, at]
@@ -329,7 +401,11 @@ components:
         kind:
           type: string
           maxLength: 64
-          description: "種別（例: commit-succeeded / commit-failed）。末尾が -failed のものは失敗として表示される"
+          description: "種別（例: commit-succeeded / commit-failed）。自由ラベル。level 省略時のみ、末尾 -failed から error が導出される"
+        level:
+          type: string
+          enum: [info, warning, error]
+          description: 表示レベル（syslog 由来3段階）。省略時は kind から導出（-failed→error、それ以外→info）
         requestId:
           type: string
           maxLength: 64
@@ -386,3 +462,87 @@ components:
         type: array
         maxItems: 32
         items: { $ref: "#/components/schemas/PluginPropertyDeclaration" }
+    PluginEventEnvelope:
+      type: object
+      required: [specversion, id, source, type, data]
+      description: CloudEvents 1.0 structured mode の封筒。time は任意で記録のみ（並びと表示時刻の正は ouchi 受信時刻）
+      properties:
+        specversion: { type: string, enum: ["1.0"] }
+        id: { type: string, maxLength: 200, description: 冪等キーの一部 }
+        source: { type: string, maxLength: 500, description: 自由形式 URI。冪等キーの一部 }
+        type: { type: string, description: "report / notify。未知は 202 破棄" }
+        time: { type: string, description: 任意（ISO 8601） }
+        data:
+          oneOf:
+            - $ref: "#/components/schemas/ReportEventData"
+            - $ref: "#/components/schemas/NotifyEventData"
+    ReportEventData:
+      type: object
+      required: [pluginId, title, blocks]
+      description: |
+        レポート本体。projectId は deviceId がある場合そのデバイスの
+        プロジェクトから導出され、不一致は 400。どちらも無ければ 400
+        （暗黙のデフォルトプロジェクトはない）。送信者名は受信時点の
+        displayName がスナップショットされる。保持上限はプロジェクト
+        ごと1000件（超過は古い順に間引き）。
+      properties:
+        pluginId: { type: integer, description: 登録済みプラグインの ID（必須） }
+        projectId: { type: integer }
+        deviceId: { type: integer, description: 対象デバイス（任意のリンク） }
+        requestId: { type: string, maxLength: 64 }
+        level: { type: string, enum: [info, warning, error], default: info }
+        title: { type: string, maxLength: 200 }
+        subject: { type: string, maxLength: 200, description: 対象のテキストスナップショット }
+        blocks:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/ReportBlock" }
+    ReportBlock:
+      description: |
+        構造化ブロック。text は Markdown 可（生 HTML は描画側で
+        サニタイズされ、文字として表示される）。未知 type は受理して
+        保存され、描画はプレースホルダになる。既知 type の形不正は 400。
+      oneOf:
+        - type: object
+          required: [type, text]
+          properties:
+            type: { type: string, enum: [text] }
+            text: { type: string, maxLength: 20000 }
+        - type: object
+          required: [type, items]
+          properties:
+            type: { type: string, enum: [key-value] }
+            items:
+              type: array
+              maxItems: 200
+              items:
+                type: object
+                required: [key, value]
+                properties:
+                  key: { type: string, maxLength: 200 }
+                  value: { type: [string, number] }
+        - type: object
+          required: [type, columns, rows]
+          properties:
+            type: { type: string, enum: [table] }
+            columns:
+              type: array
+              maxItems: 20
+              items: { type: string, maxLength: 200 }
+            rows:
+              type: array
+              maxItems: 500
+              items:
+                type: array
+                maxItems: 20
+                items: { type: [string, number, "null"] }
+    NotifyEventData:
+      type: object
+      required: [pluginId, message]
+      description: notify の本体。level 省略時は kind の -failed 接尾辞から導出される
+      properties:
+        pluginId: { type: integer, description: 登録済みプラグインの ID（必須） }
+        kind: { type: string, maxLength: 64, description: 自由ラベル }
+        requestId: { type: string, maxLength: 64 }
+        message: { type: string, maxLength: 200 }
+        level: { type: string, enum: [info, warning, error] }

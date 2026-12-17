@@ -7,7 +7,7 @@
 // 情報が入手できた時点で打ち切る。SSH でアクセスできた
 // デバイスは生きているものとして扱い、到達確認は ping なしで
 // active: true にする。踏み台（jumpDeviceId）が指定された
-// デバイスは targets の jumpRoute を受けて ProxyJump で多段接続
+// デバイスは targets の jumpRoute を受けて明示 ProxyCommand で多段接続
 // し、届かなければ直接 ping には落とさず到達不可として扱う。
 // 報告先は資源ごとに分かれる（2026-12-10 の API 分割）:
 // 到達確認はデバイス単位で PUT /api/devices/:id/active、稼働系
@@ -38,6 +38,11 @@
 // スペック項目の表示3値（プロジェクト指示層の pochi.display.*）が
 // hidden の項目は、pochi が収集・送信自体を省く（ステータス項目は
 // 全て送り、ouchi 側が出し分ける）。
+//
+// ネットワーク巡回（src/discovery.js）は監視とは別周期（既定
+// 5分）で CIDR のあるネットワークを ping スイープし、応答の
+// あったアドレスを揮発エンティティ「アクティブIPアドレス」へ
+// 書き込む。設定タブでオフにできる（既定オン）。
 //
 // 対象は毎周期 ouchi から取得し直すので、台帳の変更に自動で追随する。
 // pochi は対象を管理しない: 永続化するのは SSH 鍵ペアと、ユーザーが
@@ -77,8 +82,10 @@ import {
 } from "./settings.js";
 import { createWebServer } from "./web.js";
 import { OuchiClient, parseJumpRoute } from "./ouchi.js";
+import { runDiscovery, DISCOVERY_INTERVAL_SECONDS } from "./discovery.js";
 import { MailSlot, TICK_SECONDS } from "./slot.js";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 function readConfig(env) {
   const number = (name, fallback) => {
@@ -88,6 +95,15 @@ function readConfig(env) {
   return {
     ouchiUrl: env.OUCHI_URL ?? "http://ouchi-portal:3000",
     intervalSeconds: number("POCHI_INTERVAL_SECONDS", 60),
+    // ネットワーク巡回（アクティブIP探索）の周期と初期オン/オフ。
+    // オン/オフは設定画面でも変えられ、保存済みの設定が優先する。
+    discoveryIntervalSeconds: number(
+      "POCHI_DISCOVERY_INTERVAL_SECONDS",
+      DISCOVERY_INTERVAL_SECONDS,
+    ),
+    networkDiscovery: !["off", "false", "0"].includes(
+      String(env.POCHI_NETWORK_DISCOVERY ?? "").toLowerCase(),
+    ),
     pingCount: number("POCHI_PING_COUNT", 3),
     thresholds: {
       warn: number("POCHI_WARN_PERCENT", 85),
@@ -141,7 +157,7 @@ export function createPochi(config, deps = {}) {
             user: sshUser ?? config.sshUser,
             port: sshPort,
             // 踏み台経路（targets の info.jumpRoute）。あれば
-            // ProxyJump で多段接続する。ユーザーと鍵は経路全体で共通。
+            // 明示 ProxyCommand で多段接続する。ユーザーと鍵は経路全体で共通。
             jumpRoute,
             timeoutMs: config.sshTimeoutMs,
             osIcons,
@@ -173,6 +189,7 @@ export function createPochi(config, deps = {}) {
     percent: config.thresholds,
     temp: config.tempThresholds,
     sshUser: config.sshUser,
+    networkDiscovery: config.networkDiscovery,
   });
   const loadSettingsDep =
     deps.loadSettings ?? (() => loadSettings(config.dataDir, settingsDefaults));
@@ -198,6 +215,37 @@ export function createPochi(config, deps = {}) {
     }
     return currentSettings;
   }
+  /**
+   * アクション「デバイス監視用のSSH公開鍵を入手」の実行。
+   * 設定の SSH ユーザー名（key-value）と公開鍵（text ブロック
+   * 単体、鍵だけコピー用）をレポートとして投函する。
+   * 秘密鍵には触らない（keypair.publicKey は .pub の中身）。
+   * 失敗は例外として slot へ伝え、notify にしてもらう。
+   */
+  async function sendPublicKeyReport(event) {
+    if (!keypair?.publicKey) {
+      throw new Error("公開鍵がまだ生成されていません");
+    }
+    if (!Number.isInteger(event.projectId) || event.projectId <= 0) {
+      throw new Error("プロジェクトが特定できません");
+    }
+    const settings = await refreshSettings();
+    const requestId = typeof event.requestId === "string" && event.requestId ? event.requestId : randomUUID();
+    await client.postReport({
+      id: `send-public-key-${requestId}`,
+      projectId: event.projectId,
+      title: "pochi.local SSH公開鍵",
+      level: "info",
+      blocks: [
+        {
+          type: "key-value",
+          items: [{ key: "SSHユーザー名", value: settings.sshUser }],
+        },
+        { type: "text", text: keypair.publicKey },
+      ],
+    });
+    log("SSH公開鍵をレポートとして送信しました");
+  }
   // メールスロット（プラグイン基盤の受け口）。connect で apiBaseUrl を
   // 受けたら、以後の API 呼び出しはそちらを使う（OUCHI_URL より優先）。
   const slot =
@@ -216,6 +264,7 @@ export function createPochi(config, deps = {}) {
           client.setPluginId(pluginId);
         }
       },
+      onAction: sendPublicKeyReport,
       log,
       logError,
     });
@@ -621,6 +670,48 @@ export function createPochi(config, deps = {}) {
     }
   }
 
+  // ネットワーク巡回（アクティブIP探索）の状態。監視周期とは
+  // 別の周期で回し、スイープが長引いても監視を塞がないよう
+  // 収集サイクルとは並行に走らせる（多重実行はしない）。
+  let lastDiscoveryAt = null; // 最後に巡回を始めた時刻（ms）
+  let discoveryPromise = null; // 実行中の巡回（多重実行防止と完了待ち用）
+  const discoveryIntervalMs =
+    (config.discoveryIntervalSeconds ?? DISCOVERY_INTERVAL_SECONDS) * 1000;
+
+  /**
+   * 巡回が期日なら始める（待たない）。設定でオフの間は回さず、
+   * オンに戻した次の周期で即座に回る（lastDiscoveryAt を
+   * 進めないため）。失敗は runDiscovery 側でログに残り、
+   * 監視本体には影響しない。戻り値は開始した巡回の Promise
+   * （テストと検証用。開始しなければ null）。
+   */
+  function maybeRunDiscovery(settings) {
+    if (settings.networkDiscovery === false) return null;
+    if (discoveryPromise) return discoveryPromise;
+    if (lastDiscoveryAt !== null && Date.now() - lastDiscoveryAt < discoveryIntervalMs) {
+      return null;
+    }
+    if (
+      typeof client.fetchNetworks !== "function" ||
+      typeof client.reportActiveIps !== "function"
+    ) {
+      return null;
+    }
+    // pluginId 未判明の間は runDiscovery 側でスキップされる。
+    // その場合は期日を進めず、判明した次の周期ですぐ巡回する。
+    if (client.pluginId) lastDiscoveryAt = Date.now();
+    discoveryPromise = runDiscovery({ client, ping, log, logError })
+      .catch((error) =>
+        logError(
+          `ネットワーク巡回で例外: ${error instanceof Error ? error.message : error}`,
+        ),
+      )
+      .finally(() => {
+        discoveryPromise = null;
+      });
+    return discoveryPromise;
+  }
+
   async function runCycle() {
     let targets;
     try {
@@ -661,6 +752,9 @@ export function createPochi(config, deps = {}) {
     // 送信項目の設定も毎周期読み直す（設定画面での保存が次周期から
     // 反映される）。解釈できないときは既定の設定で動く。
     const settings = await refreshSettings();
+    // ネットワーク巡回は監視と並行に走らせる（期日でなければ
+    // 何もしない）。設定のオン/オフはこの周期の読み直しで効く。
+    void maybeRunDiscovery(settings);
     // OS→アイコン対応表は毎周期読み直す（編集が再起動なしで反映される）。
     // 解釈できないときは既定表で動き、警告は状態が変わったときだけ出す。
     const { table: osIcons, error: osIconsError } = await loadIcons();
@@ -687,6 +781,8 @@ export function createPochi(config, deps = {}) {
 
   return {
     runCycle,
+    /** ネットワーク巡回が期日なら始める（検証用に Promise を返す）。 */
+    runDiscoveryIfDue: () => maybeRunDiscovery(currentSettings),
     /** スロットのイベント処理（web.js の POST /events から呼ばれる）。 */
     handleSlotEvent: (event) => slot.handleEvent(event),
     /** コールバック（GET /file/... ・ /log/...）への応答（web.js から呼ばれる）。{status, content?} を返す。 */

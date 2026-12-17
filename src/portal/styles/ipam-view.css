@@ -418,3 +418,93 @@
   color: #8b88a8;
   margin: 0;
 }
+
+/* Volatile active IPs (2026-12-17): freshness line, a blue
+   frame on every responding address, and a "?" badge on
+   unassigned responders outside the DHCP ranges. Info blue,
+   no motion — this is a standing state, not an alarm; stale
+   lists raise neither frame nor badge and the freshness
+   line dims. */
+.ouchi-ipam-active-freshness {
+  margin: 0 0 10px;
+  color: #1a5fb4;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ouchi-ipam-active-freshness.is-stale {
+  color: #9aa0ad;
+  font-weight: 400;
+}
+
+/* Unassigned responder outside the DHCP ranges: white cell
+   with a blue "?" badge on the top-right corner. */
+.ouchi-ipam-cell.is-unknown {
+  color: #33304d;
+  background: #fff;
+}
+
+.ouchi-ipam-unknown-badge {
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #1a5fb4;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.ouchi-ipam-legend i.is-unknown-badge {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #1a5fb4;
+  color: #fff;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+  vertical-align: -3px;
+}
+
+/* Responding now: blue frame around the cell, whatever its
+   state. Outer shadow so it reads on coloured used cells too
+   and does not shift the grid. */
+.ouchi-ipam-cell.is-active {
+  box-shadow: 0 0 0 2px #1a5fb4;
+}
+
+.ouchi-ipam-legend i.is-active {
+  background: #fff;
+  box-shadow: inset 0 0 0 2px #1a5fb4;
+}
+
+.ouchi-ipam-register-button {
+  padding: 2px 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1a5fb4;
+  background: #eef4fc;
+  border: 1px solid #b9d2f0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ouchi-ipam-register-button:disabled {
+  color: #9aa0ad;
+  background: #f2f2f5;
+  border-color: #ddd;
+  cursor: default;
+}

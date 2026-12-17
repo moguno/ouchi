@@ -127,6 +127,12 @@ function serviceFrom(service: PortalApiService) {
     monitorPath: service.monitorPath ?? "/",
     serviceUrl: service.serviceUrl ?? undefined,
     sshUsername: service.sshUsername ?? undefined,
+    forwardInterfaceId:
+      service.forwardInterfaceId === null
+        ? null
+        : String(service.forwardInterfaceId),
+    forwardPort: service.forwardPort,
+    forwardIp: service.forwardIp,
     monitorEnabled: service.monitorEnabled ?? false,
     iconKey: normalizeIconKey(service.iconKey),
     sortOrder: service.sortOrder,
@@ -143,6 +149,7 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       projectId: String(network.projectId),
       id: String(network.id),
       name: network.name,
+      kind: network.kind ?? "local",
       cidr: network.cidr ?? undefined,
       accent: normalizeAccent(network.accent),
       description: network.description ?? undefined,
@@ -177,6 +184,13 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       adminWebEnabled: device.adminWebEnabled ?? false,
       adminWebScheme: device.adminWebScheme ?? null,
       adminWebPort: device.adminWebPort ?? null,
+      adminForwardInterfaceId:
+        device.adminForwardInterfaceId !== null &&
+        device.adminForwardInterfaceId !== undefined
+          ? String(device.adminForwardInterfaceId)
+          : null,
+      adminForwardPort: device.adminForwardPort ?? null,
+      sshPort: device.sshPort ?? null,
       managementInterfaceId:
         device.managementInterfaceId !== null &&
         device.managementInterfaceId !== undefined
@@ -264,6 +278,74 @@ export async function fetchStatus(
   apiBaseUrl = "",
 ): Promise<StatusResponseView> {
   return request<StatusResponseView>(apiBaseUrl, "/api/status");
+}
+
+/** Volatile active-IP list of one network (2026-12-17): observed
+ * addresses reported by discovery plugins, memory-only on the
+ * server, slotted per reporting plugin. The read merges fresh
+ * sources only; assigned/stale are computed server-side, and a
+ * MAC rides on the observing source's entry. */
+export interface ActiveIpsView {
+  networkId: number;
+  updatedAt: string | null;
+  stale: boolean;
+  sources: Array<{
+    pluginId: number;
+    updatedAt: string;
+    ttlSeconds: number;
+    stale: boolean;
+    count: number;
+  }>;
+  addresses: Array<{
+    ip: string;
+    assigned: boolean;
+    sources: Array<{ pluginId: number; mac?: string }>;
+  }>;
+}
+
+export async function fetchActiveIps(
+  apiBaseUrl: string,
+  networkId: number,
+): Promise<ActiveIpsView> {
+  return request<ActiveIpsView>(
+    apiBaseUrl,
+    `/api/networks/${networkId}/active-ips`,
+  );
+}
+
+/** Volatile active-MAC list of one network (2026-12-17): MAC
+ * addresses a discovery plugin observed (DHCP leases, ARP
+ * tables), memory-only on the server, slotted per reporting
+ * plugin like active-ips. Observation, not a liveness check.
+ * The read merges fresh sources only; hostname rides on the
+ * observing source's entry. Vendor names are resolved in the
+ * portal from the bundled IEEE OUI table, never by the API. */
+export interface ActiveMacsView {
+  networkId: number;
+  updatedAt: string | null;
+  stale: boolean;
+  sources: Array<{
+    pluginId: number;
+    updatedAt: string;
+    ttlSeconds: number;
+    stale: boolean;
+    count: number;
+  }>;
+  entries: Array<{
+    mac: string;
+    ip?: string;
+    sources: Array<{ pluginId: number; hostname?: string }>;
+  }>;
+}
+
+export async function fetchActiveMacs(
+  apiBaseUrl: string,
+  networkId: number,
+): Promise<ActiveMacsView> {
+  return request<ActiveMacsView>(
+    apiBaseUrl,
+    `/api/networks/${networkId}/active-macs`,
+  );
 }
 
 export interface PluginActionParamView {
@@ -420,6 +502,8 @@ export async function firePluginAction(
   return data.requestId;
 }
 
+export type NoticeLevel = "info" | "warning" | "error";
+
 export interface NoticeViewData {
   id: number;
   pluginId: number;
@@ -427,7 +511,79 @@ export interface NoticeViewData {
   kind: string | null;
   requestId: string | null;
   message: string;
+  level?: NoticeLevel;
+  reportId?: number;
+  projectId?: number;
   receivedAt: string;
+}
+
+export type ReportBlock =
+  | { type: "text"; text: string }
+  | { type: "key-value"; items: { key: string; value: string | number }[] }
+  | {
+      type: "table";
+      columns: string[];
+      rows: (string | number | null)[][];
+    }
+  | { type: string; [key: string]: unknown };
+
+export interface ReportMetaViewData {
+  id: number;
+  projectId: number;
+  pluginId: number | null;
+  senderName: string | null;
+  deviceId: number | null;
+  requestId: string | null;
+  level: NoticeLevel;
+  title: string;
+  subject: string | null;
+  receivedAt: string;
+  read: boolean;
+}
+
+export interface ReportDetailViewData extends ReportMetaViewData {
+  blocks: ReportBlock[];
+}
+
+export async function fetchReports(
+  projectId: number,
+  apiBaseUrl = "",
+): Promise<{ reports: ReportMetaViewData[]; unreadCount: number }> {
+  return request(apiBaseUrl, `/api/reports?project=${projectId}`);
+}
+
+export async function fetchReport(
+  id: number,
+  apiBaseUrl = "",
+): Promise<ReportDetailViewData> {
+  return request(apiBaseUrl, `/api/reports/${id}`);
+}
+
+export async function setReportRead(
+  id: number,
+  read: boolean,
+  apiBaseUrl = "",
+): Promise<void> {
+  await request(apiBaseUrl, `/api/reports/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ read }),
+  });
+}
+
+export async function deleteReport(
+  id: number,
+  apiBaseUrl = "",
+): Promise<void> {
+  const response = await fetch(
+    `${normalizeBaseUrl(apiBaseUrl)}/api/reports/${id}`,
+    { method: "DELETE", headers: { Accept: "application/json" } },
+  );
+  if (!response.ok) {
+    throw new PortalApiError(
+      `APIエラー（HTTP ${response.status}）`,
+      response.status,
+    );
+  }
 }
 
 export async function fetchNotices(

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { iconifyIconUrl, parseIconReference } from "./iconCatalog";
 import { GenericServiceMark } from "./genericIcons";
-import type {
-  PortalGenericIconKey,
-  PortalIconReference,
+import {
+  PORTAL_NETWORK_KIND_ICONS,
+  type PortalGenericIconKey,
+  type PortalIconReference,
+  type PortalNetworkKind,
 } from "./types";
 
 interface IconProps {
@@ -32,6 +34,30 @@ function SvgBase({
     >
       {children}
     </svg>
+  );
+}
+
+/** Network kind icon, derived from the kind (never stored). */
+export function NetworkKindIcon({
+  kind,
+  size = 26,
+  className,
+}: {
+  kind?: PortalNetworkKind;
+  size?: number;
+  className?: string;
+}) {
+  const src = iconifyIconUrl(PORTAL_NETWORK_KIND_ICONS[kind ?? "local"]);
+  if (!src) return null;
+  return (
+    <img
+      alt=""
+      aria-hidden="true"
+      className={className}
+      height={size}
+      src={src}
+      width={size}
+    />
   );
 }
 
@@ -164,6 +190,28 @@ export function MemoIcon(props: IconProps) {
           strokeWidth="3.4"
         />
       </g>
+    </SvgBase>
+  );
+}
+
+export function ReportIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path
+        d="M6 3.5h8l4 4v13H6z"
+        fill="none"
+        stroke="currentColor"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+      <path
+        d="M14 3.5v4h4M9 12h6M9 15.5h6"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
     </SvgBase>
   );
 }

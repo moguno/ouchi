@@ -6,7 +6,7 @@
 //         SSH ポートを指定している場合だけ sshPort が付く）
 //   踏み台（jumpDeviceId）が指定されたデバイスでは info に
 //   jumpRoute（接続順の配列、各ホップ {deviceId, deviceName, ip,
-//   sshPort?}）が付き、pochi は SSH ProxyJump で多段接続する
+//   sshPort?}）が付き、pochi は明示 ProxyCommand で多段接続する
 //   （経路の解決・循環検出は ouchi 側の責務）。
 // - 到達確認の報告先は PUT /api/devices/:id/active
 //   {active: boolean, message?} のみ（level / description は持たない。
@@ -36,6 +36,12 @@
 // あり、targets は projectId を運ばないため、デバイスエンティティ
 // の projectId から GET /api/projects/:id で毎周期読み直す
 // （hidden のスペック項目は pochi が送信しない。src/properties.js）。
+// ネットワーク巡回（src/discovery.js）は GET /api/networks で
+// ネットワーク一覧を取り（応答にはレジストリ2層が含まれるので、
+// ネットワークごとの有効化 pochi.discovery もここで読める）、
+// 有効化され CIDR のあるものを ping スイープして結果を揮発
+// エンティティ PUT /api/networks/:id/active-ips へ全量置換で
+// 書く（pluginId は status 報告と同じ名乗り方式）。
 
 import { registryFilePaths } from "./files.js";
 
@@ -71,7 +77,8 @@ const JUMP_ROUTE_MAX_HOPS = 32;
  * targets の info に付く jumpRoute（任意）を検証する。接続順の
  * 配列で、各ホップは {deviceId, deviceName, ip, sshPort?}。
  * 配列でない・空・32超、ホップがオブジェクトでない、ip が
- * 文字列でない・空・ProxyJump の区切り（空白・カンマ・@）を含む、
+ * 文字列でない・空・ホスト名／IP に使えない文字（空白・カンマ・@・
+ * シェルのメタ文字等。ProxyCommand へ埋め込むため）を含む、
  * のいずれかなら全体を不正として null（= 踏み台なし。現行経路に
  * 落とす）にする。sshPort は parseSshPort で検証し、不正なら
  * 未指定（22）として扱う。不正な経路で収集・報告を止めないための
@@ -85,7 +92,7 @@ export function parseJumpRoute(value) {
   for (const hop of value) {
     if (!hop || typeof hop !== "object") return null;
     const ip = typeof hop.ip === "string" ? hop.ip.trim() : "";
-    if (!ip || /[\s,@]/.test(ip)) return null;
+    if (!ip || ip.startsWith("-") || !/^[A-Za-z0-9._:%[\]-]+$/.test(ip)) return null;
     hops.push({
       deviceId: hop.deviceId ?? null,
       deviceName: typeof hop.deviceName === "string" ? hop.deviceName : "",
@@ -324,5 +331,67 @@ export class OuchiClient {
     if (!template) return null;
     const url = `${this.baseUrl}${template.replace("{id}", String(target.deviceId))}`;
     return this.putJson(url, { properties });
+  }
+
+  /**
+   * ネットワーク一覧（全プロジェクト分）を取得する。ネットワーク
+   * 巡回（src/discovery.js）が CIDR のあるネットワークを探す
+   * ために使う。応答はネットワークの配列で、各要素は
+   * {id, name, cidr, ...}。
+   */
+  async fetchNetworks() {
+    const response = await this.fetch(`${this.baseUrl}/api/networks`, {
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!response.ok) {
+      throw new Error(`ネットワーク一覧の取得に失敗しました: HTTP ${response.status}`);
+    }
+    const payload = await response.json();
+    return Array.isArray(payload) ? payload : [];
+  }
+
+  /**
+   * アクティブIPリストの報告（揮発エンティティ、全量置換）。
+   * addresses は [{ip, mac?}]。pluginId は必須（送信元ごとに
+   * スロットが分かれる）で、未判明の間は巡回側が書き込み自体を
+   * スキップする（src/discovery.js）。
+   */
+  async reportActiveIps(networkId, addresses, ttlSeconds) {
+    const body = { ttlSeconds, addresses };
+    if (this.pluginId) body.pluginId = this.pluginId;
+    return this.putJson(
+      `${this.baseUrl}/api/networks/${networkId}/active-ips`,
+      body,
+    );
+  }
+
+  /**
+   * レポートを ouchi の受信箱へ投函する（POST /api/plugin-events、
+   * CloudEvents 1.0 structured）。冪等キーは (source, id) で、id は
+   * 呼び出し側が実行ごとに一意な値を渡す。pluginId は登録済みの
+   * 自分の ID が必須なので、未判明なら送らずに例外にする。
+   * 失敗（HTTP エラー含む）は例外として伝える。
+   */
+  async postReport({ id, projectId, title, blocks, level = "info" }) {
+    if (!this.pluginId) {
+      throw new Error("プラグインIDが未判明のためレポートを送れません");
+    }
+    const response = await this.fetch(`${this.baseUrl}/api/plugin-events`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        specversion: "1.0",
+        id,
+        source: "pochi.local",
+        type: "report",
+        time: new Date().toISOString(),
+        data: { pluginId: this.pluginId, projectId, level, title, blocks },
+      }),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!response.ok) {
+      throw new Error(`レポートの投函に失敗しました: HTTP ${response.status}`);
+    }
+    return response;
   }
 }

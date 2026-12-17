@@ -913,28 +913,8 @@ export function buildSshReport(text, osIcons, enabled = null) {
   );
 }
 
-/**
- * 踏み台経路（jumpRoute、接続順の配列）を ssh の -J 引数値
- * （"user@ip:port,..."）にする。監視ユーザーと鍵は経路全体で
- * 共通（-i の鍵は踏み台への認証にも使われる）。ポート未指定の
- * ホップは既定の22を明示する。IPv6 アドレスは角括弧で囲む。
- * 経路が無い・不正（parseJumpRoute が null）なら null を返し、
- * 直接接続に倒す。
- */
-export function buildJumpSpec(jumpRoute, user = "ouchi") {
-  const hops = parseJumpRoute(jumpRoute);
-  if (!hops) return null;
-  return hops
-    .map((hop) => {
-      const host =
-        hop.ip.includes(":") && !hop.ip.startsWith("[") ? `[${hop.ip}]` : hop.ip;
-      return `${user}@${host}:${hop.sshPort ?? 22}`;
-    })
-    .join(",");
-}
-
-/** ssh の共通引数（鍵・接続先・ポート・踏み台経路）を組み立てる。command は呼び出し側が末尾へ足す。 */
-function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000 }) {
+/** ssh の共通引数（鍵・BatchMode・ホスト鍵・タイムアウト）。対象への接続と踏み台への接続で共有する。 */
+function commonSshArgs({ keyPath, knownHostsPath, timeoutMs = 15000 }) {
   const args = [
     "-i", keyPath,
     "-o", "BatchMode=yes",
@@ -942,9 +922,73 @@ function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null
     "-o", `ConnectTimeout=${Math.max(1, Math.ceil(timeoutMs / 1000))}`,
   ];
   if (knownHostsPath) args.push("-o", `UserKnownHostsFile=${knownHostsPath}`);
-  const jumpSpec = buildJumpSpec(jumpRoute, user);
-  if (jumpSpec) args.push("-J", jumpSpec);
+  return args;
+}
+
+/**
+ * 踏み台経路（jumpRoute、接続順の配列）を通って destIp:destPort へ
+ * 届く ProxyCommand 文字列を組み立てる。経路が無い・不正
+ * （parseJumpRoute が null）なら null を返し、直接接続に倒す。
+ *
+ * -J（ProxyJump）は使わない。-J が生成する踏み台用サブプロセスには
+ * -i（鍵）・BatchMode・StrictHostKeyChecking・UserKnownHostsFile が
+ * 伝播せず、踏み台のホスト鍵確認で落ちるため（実機で確認済み）。
+ * 代わりに、踏み台ごとに共通オプションを明示した ssh -W を
+ * ProxyCommand として入れ子にする。監視ユーザーと鍵は経路全体で
+ * 共通。ポート未指定のホップは既定の22を明示する。
+ *
+ * ProxyCommand はシェル経由で実行されるので、埋め込む値はすべて
+ * shellQuote で単一引用符クォートする（入れ子の ProxyCommand 値も
+ * まるごとクォートされ、段ごとに1回ずつ剥がれる）。
+ */
+export function buildProxyCommand(
+  jumpRoute,
+  destIp,
+  destPort,
+  { keyPath, knownHostsPath, user = "ouchi", timeoutMs = 15000 } = {},
+) {
+  const hops = parseJumpRoute(jumpRoute);
+  if (!hops) return null;
+  return proxyCommandForHops(hops, destIp, parseSshPort(destPort) ?? 22, {
+    keyPath,
+    knownHostsPath,
+    user,
+    timeoutMs,
+  });
+}
+
+function proxyCommandForHops(hops, destIp, destPort, options) {
+  const hop = hops[hops.length - 1];
+  const args = ["ssh", ...commonSshArgs(options)];
+  if (hops.length > 1) {
+    // 最後のホップへは、それより手前のホップ列を経由して届く。
+    args.push(
+      "-o",
+      `ProxyCommand=${proxyCommandForHops(hops.slice(0, -1), hop.ip, hop.sshPort ?? 22, options)}`,
+    );
+  }
+  // -W の宛先は角括弧で囲む（IPv6 の区切りを曖昧にしない。
+  // OpenSSH 自身が -J で生成する形でもある）。
+  const destHost = String(destIp).replace(/^\[(.*)\]$/, "$1");
+  args.push(
+    "-W", `[${destHost}]:${destPort}`,
+    "-p", String(hop.sshPort ?? 22),
+    `${options.user}@${hop.ip}`,
+  );
+  return args.map(shellQuote).join(" ");
+}
+
+/** ssh の共通引数（鍵・接続先・ポート・踏み台経路）を組み立てる。command は呼び出し側が末尾へ足す。 */
+function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000 }) {
+  const args = commonSshArgs({ keyPath, knownHostsPath, timeoutMs });
   const sshPort = parseSshPort(port);
+  const proxyCommand = buildProxyCommand(jumpRoute, ip, sshPort ?? 22, {
+    keyPath,
+    knownHostsPath,
+    user,
+    timeoutMs,
+  });
+  if (proxyCommand) args.push("-o", `ProxyCommand=${proxyCommand}`);
   if (sshPort !== null) args.push("-p", String(sshPort));
   args.push(`${user}@${ip}`);
   return args;
@@ -958,7 +1002,7 @@ function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null
  * port（targets の info.sshPort 由来）を与えると -p で接続する。
  * 未指定・不正値なら -p を付けず、ssh の既定（22）に任せる。
  * jumpRoute（targets の info.jumpRoute 由来、接続順の配列）が
- * あれば ProxyJump（-J）で多段接続する。不正な形は無視して
+ * あれば明示 ProxyCommand で多段接続する。不正な形は無視して
  * 直接接続に倒す。
  */
 export function collectViaSsh(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000, exec = execFile, osIcons, enabled = null } = {}) {
@@ -1080,7 +1124,7 @@ export function parseFileOutput(text, requests) {
  * parseFileOutput と同じ [{path, mode, content(Buffer)}]（取得順）。
  * 接続自体の失敗は例外。個別のファイルが読めないことは例外にせず、
  * そのファイルが結果から落ちるだけにする。jumpRoute があれば
- * 情報収集と同じく ProxyJump で多段接続する。
+ * 情報収集と同じく明示 ProxyCommand で多段接続する。
  */
 export function collectFilesViaSsh(ip, requests, { keyPath, knownHostsPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000, exec = execFile } = {}) {
   const normalized = normalizeFileRequests(requests);

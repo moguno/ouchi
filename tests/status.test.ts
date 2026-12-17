@@ -1266,7 +1266,7 @@ describe("status API", () => {
     // A /18 document (no switch keys at all) still imports,
     // with the devices sitting at the defaults.
     const legacyYaml = yaml
-      .replace("ouchi-ledger/22", "ouchi-ledger/18")
+      .replace("ouchi-ledger/25", "ouchi-ledger/18")
       .replace(/^.*(sshEnabled|sftpEnabled|monitorEnabled|adminWeb).*$/gm, "");
     const legacyImported = await app.request("/api/import", {
       method: "POST",

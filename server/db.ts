@@ -415,6 +415,11 @@ export class PortalDatabase {
       this.database
         .prepare("DELETE FROM networks WHERE project_id = ?")
         .run(id);
+      // Reports are operational data of the project and go with
+      // it (049); they never block the deletion.
+      this.database
+        .prepare("DELETE FROM reports WHERE project_id = ?")
+        .run(id);
       const result = this.database
         .prepare("DELETE FROM projects WHERE id = ?")
         .run(id);
@@ -434,7 +439,7 @@ export class PortalDatabase {
     return (
       this.database
         .prepare(
-          `SELECT id, project_id, name, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
+          `SELECT id, project_id, name, kind, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
            FROM networks ORDER BY sort_order, name, id`,
         )
         .all() as NetworkRow[]
@@ -444,7 +449,7 @@ export class PortalDatabase {
   getNetwork(id: number): PortalApiNetwork | undefined {
     const row = this.database
       .prepare(
-        `SELECT id, project_id, name, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
+        `SELECT id, project_id, name, kind, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
          FROM networks WHERE id = ?`,
       )
       .get(id) as NetworkRow | undefined;
@@ -462,14 +467,15 @@ export class PortalDatabase {
     );
     const result = this.database
       .prepare(
-        `INSERT INTO networks (project_id, name, cidr, accent, description, properties, instruction_properties, dhcp_ranges, sort_order)
-         VALUES (?, ?, ?, ?, ?,
+        `INSERT INTO networks (project_id, name, kind, cidr, accent, description, properties, instruction_properties, dhcp_ranges, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?,
                  ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM networks)))`,
       )
       .run(
         input.projectId ?? 1,
         input.name.trim(),
+        input.kind ?? "local",
         nullableText(input.cidr),
         input.accent.trim(),
         nullableText(input.description),
@@ -490,7 +496,7 @@ export class PortalDatabase {
       .prepare(
         `UPDATE networks
          SET project_id = COALESCE(?, project_id),
-             name = ?, cidr = ?, accent = ?, description = ?,
+             name = ?, kind = COALESCE(?, kind), cidr = ?, accent = ?, description = ?,
              properties = COALESCE(?, properties),
              instruction_properties = COALESCE(?, instruction_properties),
              dhcp_ranges = COALESCE(?, dhcp_ranges),
@@ -500,6 +506,7 @@ export class PortalDatabase {
       .run(
         Object.hasOwn(input, "projectId") ? (input.projectId ?? null) : null,
         input.name.trim(),
+        Object.hasOwn(input, "kind") ? (input.kind ?? null) : null,
         nullableText(input.cidr),
         input.accent.trim(),
         nullableText(input.description),
@@ -618,7 +625,8 @@ export class PortalDatabase {
         `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
                 ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
                 meter_enabled, description, properties, plugin_properties, instruction_properties, sort_order,
-                management_interface_id, jump_device_id
+                management_interface_id, jump_device_id,
+                admin_forward_interface_id, admin_forward_port
          FROM devices
          ORDER BY sort_order, COALESCE(NULLIF(petname, ''), hostname), id`,
       )
@@ -659,11 +667,12 @@ export class PortalDatabase {
           (project_id, hostname, petname, category, ssh_user, ssh_port,
            ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
            meter_enabled, description, properties, instruction_properties, sort_order,
-           management_interface_id, jump_device_id)
+           management_interface_id, jump_device_id,
+           admin_forward_interface_id, admin_forward_port)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
                               FROM devices WHERE project_id = ?)),
-                 ?, ?)`,
+                 ?, ?, ?, ?)`,
       )
       .run(
         input.projectId ?? 1,
@@ -686,6 +695,8 @@ export class PortalDatabase {
         input.projectId ?? 1,
         input.managementInterfaceId ?? null,
         input.jumpDeviceId ?? null,
+        input.adminForwardInterfaceId ?? null,
+        input.adminForwardPort ?? null,
       );
     return this.getDevice(asNumber(result.lastInsertRowid))!;
   }
@@ -710,7 +721,9 @@ export class PortalDatabase {
              instruction_properties = COALESCE(?, instruction_properties),
              sort_order = COALESCE(?, sort_order),
              management_interface_id = ?,
-             jump_device_id = ?
+             jump_device_id = ?,
+             admin_forward_interface_id = ?,
+             admin_forward_port = ?
          WHERE id = ?`,
       )
       .run(
@@ -739,6 +752,14 @@ export class PortalDatabase {
         Object.hasOwn(input, "jumpDeviceId")
           ? (input.jumpDeviceId ?? null)
           : currentDevice.jumpDeviceId,
+        // Absent keys keep the stored admin forward pair;
+        // explicit nulls clear it (pair-checked in the route).
+        Object.hasOwn(input, "adminForwardInterfaceId")
+          ? (input.adminForwardInterfaceId ?? null)
+          : currentDevice.adminForwardInterfaceId,
+        Object.hasOwn(input, "adminForwardPort")
+          ? (input.adminForwardPort ?? null)
+          : currentDevice.adminForwardPort,
         id,
       );
     return this.getDevice(id);
@@ -923,6 +944,26 @@ export class PortalDatabase {
     ).count;
   }
 
+  interfaceForwardServiceCount(id: number): number {
+    return (
+      this.database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM services WHERE forward_interface_id = ?",
+        )
+        .get(id) as { count: number }
+    ).count;
+  }
+
+  interfaceAdminForwardDeviceCount(id: number): number {
+    return (
+      this.database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM devices WHERE admin_forward_interface_id = ?",
+        )
+        .get(id) as { count: number }
+    ).count;
+  }
+
   interfaceRelationCount(id: number): number {
     return (
       this.database
@@ -949,10 +990,12 @@ export class PortalDatabase {
           `SELECT s.id, s.project_id, s.interface_id, s.petname,
                   s.description, s.port, s.protocol, s.scheme, s.top_path,
                   s.monitor_path, s.service_url, s.ssh_username, s.icon_key, s.favicon_url,
+                  s.forward_interface_id, s.forward_port,
                   s.properties, s.plugin_properties, s.instruction_properties, s.sort_order, s.monitor_enabled,
-                  i.ip
+                  i.ip, fi.ip AS forward_ip
            FROM services s
            JOIN interfaces i ON i.id = s.interface_id
+           LEFT JOIN interfaces fi ON fi.id = s.forward_interface_id
            ORDER BY s.sort_order, s.petname, s.id`,
         )
         .all() as ServiceRow[]
@@ -977,10 +1020,11 @@ export class PortalDatabase {
         `INSERT INTO services
           (project_id, interface_id, petname, description, port, protocol,
            scheme, top_path, monitor_path, service_url, ssh_username, icon_key,
-           favicon_url, monitor_enabled, properties, instruction_properties, sort_order)
+           favicon_url, monitor_enabled, properties, instruction_properties, sort_order,
+           forward_interface_id, forward_port)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
-                              FROM services WHERE project_id = ?)))`,
+                              FROM services WHERE project_id = ?)), ?, ?)`,
       )
       .run(
         input.projectId ?? 1,
@@ -1001,6 +1045,8 @@ export class PortalDatabase {
         instructionPropertiesForSave(input) ?? serializeProperties({}),
         input.sortOrder ?? null,
         input.projectId ?? 1,
+        input.forwardInterfaceId ?? null,
+        input.forwardPort ?? null,
       );
     return this.getService(asNumber(result.lastInsertRowid))!;
   }
@@ -1024,7 +1070,9 @@ export class PortalDatabase {
              monitor_enabled = COALESCE(?, monitor_enabled),
              properties = COALESCE(?, properties),
              instruction_properties = COALESCE(?, instruction_properties),
-             sort_order = COALESCE(?, sort_order)
+             sort_order = COALESCE(?, sort_order),
+             forward_interface_id = ?,
+             forward_port = ?
          WHERE id = ?`,
       )
       .run(
@@ -1051,6 +1099,12 @@ export class PortalDatabase {
           : null,
         instructionPropertiesForSave(input),
         Object.hasOwn(input, "sortOrder") ? (input.sortOrder ?? null) : null,
+        Object.hasOwn(input, "forwardInterfaceId")
+          ? (input.forwardInterfaceId ?? null)
+          : currentService.forwardInterfaceId,
+        Object.hasOwn(input, "forwardPort")
+          ? (input.forwardPort ?? null)
+          : currentService.forwardPort,
         id,
       );
     return this.getService(id);

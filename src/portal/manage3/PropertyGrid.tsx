@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { IconifyPicker } from "../IconifyPicker";
+import { iconifyIconUrl } from "../iconCatalog";
 import { ServiceIcon } from "../icons";
 import type { PortalIconReference } from "../types";
 
@@ -60,7 +61,7 @@ export interface PropertyRow {
   /** Current value in string form (boolean: "true"/"false",
    * "" when the declared default applies). */
   value: string;
-  options?: { value: string; label: string }[];
+  options?: { value: string; label: string; icon?: string }[];
   /** Element/value editor for array and map rows. */
   itemType?: PropertyItemKind;
   placeholder?: string;
@@ -70,6 +71,8 @@ export interface PropertyRow {
   keyLabel?: string;
   /** For the icon editor: preview fallback URL. */
   serviceUrl?: string;
+  /** Row-level disable (e.g. mutually exclusive fields). */
+  disabled?: boolean;
   /** Undefined means read-only. Rejection reverts the editor. */
   commit?: (value: string) => Promise<void>;
 }
@@ -149,7 +152,10 @@ export function PropertyGrid({
                 >
                   <span className="ouchi-m3-row-name">{row.label}</span>
                   <span className="ouchi-m3-row-value">
-                    <RowEditor disabled={disabled} row={row} />
+                    <RowEditor
+                      disabled={disabled || row.disabled === true}
+                      row={row}
+                    />
                   </span>
                 </div>
               ))}
@@ -200,22 +206,32 @@ function RowEditor({
           <option value="false">いいえ</option>
         </select>
       );
-    case "select":
+    case "select": {
+      const selectedIcon = (row.options ?? []).find(
+        (option) => option.value === row.value,
+      )?.icon;
+      const iconSrc = selectedIcon ? iconifyIconUrl(selectedIcon) : null;
       return (
-        <select
-          aria-label={row.label}
-          disabled={readOnly}
-          onChange={(event) => void row.commit?.(event.target.value)}
-          value={row.value}
-        >
-          {row.allowDefault && <option value="">（既定）</option>}
-          {(row.options ?? []).map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        <span className="ouchi-m3-select-with-icon">
+          {iconSrc && (
+            <img alt="" aria-hidden="true" height={20} src={iconSrc} width={20} />
+          )}
+          <select
+            aria-label={row.label}
+            disabled={readOnly}
+            onChange={(event) => void row.commit?.(event.target.value)}
+            value={row.value}
+          >
+            {row.allowDefault && <option value="">（既定）</option>}
+            {(row.options ?? []).map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </span>
       );
+    }
     case "color":
       return <ColorEditor disabled={readOnly} row={row} />;
     case "array":

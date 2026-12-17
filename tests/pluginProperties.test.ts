@@ -305,7 +305,7 @@ describe("plugin properties", () => {
     const exported = await app.request("/api/export?project=1");
     expect(exported.status).toBe(200);
     const doc = parseYaml(await exported.text()) as Record<string, any>;
-    expect(doc.format).toBe("ouchi-ledger/22");
+    expect(doc.format).toBe("ouchi-ledger/25");
     const device = (doc.devices as any[]).find(
       (item) => item.id === deviceId,
     );
@@ -451,7 +451,7 @@ describe("plugin properties", () => {
     expect(saved.status).toBe(200);
     const exported = await app.request("/api/export?project=1");
     const doc = parseYaml(await exported.text()) as Record<string, any>;
-    expect(doc.format).toBe("ouchi-ledger/22");
+    expect(doc.format).toBe("ouchi-ledger/25");
     const device = (doc.devices as any[]).find(
       (item) => item.id === deviceId,
     );
@@ -508,7 +508,7 @@ describe("plugin properties", () => {
 
     const exported = await app.request("/api/export?project=1");
     const doc = parseYaml(await exported.text()) as Record<string, any>;
-    expect(doc.format).toBe("ouchi-ledger/22");
+    expect(doc.format).toBe("ouchi-ledger/25");
     const device = (doc.devices as any[]).find(
       (item) => item.id === deviceId,
     );

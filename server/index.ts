@@ -12,7 +12,6 @@ const database = new PortalDatabase({
     : undefined,
 });
 const app = createApp(database, {
-  iconifyApiBase: process.env.OUCHI_ICONIFY_URL,
   startPluginTransport: true,
 });
 

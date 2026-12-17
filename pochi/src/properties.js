@@ -126,12 +126,21 @@ function thresholdDeclarations() {
 /**
  * join で送る propertySchema 全体。projects 向けが表示3値、
  * devices 向けがファイル指定（log.files / file.files）と
- * 警報しきい値（threshold.*）。join は全量置き換えなので、
- * 毎回この完全な形を送る。
+ * 警報しきい値（threshold.*）、networks 向けがネットワーク
+ * 巡回の有効化（discovery、既定オフ。2026-12-17）。
+ * join は全量置き換えなので、毎回この完全な形を送る。
  */
 export function buildPropertySchema() {
   return {
     projects: displayDeclarations(),
+    networks: [
+      {
+        name: "discovery",
+        displayName: "ネットワーク巡回",
+        type: "boolean",
+        default: false,
+      },
+    ],
     devices: [
       {
         name: "log.files",

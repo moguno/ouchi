@@ -1,5 +1,12 @@
-import type { PortalInterfaceKind, ValidationIssue } from "./types";
-import { PORTAL_INTERFACE_KINDS } from "./types";
+import type {
+  PortalInterfaceKind,
+  PortalNetworkKind,
+  ValidationIssue,
+} from "./types";
+import {
+  PORTAL_INTERFACE_KINDS,
+  PORTAL_NETWORK_KINDS,
+} from "./types";
 import {
   isDeviceCategory,
   isNonEmptyString,
@@ -79,6 +86,12 @@ export function validateNetworkPayload(input: unknown): ValidationIssue[] {
   issues.push(...projectIdIssue(input));
   if (!isNonEmptyString(input.name)) {
     issues.push({ path: "name", message: "ネットワーク名は必須です" });
+  }
+  if (
+    input.kind !== undefined &&
+    !PORTAL_NETWORK_KINDS.includes(input.kind as PortalNetworkKind)
+  ) {
+    issues.push({ path: "kind", message: "ネットワーク種別が不正です" });
   }
   if (
     input.cidr !== undefined &&
@@ -310,6 +323,44 @@ export function validateDevicePayload(input: unknown): ValidationIssue[] {
       message: "踏み台デバイスが不正です",
     });
   }
+  // Admin-web forward source (2026-12-18): a pair like the
+  // service forward source. Omitted keys keep the stored
+  // values on update, so the pair check here only fires when
+  // both keys are present (the route re-checks the merged
+  // state). No exclusion against adminWebPort: that is the
+  // device-side port, adminForwardPort wins in the URL.
+  if (
+    input.adminForwardInterfaceId !== undefined &&
+    input.adminForwardInterfaceId !== null &&
+    !isPositiveInteger(input.adminForwardInterfaceId)
+  ) {
+    issues.push({
+      path: "adminForwardInterfaceId",
+      message: "転送元インターフェースIDが不正です",
+    });
+  }
+  if (
+    input.adminForwardPort !== undefined &&
+    input.adminForwardPort !== null &&
+    !isPort(input.adminForwardPort)
+  ) {
+    issues.push({
+      path: "adminForwardPort",
+      message: "転送元ポートは1〜65535で入力してください",
+    });
+  }
+  if (
+    Object.hasOwn(input, "adminForwardInterfaceId") &&
+    Object.hasOwn(input, "adminForwardPort") &&
+    (input.adminForwardInterfaceId == null) !==
+      (input.adminForwardPort == null)
+  ) {
+    issues.push({
+      path: "adminForwardPort",
+      message:
+        "転送元インターフェースと転送元ポートは両方指定してください",
+    });
+  }
   const deviceSortIssue = sortOrderIssue(input.sortOrder);
   if (deviceSortIssue) {
     issues.push(deviceSortIssue);
@@ -535,6 +586,52 @@ export function validateServicePayload(input: unknown): ValidationIssue[] {
   }
   if (!isPort(input.port)) {
     issues.push({ path: "port", message: "ポートは1〜65535で入力してください" });
+  }
+  // Forward source (2026-12-17): forwardInterfaceId and
+  // forwardPort are a pair — both set or both null — and
+  // mutually exclusive with an explicit serviceUrl. Omitted
+  // keys keep the stored values on update, so the pair and
+  // exclusion checks here only fire when both keys are present
+  // (the route re-checks the merged state).
+  if (
+    input.forwardInterfaceId !== undefined &&
+    input.forwardInterfaceId !== null &&
+    !isPositiveInteger(input.forwardInterfaceId)
+  ) {
+    issues.push({
+      path: "forwardInterfaceId",
+      message: "転送元インターフェースIDが不正です",
+    });
+  }
+  if (
+    input.forwardPort !== undefined &&
+    input.forwardPort !== null &&
+    !isPort(input.forwardPort)
+  ) {
+    issues.push({
+      path: "forwardPort",
+      message: "転送元ポートは1〜65535で入力してください",
+    });
+  }
+  if (
+    Object.hasOwn(input, "forwardInterfaceId") &&
+    Object.hasOwn(input, "forwardPort") &&
+    (input.forwardInterfaceId == null) !== (input.forwardPort == null)
+  ) {
+    issues.push({
+      path: "forwardPort",
+      message: "転送元インターフェースと転送元ポートは両方指定してください",
+    });
+  }
+  if (
+    typeof input.serviceUrl === "string" &&
+    input.serviceUrl.trim() !== "" &&
+    (input.forwardInterfaceId != null || input.forwardPort != null)
+  ) {
+    issues.push({
+      path: "serviceUrl",
+      message: "サービスURLと転送元は同時に指定できません",
+    });
   }
   if (!isProtocol(input.protocol)) {
     issues.push({ path: "protocol", message: "プロトコルが不正です" });
