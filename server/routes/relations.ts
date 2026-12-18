@@ -58,15 +58,28 @@ export function registerRelationsRoutes(
       return issues;
     }
     const value = input as PortalRelationNameInput;
+    // Relation names are unique within a project (migration 053);
+    // another project may reuse the same name. On update without
+    // an explicit projectId, the edited row's project is the scope.
+    const scopeProjectId =
+      value.projectId ??
+      (editingId
+        ? database.getRelationName(editingId)?.projectId
+        : undefined) ??
+      1;
     const duplicate = database
       .listRelationNames()
       .find(
         (relationName) =>
           relationName.id !== editingId &&
+          relationName.projectId === scopeProjectId &&
           relationName.name === value.name.trim(),
       );
     if (duplicate) {
-      issues.push({ path: "name", message: "同じ関係名が登録されています" });
+      issues.push({
+        path: "name",
+        message: "同じプロジェクト内に同じ関係名が登録されています",
+      });
     }
     if (editingId && !database.getRelationName(editingId)) {
       issues.push({ path: "id", message: "関係名が見つかりません" });

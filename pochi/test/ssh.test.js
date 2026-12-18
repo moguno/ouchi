@@ -25,6 +25,7 @@ import {
   buildSshReport,
   buildRemoteCommand,
   collectViaSsh,
+  classifySshFailure,
   buildProxyCommand,
   shellQuote,
   buildFileCommand,
@@ -65,6 +66,18 @@ test("parseDf は疑似FSを除き使用量を取る", () => {
   assert.equal(disks.length, 1);
   assert.equal(disks[0].mountpoint, "/");
   assert.equal(disks[0].sizeBytes, 7800000000);
+});
+
+test("parseDf は overlay / overlayfs を対象外にする", () => {
+  const text = [
+    "Filesystem     Type      1B-blocks        Used   Available Use% Mounted on",
+    "/dev/sda1      ext4     10737418240  5368709120  5368709120  50% /",
+    "overlay        overlay  10737418240  5368709120  5368709120  50% /var/lib/docker/overlay2/abc/merged",
+    "overlay        overlayfs 10737418240 5368709120  5368709120  50% /run/containers/storage/overlay/merged",
+  ].join("\n");
+  const disks = parseDf(text);
+  assert.equal(disks.length, 1);
+  assert.equal(disks[0].mountpoint, "/");
 });
 
 const SAMPLE = [
@@ -1364,6 +1377,46 @@ test("collectViaSsh: 不正な port は無視して -p を付けない", async (
   }
 });
 
+test("classifySshFailure: stderr から段階と詳細1行を取り出す", () => {
+  const cases = [
+    [{ code: 255 }, "ouchi@192.0.2.10: Permission denied (publickey).", "認証"],
+    [{ code: 255 }, "ssh: connect to host 192.0.2.10 port 22: Connection refused", "接続"],
+    [{ code: 255 }, "ssh: connect to host 192.0.2.10 port 22: Connection timed out", "タイムアウト"],
+    [{ killed: true, signal: "SIGTERM" }, "", "タイムアウト"],
+    [{ code: 255 }, "Host key verification failed.", "ホスト鍵確認"],
+    [{ code: 1 }, "sh: 1: df: not found", "コマンド実行"],
+  ];
+  for (const [error, stderr, stage] of cases) {
+    const result = classifySshFailure(error, stderr);
+    assert.equal(result.stage, stage, stderr);
+    assert.ok(!result.detail.includes("\n"));
+  }
+  // 踏み台経由は段階に明記する
+  const viaJump = classifySshFailure(
+    { code: 255 },
+    "ouchi@192.0.2.11: Permission denied (publickey).",
+    { jumpRoute: [{ deviceId: 3, deviceName: "jump", ip: "192.0.2.11" }] },
+  );
+  assert.equal(viaJump.stage, "踏み台経由・認証");
+});
+
+test("collectViaSsh: 失敗時は段階と詳細を付けた例外になる", async () => {
+  const failingExec = (_cmd, _args, _options, callback) => {
+    const error = new Error("Command failed: ssh");
+    error.code = 255;
+    callback(error, "", "Warning: Permanently added '192.0.2.10' to known hosts.\nouchi@192.0.2.10: Permission denied (publickey).\n");
+  };
+  await assert.rejects(
+    collectViaSsh("192.0.2.10", { keyPath: "/tmp/key", exec: failingExec }),
+    (error) => {
+      assert.equal(error.stage, "認証");
+      assert.equal(error.detail, "ouchi@192.0.2.10: Permission denied (publickey).");
+      assert.ok(!error.message.includes("\n"));
+      return true;
+    },
+  );
+});
+
 // ---- レジストリ指定ファイルの取得 ----
 
 test("shellQuote: 単一引用符で安全にクォートする", () => {
@@ -1454,7 +1507,6 @@ test("collectFilesViaSsh: ssh の引数（-p・ユーザー）とコマンドを
 
 const PROXY_OPTS = {
   keyPath: "/tmp/key",
-  knownHostsPath: "/tmp/known_hosts",
   user: "monitor",
   timeoutMs: 15000,
 };
@@ -1470,8 +1522,8 @@ test("buildProxyCommand: 1段は共通オプション明示の ssh -W になる"
       PROXY_OPTS,
     ),
     "'ssh' '-i' '/tmp/key' '-o' 'BatchMode=yes' " +
-      "'-o' 'StrictHostKeyChecking=accept-new' '-o' 'ConnectTimeout=15' " +
-      "'-o' 'UserKnownHostsFile=/tmp/known_hosts' " +
+      "'-o' 'StrictHostKeyChecking=no' '-o' 'UserKnownHostsFile=/dev/null' " +
+      "'-o' 'LogLevel=ERROR' '-o' 'ConnectTimeout=15' " +
       "'-W' '[192.0.2.10]:22' '-p' '2200' 'monitor@192.0.2.11'",
   );
   // ポート未指定のホップと宛先は既定22を明示する
@@ -1494,11 +1546,12 @@ test("buildProxyCommand: 多段は ProxyCommand の入れ子で、各段にオ�
   assert.ok(command.includes("[192.0.2.11]:22"));
   assert.ok(command.includes("monitor@192.0.2.12"));
   assert.ok(command.includes("ProxyCommand="));
-  // 鍵・BatchMode・ホスト鍵・known_hosts・タイムアウトが両段にある
+  // 鍵・BatchMode・ホスト鍵無視・タイムアウトが両段にある
   for (const token of [
     "BatchMode=yes",
-    "StrictHostKeyChecking=accept-new",
-    "UserKnownHostsFile=/tmp/known_hosts",
+    "StrictHostKeyChecking=no",
+    "UserKnownHostsFile=/dev/null",
+    "LogLevel=ERROR",
     "ConnectTimeout=15",
     "/tmp/key",
   ]) {
@@ -1543,7 +1596,6 @@ test("collectViaSsh: jumpRoute があると ProxyCommand が付き、-J は使�
   const captured = {};
   await collectViaSsh("192.0.2.10", {
     keyPath: "/tmp/key",
-    knownHostsPath: "/tmp/known_hosts",
     user: "monitor",
     jumpRoute: [
       { deviceId: 3, deviceName: "host-c", ip: "192.0.2.12", sshPort: 2200 },
@@ -1601,4 +1653,58 @@ test("collectFilesViaSsh: jumpRoute があると ProxyCommand が付く（コー
   assert.ok(proxy.includes("'-W' '[192.0.2.10]:22' '-p' '2200' 'monitor@192.0.2.11'"));
   assert.equal(entries.length, 1);
   assert.equal(entries[0].content.toString("utf8"), "hello");
+});
+
+// ---- ホスト鍵確認の無視 ----
+
+test("全SSH接続でホスト鍵確認を無視し、HostKeyAlias は使わない", async () => {
+  const ignoreOptions = [
+    "StrictHostKeyChecking=no",
+    "UserKnownHostsFile=/dev/null",
+    "LogLevel=ERROR",
+  ];
+  const jumpRoute = [
+    { deviceId: 3, deviceName: "host-c", ip: "192.0.2.12", sshPort: 2200 },
+    { deviceId: 2, deviceName: "host-b", ip: "192.0.2.11" },
+  ];
+
+  // 情報収集（対象＋踏み台2段）
+  const info = {};
+  await collectViaSsh("192.0.2.10", {
+    keyPath: "/tmp/key",
+    user: "monitor",
+    jumpRoute,
+    exec: capturingExec(info),
+  });
+  for (const option of ignoreOptions) {
+    assert.ok(info.args.includes(option), `対象: ${option}`);
+    const proxy = info.args.find((arg) => arg.startsWith("ProxyCommand="));
+    // 踏み台2段分、ProxyCommand 内にも入る
+    assert.equal(proxy.split(option).length - 1, 2, `踏み台: ${option}`);
+  }
+  assert.ok(!info.args.some((arg) => arg.includes("HostKeyAlias")));
+
+  // ファイル／ログのコールバック取得（対象＋踏み台1段）
+  const files = {};
+  const exec = (cmd, args, _options, callback) => {
+    files.args = args;
+    const text = [
+      "__POCHI_FILE_BEGIN_0__",
+      "__POCHI_FILE_OK_0__",
+      Buffer.from("hello").toString("base64"),
+      "__POCHI_FILE_END_0__",
+    ].join("\n");
+    callback(null, text, "");
+  };
+  await collectFilesViaSsh(
+    "192.0.2.10",
+    [{ path: "/var/log/messages", mode: "full" }],
+    { keyPath: "/tmp/key", user: "monitor", jumpRoute: [jumpRoute[1]], exec },
+  );
+  for (const option of ignoreOptions) {
+    assert.ok(files.args.includes(option), `コールバック対象: ${option}`);
+    const proxy = files.args.find((arg) => arg.startsWith("ProxyCommand="));
+    assert.equal(proxy.split(option).length - 1, 1, `コールバック踏み台: ${option}`);
+  }
+  assert.ok(!files.args.some((arg) => arg.includes("HostKeyAlias")));
 });

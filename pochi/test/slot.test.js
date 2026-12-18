@@ -358,7 +358,7 @@ test("action: 公開鍵送信アクションで onAction が呼ばれ、失敗�
   assert.match(notify.message, /SSH公開鍵の送信に失敗しました/);
 });
 
-test("createPochi: アクション実行でSSHユーザー名と公開鍵をレポート投函する", async () => {
+test("createPochi: アクション実行でSSHユーザー名と公開鍵と監視開始手順をレポート投函する", async () => {
   const reports = [];
   const client = {
     pluginId: 2,
@@ -416,10 +416,26 @@ test("createPochi: アクション実行でSSHユーザー名と公開鍵をレ�
   assert.equal(reports[0].projectId, 3);
   assert.equal(reports[0].level, "info");
   // SSHユーザー名は設定値、公開鍵は単体の text ブロック（鍵だけコピー用）
-  assert.deepEqual(reports[0].blocks, [
-    { type: "key-value", items: [{ key: "SSHユーザー名", value: "monitor" }] },
-    { type: "text", text: "ssh-ed25519 AAAAPUBLIC pochi@ouchi-pochi" },
-  ]);
+  assert.equal(reports[0].blocks.length, 3);
+  assert.deepEqual(reports[0].blocks[0], {
+    type: "key-value",
+    items: [{ key: "SSHユーザー名", value: "monitor" }],
+  });
+  assert.deepEqual(reports[0].blocks[1], {
+    type: "text",
+    text: "ssh-ed25519 AAAAPUBLIC pochi@ouchi-pochi",
+  });
+  // 監視開始手順は別ブロックで、設定値のユーザー名が反映される
+  const guide = reports[0].blocks[2];
+  assert.equal(guide.type, "text");
+  assert.match(guide.text, /sudo useradd -m -s \/bin\/sh monitor/);
+  assert.match(guide.text, /\/home\/monitor\/\.ssh\/authorized_keys/);
+  assert.match(guide.text, /chmod 700 \/home\/monitor\/\.ssh/);
+  assert.match(guide.text, /chmod 600 \/home\/monitor\/\.ssh\/authorized_keys/);
+  assert.match(guide.text, /管理インターフェース/);
+  assert.match(guide.text, /監視を有効にする/);
+  // 手順ブロックに公開鍵そのものは混ぜない（鍵は単体ブロックでコピー）
+  assert.doesNotMatch(guide.text, /AAAAPUBLIC/);
   // 秘密鍵らしきものはどこにも入らない
   assert.doesNotMatch(JSON.stringify(reports[0]), /PRIVATE|id_ed25519(?!-)/);
 });

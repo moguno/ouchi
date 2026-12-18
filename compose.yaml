@@ -55,33 +55,7 @@ services:
     cap_add:
       - NET_RAW
 
-  # openwrt.local: OpenWrt lease observer plugin. Opt-in via the
-  # "openwrt" profile — a plain `docker compose up -d` does not
-  # start it; use `docker compose --profile openwrt up -d --build`.
-  # It SSHes to the router (dedicated key in its volume), reads
-  # /tmp/dhcp.leases every 60s and reports active MAC addresses.
-  # Register port 8093 in the portal's plugin tab, then pick the
-  # target network on its settings page (:8093 by default).
-  ouchi-openwrt:
-    profiles: ["openwrt"]
-    build: ./examples/openwrt.local
-    image: ouchi-openwrt:local
-    container_name: ouchi-openwrt
-    restart: unless-stopped
-    environment:
-      OUCHI_URL: http://ouchi-portal:3000
-      OPENWRT_DATA_DIR: /data
-      # Announced settings port must match the published host port.
-      OPENWRT_SETTINGS_PORT: "${OPENWRT_WEB_HOST_PORT:-8093}"
-    # The SSH key pair, settings and known_hosts live here.
-    volumes:
-      - ouchi-openwrt-data:/data
-    ports:
-      - "${OPENWRT_WEB_HOST_PORT:-8093}:8093"
-    depends_on:
-      - ouchi-portal
 
 volumes:
   ouchi-data:
   ouchi-pochi-data:
-  ouchi-openwrt-data:

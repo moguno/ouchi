@@ -158,7 +158,7 @@ CREATE TABLE IF NOT EXISTS services (
 CREATE TABLE IF NOT EXISTS settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   domain TEXT NOT NULL DEFAULT 'ouchi.local',
-  title TEXT NOT NULL DEFAULT 'あなたのホームラボ',
+  title TEXT NOT NULL DEFAULT 'あなたのラボ',
   properties TEXT NOT NULL DEFAULT '{}'
 );
 -- Key-pair management (May proposal, 2026-11-19; priority undecided).

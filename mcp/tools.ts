@@ -110,7 +110,7 @@ const projectInputProperties = {
   title: {
     type: "string",
     description:
-      "このプロジェクトのouchi（ポータル）のタイトル。省略時は「あなたのホームラボ」。",
+      "このプロジェクトのouchi（ポータル）のタイトル。省略時は「あなたのラボ」。",
   },
   properties: {
     ...propertiesSchema,

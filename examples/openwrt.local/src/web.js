@@ -4,8 +4,8 @@
 // #6259d8、h2 は左帯+薄紫背景、本文 13px/1.7、等幅ボックスは
 // #f6f6fa / #e3e3ec / 角丸8px、主ボタンは #6259d8 の塗り。
 //
-// - GET /            設定画面（状態・公開鍵・対象ネットワーク・
-//                    ルーターアドレス）。ネットワーク一覧は
+// - GET /            設定画面（状態・公開鍵・基本設定）。
+//                    ネットワーク一覧は
 //                    リクエストごとに ouchi から取得する
 // - GET /openwrt.pub 公開鍵ダウンロード
 // - POST /settings   設定保存（JSON）。保存後は観測を1回回す
@@ -116,10 +116,10 @@ export function buildPage(state) {
     ${lastError}
   </table>
 
-  <h2>設定</h2>
+  <h2>基本設定</h2>
   <div class="row">
-    <label for="router">ルーターアドレス</label>
-    <input type="text" id="router" value="${escapeHtml(settings.routerAddress)}" autocomplete="off" spellcheck="false">
+    <label for="router">OpenWrtのIPアドレス</label>
+    <input type="text" id="router" value="${escapeHtml(settings.routerAddress)}" placeholder="192.168.0.1" autocomplete="off" spellcheck="false">
   </div>
   <div class="row">
     <label for="network">対象ネットワーク</label>

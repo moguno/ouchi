@@ -56,6 +56,7 @@ export type DbOptions = {
   serviceForwardMigrationPath?: string;
   networkKindMigrationPath?: string;
   deviceAdminForwardMigrationPath?: string;
+  projectScopedUniqueNamesMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -1031,6 +1032,33 @@ export function applySchemaAndMigrations(
           );
         database.exec(
           readFileSync(deviceAdminForwardMigrationPath, "utf8"),
+        );
+      }
+
+      // Name uniqueness becomes project-scoped (053, 2026-12-18):
+      // networks.name / devices.hostname / relation_names.name
+      // move from global UNIQUE to UNIQUE (project_id, ...), so
+      // another project may reuse the same name. Detected by the
+      // composite constraint in the networks table definition.
+      const networksTableSql = database
+        .prepare(
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'networks'",
+        )
+        .get() as { sql: string } | undefined;
+      if (
+        networksTableSql &&
+        !networksTableSql.sql.includes("UNIQUE (project_id")
+      ) {
+        const projectScopedUniqueNamesMigrationPath =
+          options.projectScopedUniqueNamesMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "053_project_scoped_unique_names.sql",
+          );
+        database.exec(
+          readFileSync(projectScopedUniqueNamesMigrationPath, "utf8"),
         );
       }
 

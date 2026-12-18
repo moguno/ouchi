@@ -445,7 +445,7 @@ describe("MCP block", () => {
     const listed = (await callMcpTool("list_projects", {}))
       .structuredContent?.result as Array<{ id: number; name: string }>;
     expect(listed).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
+      { id: 1, name: "デフォルト", title: "あなたのラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
     ]);
 
     const project = (await callMcpTool("create_project", {

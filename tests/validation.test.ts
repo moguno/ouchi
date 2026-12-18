@@ -995,6 +995,91 @@ describe("URL assembly", () => {
     expect(direct?.webUrl).toBe("https://10.0.0.3:8443/");
   });
 
+  it("targets the management IP for SSH/SFTP and the admin web UI, not the card interface", () => {
+    const device: PortalDevice = {
+      id: "3",
+      name: "inner",
+      category: "vm",
+      ssh: { user: "moguno", port: 22 },
+      sshPort: null,
+      managementInterfaceId: "31",
+      jumpDeviceId: 2,
+      adminWebEnabled: true,
+      adminWebScheme: "https",
+      adminWebPort: 8443,
+    };
+    const bastion: PortalDevice = {
+      id: "2",
+      name: "bastion",
+      category: "vm",
+      ssh: { user: "admin", port: 22 },
+      sshPort: null,
+      managementInterfaceId: "21",
+    };
+    const iface = (id: string, deviceId: string, ip: string): PortalInterface => ({
+      id,
+      deviceId,
+      name: "eth0",
+      networkId: null,
+      ip,
+      properties: {},
+      pluginProperties: {},
+      instructionProperties: {},
+    });
+    const interfaces = [
+      iface("30", "3", "10.0.0.3"),
+      iface("31", "3", "10.9.0.3"),
+      iface("20", "2", "192.168.0.99"),
+      iface("21", "2", "192.168.0.2"),
+    ];
+    // Jump command: hop and destination both use management IPs
+    // even though the card interface is 10.0.0.3.
+    const jumped = buildDeviceConnectUrls(device, [], { ip: "10.0.0.3" }, {
+      devices: [bastion, device],
+      interfaces,
+    });
+    expect(jumped?.sshCommand).toBe(
+      "ssh -J admin@192.168.0.2 moguno@10.9.0.3",
+    );
+    expect(jumped?.sftpCommand).toBe(
+      "sftp -J admin@192.168.0.2 moguno@10.9.0.3",
+    );
+    // Direct URLs likewise.
+    const direct = buildDeviceConnectUrls(
+      { ...device, jumpDeviceId: null },
+      [],
+      { ip: "10.0.0.3" },
+      { devices: [bastion, device], interfaces },
+    );
+    expect(direct?.sshUrl).toBe("ssh://moguno@10.9.0.3:22");
+    expect(direct?.sftpUrl).toBe("sftp://moguno@10.9.0.3:22");
+    // The admin web URL likewise targets the management IP.
+    expect(direct?.webUrl).toBe("https://10.9.0.3:8443/");
+    // A configured admin forward source still wins over the
+    // management IP.
+    const forwarded = buildDeviceConnectUrls(
+      {
+        ...device,
+        jumpDeviceId: null,
+        adminForwardInterfaceId: "21",
+        adminForwardPort: 18443,
+      },
+      [],
+      { ip: "10.0.0.3" },
+      { devices: [bastion, device], interfaces },
+    );
+    expect(forwarded?.webUrl).toBe("https://192.168.0.2:18443/");
+    // Without a management interface the card interface stays
+    // the fallback, as with SSH.
+    const fallback = buildDeviceConnectUrls(
+      { ...device, jumpDeviceId: null, managementInterfaceId: null },
+      [],
+      { ip: "10.0.0.3" },
+      { devices: [bastion, device], interfaces },
+    );
+    expect(fallback?.webUrl).toBe("https://10.0.0.3:8443/");
+  });
+
   it("builds .rdp file contents for scheme rdp and no URL", () => {
     const rdp = {
       scheme: "rdp" as const,

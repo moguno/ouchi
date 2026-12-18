@@ -308,7 +308,7 @@ export class PortalDatabase {
       )
       .run(
         input.name.trim(),
-        input.title?.trim() || "あなたのホームラボ",
+        input.title?.trim() || "あなたのラボ",
         input.color?.trim() || projectColorFromName(input.name),
         serializeProperties(input.properties ?? {}),
         instructionPropertiesForSave(input) ?? serializeProperties({}),
@@ -1554,7 +1554,7 @@ export class PortalDatabase {
     const project = this.firstProject();
     return {
       domain: row?.domain ?? "ouchi.local",
-      title: project?.title ?? "あなたのホームラボ",
+      title: project?.title ?? "あなたのラボ",
       properties: project?.properties ?? {},
       pluginProperties: project?.pluginProperties ?? {},
       instructionProperties: project?.instructionProperties ?? {},

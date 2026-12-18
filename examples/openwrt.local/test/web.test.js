@@ -22,7 +22,7 @@ const baseState = {
   },
 };
 
-test("設定画面に状態・公開鍵・ネットワーク選択・ルーターアドレスが出る", () => {
+test("設定画面の基本設定に状態・公開鍵・ネットワーク選択・OpenWrtのIPアドレスが出る", () => {
   const page = buildPage(baseState);
   assert.match(page, /openwrt<span class="dot">\.local<\/span>/);
   assert.match(page, /#6259d8/);
@@ -32,6 +32,8 @@ test("設定画面に状態・公開鍵・ネットワーク選択・ルータ�
   assert.match(page, /ssh-ed25519 AAAAC3NzaC/);
   assert.match(page, /href="\/openwrt\.pub" download/);
   assert.match(page, /\/etc\/dropbear\/authorized_keys/);
+  assert.match(page, /<h2>基本設定<\/h2>/);
+  assert.match(page, /<label for="router">OpenWrtのIPアドレス<\/label>/);
   assert.match(page, /value="192\.168\.0\.1"/);
   assert.match(page, /<option value="2" selected>おうちLAN（192\.168\.0\.0\/24）<\/option>/);
   assert.match(page, /<option value="3">OCIネットワーク/);

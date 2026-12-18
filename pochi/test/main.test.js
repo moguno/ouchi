@@ -889,6 +889,43 @@ test("createPochi: レジストリ取得に失敗した周期は宣言と許可�
   });
 });
 
+test("createPochi: 情報取得の失敗は対象・段階・詳細を1行ログに残し、ping に倒れる", async () => {
+  const client = fakeClient({
+    info: [{ deviceId: 7, deviceName: "host-b", ip: "192.0.2.20", sshPort: 2222 }],
+  });
+  const failure = new Error("SSH収集に失敗しました（段階: 認証）: Permission denied (publickey).");
+  failure.stage = "認証";
+  failure.detail = "ouchi@192.0.2.20: Permission denied (publickey).";
+  const pochi = createPochi(CONFIG, {
+    client,
+    ping: async () => ({ kind: "result", lossPercent: 0 }),
+    keypair: null,
+    sshCollect: async () => {
+      throw failure;
+    },
+    loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+  });
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  try {
+    await pochi.runCycle();
+  } finally {
+    console.error = originalError;
+  }
+  const lines = errors.filter((line) => line.includes("情報取得に失敗しました"));
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].includes("host-b"));
+  assert.ok(lines[0].includes("id=7"));
+  assert.ok(lines[0].includes("ouchi@192.0.2.20:2222"));
+  assert.ok(lines[0].includes("段階=認証"));
+  assert.ok(lines[0].includes("Permission denied (publickey)"));
+  assert.ok(!lines[0].includes("\n"));
+  // status は送らず、到達確認は ping の結果で報告される
+  assert.equal(client.statusReports.length, 0);
+  assert.deepEqual(client.activeReports[0].report, { active: true });
+});
+
 test("createPochi: 宣言の同梱は SSH の状態に左右されない（取得はコールバック時だけ）", async () => {
   const client = fakeClient({
     registryFiles: { filePaths: ["/var/log/messages"], logPaths: [] },

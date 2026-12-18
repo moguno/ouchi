@@ -48,6 +48,8 @@ SSH の接続先ポートは通常 22 です。機器側で SSH のポートを�
 
 直接は届かない機器には、ouchi の台帳で踏み台デバイスを指定できます。pochi は台帳（targets）で知らされた経路（jumpRoute）を SSH の ProxyCommand で辿って接続します。踏み台にも踏み台が指定されていれば多段になります。接続ユーザーと鍵は経路全体で共通なので、踏み台側にも同じユーザーを作って pochi の公開鍵を登録してください。踏み台経由で届かない場合は、直接 ping には落とさず、その機器も到達不可として報告します。
 
+相手の機器のホスト鍵は検証しません。再インストールや IP の付け替えで鍵が変わるたびに収集が止まって復帰できなくなるためで、LAN 内で使う前提の割り切りです。踏み台の機器も同じ扱いです。
+
 相手の機器に pochi 専用の常駐プログラムを入れる必要はありません。
 
 ## 動きのしくみ
@@ -149,7 +151,7 @@ pochi は ouchi のプラグイン第1号です。登録はポート番号だけ
 - **プロパティスキーマ宣言**: join では名前・説明・設定画面のポートとパスに加え、`displayName` と `propertySchema` を毎回全量置き換えで送信します（送らなかったフィールドは消えます）。pochi の `displayName` は `pochi.local` で、`propertySchema` はプロジェクト（projects）向けにステータス／スペック項目ごとの表示3値 `display.*`（select 型、保存値は `important` / `normal` / `hidden`、default はステータス項目が重要既定、スペック項目は全て `normal`）、デバイス（devices）向けに `log.files` / `file.files`（array 型、コロン区切りのパス一覧）と警報しきい値 `threshold.*.warning` / `threshold.*.err`（number 型、default は 85 / 95）、ネットワーク（networks）向けに巡回の有効化 `discovery`（boolean 型、default はオフ）を宣言します。スキーマの型は string／number／boolean／select／color／icon／array／map の8種で、pochi が使うのは select／array／number／boolean です。宣言により、ouchi の3ペイン管理画面の右ペインにプラグインカテゴリーとして編集欄が組み込まれ、値はレジストリ指示層（`pochi.display.*` / `pochi.log.files` / `pochi.file.files` / `pochi.threshold.*` / `pochi.discovery`）に保存されます。表示3値の効き方は項目の行き先で分かれます。ステータス項目は pochi が全て送り、ouchi がカード・詳細・吹き出し・集約・警報帯を出し分けます。スペック項目は ouchi 側で出し分けず、pochi が毎周期プロジェクト指示層の `pochi.display.*` を読んで（デバイスの `projectId` から `GET /api/projects/:id`）、`hidden` の項目は収集・送信自体を省きます（`important` / `normal` / 未設定は従来どおり送ります。読み取りに失敗した周期は直前に読めた設定、無ければ全送信に倒します）
 - **tick**: 5秒ごとの時報です。収集周期はこのカウントで作ります（60秒 = 12 tick）。応答ボディ `{"events":[...]}` にプラグイン発のイベントを相乗りさせます。`bootId` が変わったら（ouchi の再起動）join を出し直してサイクルを回し、連番が飛んだら tick 欠落として targets を取り直して自己回復します
 - **targets-changed**: 次の tick で収集を早めます。**commit-request** は pochi にコミット対象がないので無視します。未知の type も無視します（前方互換）
-- **アクション**: プロジェクト対象の「デバイス監視用のSSH公開鍵を入手」を1件宣言します。実行すると、設定の SSH ユーザー名（`sshUser`）と pochi の SSH 公開鍵（秘密鍵は送りません）をレポートとして ouchi の受信箱へ投函し（`POST /api/plugin-events`）、到着お知らせから開いてコピーできます。失敗時は notify で知らせます。レジストリへの書き込みは、警報しきい値の種（`pochi.threshold.*` をプラグイン層へ、値が変わったキーだけ）に限ります。指示層には書きません
+- **アクション**: プロジェクト対象の「デバイス監視用のSSH公開鍵を入手」を1件宣言します。実行すると、設定の SSH ユーザー名（`sshUser`）と pochi の SSH 公開鍵（秘密鍵は送りません）、監視開始手順（ユーザー作成・公開鍵配置・権限設定・ouchi 側の登録手順、ユーザー名は設定値を反映）をレポートとして ouchi の受信箱へ投函し（`POST /api/plugin-events`）、到着お知らせから開いてコピーできます。失敗時は notify で知らせます。レジストリへの書き込みは、警報しきい値の種（`pochi.threshold.*` をプラグイン層へ、値が変わったキーだけ）に限ります。指示層には書きません
 - **純粋な tick 駆動**: 収集サイクルは tick だけが起点です。内蔵タイマーはありません。登録して tick が届くまでは収集は始まらず、監視は止まったままになります（案内ページと受け口は起動直後から動いています）
 - ouchi への報告（targets 取得と、active / status / spec / file の PUT）は従来どおり既存 API を使います
 

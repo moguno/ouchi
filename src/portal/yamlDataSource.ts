@@ -649,7 +649,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     services,
     settings: {
       domain: text(settings.domain),
-      title: text(settings.title) || "あなたのホームラボ",
+      title: text(settings.title) || "あなたのラボ",
       properties: normalizeProperties(settings.properties),
       pluginProperties: pluginPropertiesOf(settings.pluginProperties),
       instructionProperties: pluginPropertiesOf(settings.instructionProperties),
@@ -658,7 +658,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       {
         id: "project-1",
         name: projectName,
-        title: text(settings.title) || "あなたのホームラボ",
+        title: text(settings.title) || "あなたのラボ",
         color: text(settings.color) || projectColorFromName(projectName),
         properties: normalizeProperties(settings.properties),
         pluginProperties: pluginPropertiesOf(settings.pluginProperties),

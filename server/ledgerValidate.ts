@@ -745,9 +745,11 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     throw new LedgerValidationError(issues);
   }
 
-  // Name uniqueness still applies (the database constrains network
-  // names, hostnames, relation names and public keys); only the
-  // cross-references moved to ids.
+  // Name uniqueness is project-scoped (migration 053): within
+  // this document (one project) network names, hostnames and
+  // relation names must not repeat, while the same names in
+  // another project do not affect the import. Public keys stay
+  // globally unique. Cross-references use ids.
   uniqueMap(
     networks,
     (network) => network.name,

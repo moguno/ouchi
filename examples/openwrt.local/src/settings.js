@@ -6,25 +6,45 @@
 // ファイルが無い・壊れている場合は既定値で動く（pochi の
 // settings.yaml と同じ流儀）。環境変数は既定値の初期値だけに使う。
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import path from "node:path";
 
 export const SETTINGS_FILENAME = "settings.json";
 export const DEFAULT_ROUTER_ADDRESS = "192.168.0.1";
 
-// ルーターアドレスは ssh の接続先引数になる。ホスト名・IPv4・
-// IPv6（コロン区切り）だけを許し、先頭ダッシュ（オプション化）や
-// 空白・シェル記号は弾く。
-const ROUTER_ADDRESS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+// ルーターアドレスは ssh の接続先引数になる。IPv4・IPv6 と
+// ホスト名だけを許し、先頭ダッシュ（オプション化）や空白・
+// シェル記号は弾く。数字とドットだけの値は IPv4 として厳密に
+// 検証する（999.1.1.1 のような値をホスト名として通さない）。
+const HOSTNAME_LABEL_PATTERN = /^[A-Za-z0-9_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$/;
+
+function isValidHostname(address) {
+  const hostname = address.endsWith(".") ? address.slice(0, -1) : address;
+  if (hostname.length === 0 || hostname.length > 253) return false;
+  return hostname
+    .split(".")
+    .every(
+      (label) =>
+        label.length >= 1 &&
+        label.length <= 63 &&
+        HOSTNAME_LABEL_PATTERN.test(label),
+    );
+}
 
 /** ルーターアドレスを検証する。不正なら理由を添えて例外。 */
 export function validateRouterAddress(value) {
   if (typeof value !== "string" || value.trim() === "") {
-    throw new Error("ルーターアドレスを入力してください");
+    throw new Error("OpenWrtのIPアドレスを入力してください");
   }
   const address = value.trim();
-  if (address.length > 255 || !ROUTER_ADDRESS_PATTERN.test(address)) {
+  const valid =
+    isIP(address) !== 0 ||
+    (!/^[0-9.]+$/.test(address) &&
+      !address.includes(":") &&
+      isValidHostname(address));
+  if (!valid) {
     throw new Error(
-      "ルーターアドレスはホスト名または IP アドレスで指定してください",
+      "OpenWrtのIPアドレスは IP アドレスまたはホスト名で指定してください",
     );
   }
   return address;

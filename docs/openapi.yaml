@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local API
-  version: 2.0.0-rc9
+  version: 2.0.0-rc10
   description: |
     ouchi.local（自宅サーバ用アプライアンス配布物）の REST API の正となる定義。
     台帳（ネットワーク／デバイス／インターフェース／サービス／関係）の CRUD、
@@ -127,7 +127,7 @@ components:
       properties:
         id: { type: integer }
         projectId: { type: integer }
-        name: { type: string, description: 一意 }
+        name: { type: string, description: プロジェクト内で一意 }
         kind: { type: string, enum: [local, trunk, internet, vpn], description: ネットワーク種別。アイコンは種別から導出する }
         cidr: { type: ["string", "null"] }
         accent: { type: string }
@@ -370,7 +370,7 @@ components:
       properties:
         id: { type: integer }
         projectId: { type: integer }
-        hostname: { type: string, description: 一意 }
+        hostname: { type: string, description: プロジェクト内で一意 }
         petname: { type: ["string", "null"], description: 表示名 }
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
@@ -482,7 +482,7 @@ components:
       properties:
         id: { type: integer }
         projectId: { type: integer }
-        name: { type: string, description: 一意 }
+        name: { type: string, description: プロジェクト内で一意 }
         color: { type: string }
         lineStart: { $ref: "#/components/schemas/LineEndpointShape" }
         lineEnd: { $ref: "#/components/schemas/LineEndpointShape" }

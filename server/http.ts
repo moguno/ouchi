@@ -66,9 +66,17 @@ export function databaseConflict(error: unknown): {
 } {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes("UNIQUE constraint failed")) {
+    // Name uniqueness is project-scoped (migration 053): say so,
+    // so the user knows another project may reuse the name.
+    const projectScoped = message.includes(".project_id");
     return {
       status: 409,
-      body: { error: "一意制約に違反しています", detail: message },
+      body: {
+        error: projectScoped
+          ? "同じプロジェクト内に同名のデータがあります"
+          : "一意制約に違反しています",
+        detail: message,
+      },
     };
   }
   if (message.includes("FOREIGN KEY constraint failed")) {

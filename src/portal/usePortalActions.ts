@@ -251,7 +251,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
       // settings row, independent of which project is active; the
       // settings endpoint requires the current title alongside it.
       await updateSettings(apiBaseUrl, {
-        title: portalData.settings?.title ?? "あなたのホームラボ",
+        title: portalData.settings?.title ?? "あなたのラボ",
         statusTimeoutSeconds,
       });
       await reload();
@@ -498,7 +498,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
           // The settings fallback entry (data without a project list)
           // addresses the default project's ouchi via /api/settings.
           await updateSettings(apiBaseUrl, {
-            title: portalData.settings?.title ?? "あなたのホームラボ",
+            title: portalData.settings?.title ?? "あなたのラボ",
             properties,
           });
         }

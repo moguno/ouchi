@@ -130,8 +130,18 @@ export function buildRemoteCommand(enabled = null) {
     .join("; ");
 }
 
-// ディスクとして扱わない疑似ファイルシステム。
-const EXCLUDED_FSTYPES = new Set(["tmpfs", "devtmpfs", "ramfs", "squashfs", "autofs", "fuse.gvfsd-fuse"]);
+// ディスクとして扱わない疑似ファイルシステム。overlay は
+// コンテナの書き込みレイヤーで、実ディスクと二重に数えない。
+const EXCLUDED_FSTYPES = new Set([
+  "tmpfs",
+  "devtmpfs",
+  "ramfs",
+  "squashfs",
+  "autofs",
+  "fuse.gvfsd-fuse",
+  "overlay",
+  "overlayfs",
+]);
 
 /**
  * /proc/stat の "cpu" 行から {total, idle, iowait} スナップショットを
@@ -913,15 +923,26 @@ export function buildSshReport(text, osIcons, enabled = null) {
   );
 }
 
-/** ssh の共通引数（鍵・BatchMode・ホスト鍵・タイムアウト）。対象への接続と踏み台への接続で共有する。 */
-function commonSshArgs({ keyPath, knownHostsPath, timeoutMs = 15000 }) {
+/**
+ * ssh の共通引数（鍵・BatchMode・ホスト鍵・タイムアウト）。
+ * 対象への接続と踏み台への接続で共有する。
+ *
+ * ホスト鍵は検証しない（StrictHostKeyChecking=no、known_hosts は
+ * /dev/null）。機器の再インストールや IP の付け替えで鍵が変わる
+ * たびに収集が止まって復帰できなくなるためで、LAN 内前提の
+ * 割り切り。LogLevel=ERROR は「Permanently added ...」警告で
+ * stderr（失敗ログの要旨）を汚さないためで、接続・認証の
+ * エラー自体は残る。
+ */
+function commonSshArgs({ keyPath, timeoutMs = 15000 }) {
   const args = [
     "-i", keyPath,
     "-o", "BatchMode=yes",
-    "-o", "StrictHostKeyChecking=accept-new",
+    "-o", "StrictHostKeyChecking=no",
+    "-o", "UserKnownHostsFile=/dev/null",
+    "-o", "LogLevel=ERROR",
     "-o", `ConnectTimeout=${Math.max(1, Math.ceil(timeoutMs / 1000))}`,
   ];
-  if (knownHostsPath) args.push("-o", `UserKnownHostsFile=${knownHostsPath}`);
   return args;
 }
 
@@ -945,13 +966,12 @@ export function buildProxyCommand(
   jumpRoute,
   destIp,
   destPort,
-  { keyPath, knownHostsPath, user = "ouchi", timeoutMs = 15000 } = {},
+  { keyPath, user = "ouchi", timeoutMs = 15000 } = {},
 ) {
   const hops = parseJumpRoute(jumpRoute);
   if (!hops) return null;
   return proxyCommandForHops(hops, destIp, parseSshPort(destPort) ?? 22, {
     keyPath,
-    knownHostsPath,
     user,
     timeoutMs,
   });
@@ -979,12 +999,11 @@ function proxyCommandForHops(hops, destIp, destPort, options) {
 }
 
 /** ssh の共通引数（鍵・接続先・ポート・踏み台経路）を組み立てる。command は呼び出し側が末尾へ足す。 */
-function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000 }) {
-  const args = commonSshArgs({ keyPath, knownHostsPath, timeoutMs });
+function buildSshArgs(ip, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000 }) {
+  const args = commonSshArgs({ keyPath, timeoutMs });
   const sshPort = parseSshPort(port);
   const proxyCommand = buildProxyCommand(jumpRoute, ip, sshPort ?? 22, {
     keyPath,
-    knownHostsPath,
     user,
     timeoutMs,
   });
@@ -992,6 +1011,58 @@ function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null
   if (sshPort !== null) args.push("-p", String(sshPort));
   args.push(`${user}@${ip}`);
   return args;
+}
+
+/**
+ * ssh の失敗を段階（接続・認証・タイムアウト等）と詳細
+ * （stderr の要旨1行）に分ける。docker log で原因を追えるよう、
+ * 詳細は改行を潰して長さも制限する。鍵の中身等の秘密情報は
+ * stderr には出ない前提で、ここでも追加しない。
+ */
+export function classifySshFailure(error, stderr, { jumpRoute = null } = {}) {
+  const lines = String(stderr ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const detail = (lines.at(-1) || error?.message || "不明なエラー")
+    .replace(/\s+/g, " ")
+    .slice(0, 200);
+  const text = `${lines.join("\n")}\n${error?.message ?? ""}`;
+  let stage;
+  if (error?.killed || error?.signal || /timed out|timeout/i.test(text)) {
+    stage = "タイムアウト";
+  } else if (/permission denied|authentication failed|too many authentication failures/i.test(text)) {
+    stage = "認証";
+  } else if (/host key verification failed|remote host identification has changed/i.test(text)) {
+    stage = "ホスト鍵確認";
+  } else if (/could not resolve hostname|name or service not known|temporary failure in name resolution/i.test(text)) {
+    stage = "名前解決";
+  } else if (/channel .* open failed|stdio forwarding failed|proxycommand/i.test(text)) {
+    stage = "踏み台経由";
+  } else if (
+    /connection refused|no route to host|network is unreachable|connection reset|connection closed|kex_exchange_identification|banner exchange/i.test(text)
+  ) {
+    stage = "接続";
+  } else if (typeof error?.code === "number" && error.code !== 255) {
+    // ssh 自体の失敗は終了コード255。接続できてリモートコマンドが
+    // 失敗した場合はそのコマンドの終了コードが返る。
+    stage = "コマンド実行";
+  } else {
+    stage = "接続";
+  }
+  if (parseJumpRoute(jumpRoute) && stage !== "踏み台経由") {
+    stage = `踏み台経由・${stage}`;
+  }
+  return { stage, detail };
+}
+
+/** 段階と詳細を付けた SSH 失敗の例外を作る。 */
+function sshFailureError(error, stderr, jumpRoute) {
+  const { stage, detail } = classifySshFailure(error, stderr, { jumpRoute });
+  const failure = new Error(`SSH収集に失敗しました（段階: ${stage}）: ${detail}`);
+  failure.stage = stage;
+  failure.detail = detail;
+  return failure;
 }
 
 /**
@@ -1005,19 +1076,20 @@ function buildSshArgs(ip, { keyPath, knownHostsPath, user = "ouchi", port = null
  * あれば明示 ProxyCommand で多段接続する。不正な形は無視して
  * 直接接続に倒す。
  */
-export function collectViaSsh(ip, { keyPath, knownHostsPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000, exec = execFile, osIcons, enabled = null } = {}) {
-  const args = buildSshArgs(ip, { keyPath, knownHostsPath, user, port, jumpRoute, timeoutMs });
+export function collectViaSsh(ip, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000, exec = execFile, osIcons, enabled = null } = {}) {
+  const args = buildSshArgs(ip, { keyPath, user, port, jumpRoute, timeoutMs });
   args.push(buildRemoteCommand(enabled));
   return new Promise((resolve, reject) => {
     exec("ssh", args, { timeout: timeoutMs + 5000 }, (error, stdout, stderr) => {
       if (error) {
-        const detail = (stderr ?? "").trim().split("\n").pop() || error.message;
-        reject(new Error(`SSH 接続に失敗しました: ${detail}`));
+        reject(sshFailureError(error, stderr, jumpRoute));
         return;
       }
       try {
         resolve(buildSshReport(stdout ?? "", osIcons, enabled));
       } catch (parseError) {
+        parseError.stage = "出力解釈";
+        parseError.detail = parseError.message;
         reject(parseError);
       }
     });
@@ -1126,18 +1198,17 @@ export function parseFileOutput(text, requests) {
  * そのファイルが結果から落ちるだけにする。jumpRoute があれば
  * 情報収集と同じく明示 ProxyCommand で多段接続する。
  */
-export function collectFilesViaSsh(ip, requests, { keyPath, knownHostsPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000, exec = execFile } = {}) {
+export function collectFilesViaSsh(ip, requests, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000, exec = execFile } = {}) {
   const normalized = normalizeFileRequests(requests);
   if (normalized.length === 0) return Promise.resolve([]);
-  const args = buildSshArgs(ip, { keyPath, knownHostsPath, user, port, jumpRoute, timeoutMs });
+  const args = buildSshArgs(ip, { keyPath, user, port, jumpRoute, timeoutMs });
   args.push(buildFileCommand(normalized));
   // base64 は元の約1.4倍。1リクエスト 2MB 分の受け皿を用意する。
   const maxBuffer = Math.max(2 * 1024 * 1024, normalized.length * 2 * 1024 * 1024);
   return new Promise((resolve, reject) => {
     exec("ssh", args, { timeout: timeoutMs + 5000, maxBuffer }, (error, stdout, stderr) => {
       if (error) {
-        const detail = (stderr ?? "").trim().split("\n").pop() || error.message;
-        reject(new Error(`SSH 接続に失敗しました: ${detail}`));
+        reject(sshFailureError(error, stderr, jumpRoute));
         return;
       }
       resolve(parseFileOutput(stdout ?? "", normalized));

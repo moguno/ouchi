@@ -718,7 +718,7 @@ describe("per-project YAML documents", () => {
     expect(documents[0].networks.map((n) => n.name)).toEqual(["LAN-A"]);
     // The second project gets the default ouchi, not the first one's.
     expect(documents[1].project).toBe("実験");
-    expect(documents[1].settings.title).toBe("あなたのホームラボ");
+    expect(documents[1].settings.title).toBe("あなたのラボ");
     expect(documents[1].settings.properties).toEqual({});
     expect(documents[1].networks.map((n) => n.name)).toEqual(["LAN-B"]);
   });

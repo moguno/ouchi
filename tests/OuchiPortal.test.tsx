@@ -191,14 +191,14 @@ const portalData: PortalDataV2 = {
   ],
   settings: {
     domain: "ouchi.local",
-    title: "あなたのホームラボ",
+    title: "あなたのラボ",
   },
 };
 
 const apiData: PortalApiData = {
   version: 2,
   projects: [
-    { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c39a4a", properties: {}, pluginProperties: {}, instructionProperties: {} },
+    { id: 1, name: "デフォルト", title: "あなたのラボ", color: "#c39a4a", properties: {}, pluginProperties: {}, instructionProperties: {} },
   ],
   networks: portalData.networks.map((network, index) => ({
     id: index + 1,
@@ -327,7 +327,7 @@ const apiData: PortalApiData = {
   })),
   settings: {
     domain: "ouchi.local",
-    title: "あなたのホームラボ",
+    title: "あなたのラボ",
   },
 };
 
@@ -385,7 +385,7 @@ it("opens the management tab named by the URL hash", async () => {
     });
     expect(settingsTab).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("タイトル")).toHaveValue(
-      "あなたのホームラボ",
+      "あなたのラボ",
     );
     expect(screen.getByLabelText("ステータスタイムアウト（秒）")).toHaveValue(
       "300",
@@ -2083,7 +2083,7 @@ it("shows services under their device and keeps icon selection on the right", as
 
 it("displays settings.title and saves changes through the API", async () => {
     const user = userEvent.setup();
-    let currentTitle = "あなたのホームラボ";
+    let currentTitle = "あなたのラボ";
     const fetchMock = vi.fn(
       (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
@@ -2111,13 +2111,13 @@ it("displays settings.title and saves changes through the API", async () => {
 
     expect(
       await screen.findByRole("heading", {
-        name: "あなたのホームラボ",
+        name: "あなたのラボ",
       }),
     ).toBeVisible();
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(screen.getByRole("tab", { name: "共通設定" }));
     const input = screen.getByLabelText("タイトル");
-    expect(input).toHaveValue("あなたのホームラボ");
+    expect(input).toHaveValue("あなたのラボ");
     await user.clear(input);
     await user.type(input, "我が家のポータル");
     await user.tab();
@@ -2155,7 +2155,7 @@ it("saves the status timeout from the common settings tab", async () => {
           timeout = JSON.parse(String(init.body)).statusTimeoutSeconds;
           return jsonResponse({
             domain: "ouchi.local",
-            title: "あなたのホームラボ",
+            title: "あなたのラボ",
             properties: {},
             statusTimeoutSeconds: timeout,
           });
@@ -2163,7 +2163,7 @@ it("saves the status timeout from the common settings tab", async () => {
         const snapshot = structuredClone(apiData);
         snapshot.settings = {
           domain: "ouchi.local",
-          title: "あなたのホームラボ",
+          title: "あなたのラボ",
           properties: {},
           statusTimeoutSeconds: timeout,
         };
@@ -2190,7 +2190,7 @@ it("saves the status timeout from the common settings tab", async () => {
           init?.method === "PUT",
       );
       expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-        title: "あなたのホームラボ",
+        title: "あなたのラボ",
         statusTimeoutSeconds: 120,
       });
     });
@@ -2329,7 +2329,7 @@ it("saves the status timeout from the common settings tab", async () => {
       "exportedAt: 2026-11-21T00:00:00.000Z",
       "settings:",
       "  domain: ouchi.local",
-      "  title: あなたのホームラボ",
+      "  title: あなたのラボ",
       "networks: []",
       "devices: []",
       "relations: []",
@@ -3274,7 +3274,7 @@ it("blocks deleting a network with memberships before calling the API", async ()
         {
           id: "1",
           name: "プロジェクト2",
-          title: "あなたのホームラボ",
+          title: "あなたのラボ",
           color: "#79c059",
           properties: {},
         },

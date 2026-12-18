@@ -161,8 +161,12 @@
   border: 1px solid transparent;
 }
 
+/* The hovered cell must clear the "?" badge (z-index 3) on
+   neighbouring cells: the badge competes with this cell, not
+   with the popup inside it, so raising the popup alone would
+   not bring it to the front. Still far below dialogs (1100). */
 .ouchi-ipam-cell:hover {
-  z-index: 2;
+  z-index: 10;
 }
 
 .ouchi-ipam-cell.is-clickable {
@@ -447,33 +451,33 @@
 
 .ouchi-ipam-unknown-badge {
   position: absolute;
-  top: -9px;
-  right: -9px;
+  top: -6px;
+  right: -6px;
   z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 19px;
+  height: 19px;
   border-radius: 50%;
   background: #1a5fb4;
   color: #fff;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 800;
   line-height: 1;
   pointer-events: none;
 }
 
 .ouchi-ipam-legend i.is-unknown-badge {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
   background: #1a5fb4;
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
   font-style: normal;
   font-weight: 800;
-  line-height: 16px;
+  line-height: 17px;
   text-align: center;
   vertical-align: -3px;
 }

@@ -207,7 +207,7 @@ describe("REST API v1", () => {
 
       expect(data.version).toBe(2);
       expect(data.settings.domain).toBe("ouchi.local");
-      expect(data.settings.title).toBe("あなたのホームラボ");
+      expect(data.settings.title).toBe("あなたのラボ");
       expect(data.projects?.map((project) => project.name)).toEqual([
         "デフォルト",
         "サンプル",
@@ -1308,7 +1308,7 @@ describe("REST API v1", () => {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        title: "あなたのホームラボ",
+        title: "あなたのラボ",
         properties: { 運用: "メモ" },
       }),
     });
@@ -1319,7 +1319,7 @@ describe("REST API v1", () => {
     const titleOnly = await app.request("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "あなたのホームラボ" }),
+      body: JSON.stringify({ title: "あなたのラボ" }),
     });
     expect((await json<PortalSettings>(titleOnly)).properties).toEqual({
       運用: "メモ",
@@ -1620,7 +1620,7 @@ describe("REST API v1", () => {
   it("reads and persists settings.title through the API", async () => {
     expect(await json(await app.request("/api/settings"))).toEqual({
       domain: "ouchi.local",
-      title: "あなたのホームラボ",
+      title: "あなたのラボ",
       properties: {},
       pluginProperties: {}, instructionProperties: {},
       statusTimeoutSeconds: 300,
@@ -1686,12 +1686,12 @@ describe("REST API v1", () => {
       await app.request("/api/projects"),
     );
     expect(projects).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
+      { id: 1, name: "デフォルト", title: "あなたのラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
     ]);
 
     const data = await json<PortalApiData>(await app.request("/api/portal"));
     expect(data.projects).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
+      { id: 1, name: "デフォルト", title: "あなたのラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
     ]);
     for (const entity of [
       ...data.networks,
@@ -1720,7 +1720,7 @@ describe("REST API v1", () => {
     expect(project).toEqual({
       id: 2,
       name: "L2実験",
-      title: "あなたのホームラボ",
+      title: "あなたのラボ",
       color: "#59c0b4",
       properties: {},
       pluginProperties: {}, instructionProperties: {},
@@ -2166,7 +2166,7 @@ describe("REST API v1", () => {
       await app.request("/api/portal"),
     );
     expect(legacyData.projects).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのホームラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
+      { id: 1, name: "デフォルト", title: "あなたのラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
       expect.objectContaining({ name: "電源系統" }),
     ]);
     expect(
@@ -3067,7 +3067,7 @@ describe("REST API v1", () => {
     expect(Number.isNaN(Date.parse(document.exportedAt))).toBe(false);
     expect(document.settings).toEqual({
       domain: "ouchi.local",
-      title: "あなたのホームラボ",
+      title: "あなたのラボ",
       color: "#c0a359",
       properties: {},
     });

@@ -82,6 +82,19 @@ test("観測して報告し、状態に時刻と件数を残す", async () => {
   assert.equal(observer.state().lastError, null);
 });
 
+test("基本設定で変えた OpenWrt の IP が次の観測の接続先になる", async () => {
+  let settings = { routerAddress: "192.168.0.1", networkId: 2 };
+  const exec = fakeExec({
+    stdout: `${NOW_S + 3600} aa:bb:cc:dd:ee:01 192.168.0.101 laptop *\n`,
+  });
+  const observer = makeObserver({ getSettings: () => settings, exec });
+  await observer.runOnce();
+  settings = { routerAddress: "192.168.0.254", networkId: 2 };
+  await observer.runOnce();
+  assert.ok(exec.calls[0].args.includes("root@192.168.0.1"));
+  assert.ok(exec.calls[1].args.includes("root@192.168.0.254"));
+});
+
 test("ネットワーク未選択・pluginId 未判明の間は報告しない", async () => {
   const noNetwork = makeObserver({
     getSettings: () => ({ routerAddress: "192.168.0.1", networkId: null }),

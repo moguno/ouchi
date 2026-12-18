@@ -328,8 +328,9 @@ export function buildSshJumpCommand(
  * 2026-12-09: usable whether or not an SSH service exists) —
  * unless the device's SSH switch is off.
  *
- * Admin web: the registered scheme against the same
- * interface, on the registered port or the scheme's default.
+ * Admin web: the registered scheme against the management
+ * interface (the card interface only as the same fallback
+ * SSH uses), on the registered port or the scheme's default.
  * With an admin forward source configured, the URL is built
  * from the forward interface's IP and adminForwardPort
  * instead (adminWebPort is the device-side port and loses);
@@ -376,20 +377,32 @@ export function buildDeviceConnectUrls(
   let sftpCommand: string | null = null;
   const sshOffered = device.sshEnabled !== false;
   const sftpOffered = device.sftpEnabled !== false;
+  // SSH/SFTP and the admin web UI always target the device's
+  // management IP (2026-12-18 user correction), not whichever
+  // interface the card happens to show. The given interface
+  // is only the fallback when no management interface is
+  // designated (or it has no address yet).
+  const management = (context.interfaces ?? []).find(
+    (item) =>
+      item.deviceId === device.id &&
+      item.id === device.managementInterfaceId &&
+      item.ip.trim(),
+  );
+  const connectIface = management ?? iface;
   if (device.jumpDeviceId !== null && device.jumpDeviceId !== undefined) {
     if (sshOffered) {
-      sshCommand = buildSshJumpCommand(device, iface, context, "ssh");
+      sshCommand = buildSshJumpCommand(device, connectIface, context, "ssh");
     }
     if (sftpOffered) {
-      sftpCommand = buildSshJumpCommand(device, iface, context, "sftp");
+      sftpCommand = buildSshJumpCommand(device, connectIface, context, "sftp");
     }
-  } else if (iface?.ip.trim() && (sshOffered || sftpOffered)) {
+  } else if (connectIface?.ip.trim() && (sshOffered || sftpOffered)) {
     for (const service of sshServices) {
       if (sshOffered && !sshUrl) {
-        sshUrl = buildServiceUrl(service, iface);
+        sshUrl = buildServiceUrl(service, connectIface);
       }
       if (sftpOffered && !sftpUrl) {
-        sftpUrl = buildSftpUrl(service, iface);
+        sftpUrl = buildSftpUrl(service, connectIface);
       }
       if ((!sshOffered || sshUrl) && (!sftpOffered || sftpUrl)) {
         break;
@@ -404,10 +417,10 @@ export function buildDeviceConnectUrls(
         sshUsername: device.ssh?.user || undefined,
       };
       if (sshOffered && !sshUrl) {
-        sshUrl = buildServiceUrl(synthesized, iface);
+        sshUrl = buildServiceUrl(synthesized, connectIface);
       }
       if (sftpOffered && !sftpUrl) {
-        sftpUrl = buildSftpUrl(synthesized, iface);
+        sftpUrl = buildSftpUrl(synthesized, connectIface);
       }
     }
   }
@@ -424,11 +437,11 @@ export function buildDeviceConnectUrls(
       if (ip && device.adminForwardPort != null) {
         webUrl = `${device.adminWebScheme}://${ip}:${device.adminForwardPort}/`;
       }
-    } else if (iface?.ip.trim()) {
+    } else if (connectIface?.ip.trim()) {
       const port =
         device.adminWebPort ??
         (device.adminWebScheme === "https" ? 443 : 80);
-      webUrl = `${device.adminWebScheme}://${iface.ip.trim()}:${port}/`;
+      webUrl = `${device.adminWebScheme}://${connectIface.ip.trim()}:${port}/`;
     }
   }
   if (!sshUrl && !sftpUrl && !webUrl && !sshCommand && !sftpCommand) {

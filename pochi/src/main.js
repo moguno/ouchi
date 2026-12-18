@@ -84,7 +84,6 @@ import { createWebServer } from "./web.js";
 import { OuchiClient, parseJumpRoute } from "./ouchi.js";
 import { runDiscovery, DISCOVERY_INTERVAL_SECONDS } from "./discovery.js";
 import { MailSlot, TICK_SECONDS } from "./slot.js";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 function readConfig(env) {
@@ -150,7 +149,6 @@ export function createPochi(config, deps = {}) {
       ? (ip, osIcons, enabled, sshPort, sshUser, jumpRoute) =>
           collectViaSsh(ip, {
             keyPath: keypair.keyPath,
-            knownHostsPath: path.join(config.dataDir, "known_hosts"),
             // 接続ユーザーは毎周期読み直した設定の値を使う
             // （collectInfo が settings.sshUser を渡す）。鍵ペアは
             // ユーザー名が変わっても pochi のものをそのまま使う。
@@ -173,7 +171,6 @@ export function createPochi(config, deps = {}) {
       ? (ip, requests, sshPort, sshUser, jumpRoute) =>
           collectFilesViaSsh(ip, requests, {
             keyPath: keypair.keyPath,
-            knownHostsPath: path.join(config.dataDir, "known_hosts"),
             user: sshUser ?? config.sshUser,
             port: sshPort,
             // 宣言時に保持した踏み台経路。情報収集と同じ経路を通す。
@@ -216,9 +213,61 @@ export function createPochi(config, deps = {}) {
     return currentSettings;
   }
   /**
+   * 公開鍵レポートに載せる監視開始手順（Markdown）。
+   * ユーザー名は設定値 sshUser を反映する（検証済みの
+   * /^[a-z][a-z0-9_-]{0,31}$/ 形式なのでコマンドへそのまま埋め込める）。
+   * 公開鍵そのものはここには入れない（単体ブロックでコピーしてもらう）。
+   */
+  function buildSetupGuide(sshUser) {
+    return [
+      "## 監視を始める手順",
+      "",
+      "### 1. 監視対象デバイスで監視用ユーザーを作成する",
+      "",
+      "対象デバイスに管理者権限でログインし、監視用ユーザーを作ります（既にあれば不要です）。パスワードは設定しません（鍵認証のみで接続します）。",
+      "",
+      "```sh",
+      `sudo useradd -m -s /bin/sh ${sshUser}`,
+      "```",
+      "",
+      "`useradd` が無い環境（Alpine、OpenWrt 等）では `adduser` など、その環境の方法で同名ユーザーを作ってください。",
+      "",
+      "### 2. 公開鍵を authorized_keys へ配置する",
+      "",
+      "上の公開鍵ブロックを「ブロックをコピー」でコピーし、次のコマンドの `<公開鍵>` の場所に貼って実行します。",
+      "",
+      "```sh",
+      `sudo install -d -m 700 -o ${sshUser} -g ${sshUser} /home/${sshUser}/.ssh`,
+      `echo '<公開鍵>' | sudo tee -a /home/${sshUser}/.ssh/authorized_keys >/dev/null`,
+      "```",
+      "",
+      "### 3. 権限を設定する",
+      "",
+      "```sh",
+      `sudo chown ${sshUser}:${sshUser} /home/${sshUser}/.ssh/authorized_keys`,
+      `sudo chmod 700 /home/${sshUser}/.ssh`,
+      `sudo chmod 600 /home/${sshUser}/.ssh/authorized_keys`,
+      `sudo chmod go-w /home/${sshUser}`,
+      "```",
+      "",
+      "あわせて、対象デバイスで SSH サーバ（sshd）が有効で、pochi から届くことを確認してください。SSH のポートが 22 以外の場合は、手順4で ouchi 側にもそのポートを指定します。",
+      "",
+      "### 4. ouchi 側で監視対象として登録する",
+      "",
+      "1. ouchi の管理画面でデバイスを登録する（既に登録済みならそのデバイスを開く）",
+      "2. ネットワークにインターフェースを追加し、IP アドレスを設定する",
+      "3. そのインターフェースをデバイスの「管理インターフェース」に指定する（指定が無いと SSH 収集の対象になりません）",
+      "4. 「監視を有効にする」をオンにする",
+      "5. SSH のポートが 22 以外なら、デバイスの SSH ポートにその番号を指定する",
+      "",
+      "登録後、約1分で pochi の収集周期が回り、ステータス画面に情報が出ます。ping しか通らない場合は、ユーザー名・公開鍵の配置・権限・sshd の状態を確認してください。",
+    ].join("\n");
+  }
+  /**
    * アクション「デバイス監視用のSSH公開鍵を入手」の実行。
-   * 設定の SSH ユーザー名（key-value）と公開鍵（text ブロック
-   * 単体、鍵だけコピー用）をレポートとして投函する。
+   * 設定の SSH ユーザー名（key-value）、公開鍵（text ブロック
+   * 単体、鍵だけコピー用）、監視開始手順（text ブロック）を
+   * レポートとして投函する。
    * 秘密鍵には触らない（keypair.publicKey は .pub の中身）。
    * 失敗は例外として slot へ伝え、notify にしてもらう。
    */
@@ -242,6 +291,7 @@ export function createPochi(config, deps = {}) {
           items: [{ key: "SSHユーザー名", value: settings.sshUser }],
         },
         { type: "text", text: keypair.publicKey },
+        { type: "text", text: buildSetupGuide(settings.sshUser) },
       ],
     });
     log("SSH公開鍵をレポートとして送信しました");
@@ -663,9 +713,26 @@ export function createPochi(config, deps = {}) {
         await reportDevice(target, report);
         await reportSpec(target, specProperties);
         return;
-      } catch {
+      } catch (error) {
         // SSH で情報を入手できない: status は送らない。死活確認は
-        // 到達確認（checkActive）が ping で行う。
+        // 到達確認（checkActive）が ping で行う。原因を docker log
+        // で追えるよう、対象・段階・詳細を1行で残す（成功時は
+        // 従来どおり静かにする。同じ失敗が毎サイクル出るのは許容）。
+        const oneLine = (value) =>
+          String(value ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+        const stage = oneLine(error?.stage) || "収集";
+        const detail =
+          oneLine(error?.detail) ||
+          oneLine(error instanceof Error ? error.message : error) ||
+          "不明なエラー";
+        const port = target.sshPort ? `:${target.sshPort}` : "";
+        const viaJump =
+          parseJumpRoute(target.jumpRoute) && !stage.includes("踏み台経由")
+            ? ", 踏み台経由"
+            : "";
+        logError(
+          `情報取得に失敗しました: ${oneLine(target.deviceName)} (id=${target.deviceId}, ${settings.sshUser}@${target.ip}${port}${viaJump}) 段階=${stage} 詳細=${detail}`,
+        );
       }
     }
   }

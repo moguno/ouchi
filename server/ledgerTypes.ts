@@ -37,7 +37,7 @@ export const V2_LEDGER_FORMAT = "ouchi-ledger/2";
 export const LEGACY_LEDGER_FORMAT = "ouchi-ledger/1";
 
 export const DEFAULT_PROJECT_NAME = "デフォルト";
-export const DEFAULT_PROJECT_TITLE = "あなたのホームラボ";
+export const DEFAULT_PROJECT_TITLE = "あなたのラボ";
 
 export interface LedgerInterface {
   id: number;
