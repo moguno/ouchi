@@ -71,6 +71,11 @@ import {
   type RelationDisplayModes,
 } from "./relationDisplay";
 import { RelationDialog } from "./RelationDialog";
+import {
+  QuickRelationBuilder,
+  type QuickRelationLoadRequest,
+} from "./QuickRelationBuilder";
+import { MapMenuButton } from "./SshConnectMenu";
 
 // Each view has its own hash URL ("#/status", "#/board", …) so a
 // view can be bookmarked or linked; the active project rides along
@@ -540,6 +545,24 @@ export function OuchiPortal({
   const [relationModes, setRelationModes] = useState<RelationDisplayModes>(
     loadRelationDisplayModes,
   );
+  const [relationBuildMode, setRelationBuildMode] = useState(false);
+  const [quickRelationLoad, setQuickRelationLoad] =
+    useState<QuickRelationLoadRequest | null>(null);
+  const [quickRelationPreview, setQuickRelationPreview] =
+    useState<PortalRelation | null>(null);
+  // Build mode draws every relation so lines can be clicked to load.
+  const effectiveRelationModes: RelationDisplayModes | undefined = useMemo(
+    () =>
+      relationBuildMode
+        ? Object.fromEntries(
+            scopedData.relationNames.map((relationName) => [
+              relationName.name,
+              "always" as const,
+            ]),
+          )
+        : relationModes,
+    [relationBuildMode, relationModes, scopedData.relationNames],
+  );
   const cycleRelationMode = (relationName: string) => {
     setRelationModes((previous) => {
       const next = {
@@ -567,7 +590,8 @@ export function OuchiPortal({
     canvas: canvasElement,
     data: scopedData,
     layoutMode: viewMode,
-    relationModes,
+    previewRelation: relationBuildMode ? quickRelationPreview : null,
+    relationModes: effectiveRelationModes,
     selectedDeviceId,
     selectedServiceId,
   });
@@ -613,6 +637,33 @@ export function OuchiPortal({
 
   // IPAM hands over to the 3-pane management screen: devices tab,
   // the interface selected (its device expanded by the pane).
+  // The device hamburger menu's デバイスを編集: management screen,
+  // devices tab, the device selected.
+  function openManageDevice(deviceId: string) {
+    setManageSelection({ kind: "device", id: deviceId });
+    applyView("manage");
+    setManageTab("devices");
+    pushViewHash("manage", activeProject?.id, "devices");
+  }
+
+  // The service hamburger menu's サービスを編集: management screen,
+  // services tab, the service selected.
+  function openManageService(serviceId: string) {
+    setManageSelection({ kind: "service", id: serviceId });
+    applyView("manage");
+    setManageTab("services");
+    pushViewHash("manage", activeProject?.id, "services");
+  }
+
+  // The network hamburger menu's ネットワークを編集: management
+  // screen, networks tab, the network selected.
+  function openManageNetwork(networkId: string) {
+    setManageSelection({ kind: "network", id: networkId });
+    applyView("manage");
+    setManageTab("networks");
+    pushViewHash("manage", activeProject?.id, "networks");
+  }
+
   function openManageInterface(interfaceId: string) {
     setManageSelection({ kind: "interface", id: interfaceId });
     applyView("manage");
@@ -1051,6 +1102,7 @@ export function OuchiPortal({
           <StatusView
             data={scopedData}
             display={displayContext}
+            onEditDevice={openManageDevice}
             status={statusResponse}
           />
         </div>
@@ -1136,6 +1188,7 @@ export function OuchiPortal({
             data={scopedData}
             demoMode={isReadOnly}
             onDemoServiceClick={() => setDemoServiceNoticeOpen(true)}
+            onEditService={canOpenManage ? openManageService : undefined}
           />
         </div>
         </section>
@@ -1288,22 +1341,55 @@ export function OuchiPortal({
               リスト表示
             </button>
           </div>
+          {!isReadOnly && (
+            <MapMenuButton
+              onAddRelation={() => setRelationBuildMode(true)}
+              relationBuildActive={relationBuildMode}
+            />
+          )}
           {isReadOnly && !demoMode && (
             <span className="ouchi-readonly-note">表示専用デモ</span>
           )}
         </div>
       </header>
 
-      <RelationFilterBar
-        modes={relationModes}
-        onCycle={cycleRelationMode}
-        relationNames={scopedData.relationNames}
-      />
+      {!relationBuildMode && (
+        <RelationFilterBar
+          modes={relationModes}
+          onCycle={cycleRelationMode}
+          relationNames={scopedData.relationNames}
+        />
+      )}
+      {relationBuildMode && !isReadOnly && (
+        <QuickRelationBuilder
+          data={scopedData}
+          disabled={demoMode}
+          loadRequest={quickRelationLoad}
+          onClose={() => setRelationBuildMode(false)}
+          onDeleteRequest={(relationId) =>
+            setConfirm({ type: "delete", kind: "relation", id: relationId })
+          }
+          onPreviewChange={setQuickRelationPreview}
+          onSave={handleSaveRelation}
+        />
+      )}
 
       <div className="ouchi-canvas" ref={setCanvasElement}>
         <PortalConnectorLayer
           connectors={relationConnectors}
-          handlers={connectorHandlers}
+          handlers={{
+            ...connectorHandlers,
+            onClick: relationBuildMode
+              ? (connector) => {
+                  if (connector.relationId) {
+                    setQuickRelationLoad({
+                      relationId: connector.relationId,
+                      nonce: Date.now(),
+                    });
+                  }
+                }
+              : undefined,
+          }}
           tooltip={connectorTooltip}
         />
         {loading && !loadedData ? (
@@ -1340,11 +1426,14 @@ export function OuchiPortal({
           <IconBoard
             data={scopedData}
             deviceStatusInfo={statusLevels.byDeviceNetwork}
-            relationModes={relationModes}
+            relationModes={effectiveRelationModes}
             demoMode={isReadOnly}
             allowRemoteIcons={!isReadOnly}
             iconBaseUrl={apiBaseUrl}
             onDemoServiceClick={() => setDemoServiceNoticeOpen(true)}
+            onEditDevice={canOpenManage ? openManageDevice : undefined}
+            onEditNetwork={!isReadOnly ? openManageNetwork : undefined}
+            onEditService={canOpenManage ? openManageService : undefined}
             onSelect={toggleSelection}
             onSelectService={selectService}
             selectedDeviceId={selectedDeviceId}
@@ -1355,9 +1444,10 @@ export function OuchiPortal({
           <ListBoard
             data={scopedData}
             deviceStatusInfo={statusLevels.byDeviceNetwork}
-            relationModes={relationModes}
+            relationModes={effectiveRelationModes}
             demoMode={isReadOnly}
             onDemoServiceClick={() => setDemoServiceNoticeOpen(true)}
+            onEditNetwork={!isReadOnly ? openManageNetwork : undefined}
             onSelect={toggleSelection}
             onSelectService={selectService}
             selectedDeviceId={selectedDeviceId}

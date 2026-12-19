@@ -18,10 +18,18 @@ const app = createApp(database, {
 app.get("/api/*", (context) =>
   context.json({ error: "APIエンドポイントが見つかりません" }, 404),
 );
+// index.html references hashed assets; never let a browser heuristically
+// cache it, or a deploy keeps serving the previous bundle.
+const noCacheIndex = (path: string, context: { header: (name: string, value: string) => void }) => {
+  if (path.endsWith("index.html")) {
+    context.header("Cache-Control", "no-cache");
+  }
+};
 app.use(
   "/*",
   serveStatic({
     root: "./demo-dist",
+    onFound: noCacheIndex,
   }),
 );
 app.get(
@@ -29,6 +37,7 @@ app.get(
   serveStatic({
     path: "./index.html",
     root: "./demo-dist",
+    onFound: noCacheIndex,
   }),
 );
 

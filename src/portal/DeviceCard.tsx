@@ -153,6 +153,7 @@ function ServiceTile({
   onDemoClick,
   selected,
   onSelect,
+  onEditService,
   statusInfo,
 }: {
   service: PortalService;
@@ -163,6 +164,7 @@ function ServiceTile({
   onDemoClick: () => void;
   selected: boolean;
   onSelect: (serviceId: string) => void;
+  onEditService?: (serviceId: string) => void;
   statusInfo?: StatusBubbleInfo | null;
 }) {
   const href = service.url ?? "";
@@ -251,6 +253,10 @@ function ServiceTile({
       {iconTarget}
       <PluginActionMenuButton
         label={`${name}のメニュー`}
+        menuAlign="right"
+        onEdit={
+          onEditService ? () => onEditService(service.id) : undefined
+        }
         target={{ type: "service", serviceId: Number(service.id) }}
         triggerVariant="hamburger"
       />
@@ -276,6 +282,8 @@ export function DeviceCard({
   sameDevice,
   selectedDeviceId,
   onSelect,
+  onEditDevice,
+  onEditService,
   selectedServiceId,
   onSelectService,
   demoMode,
@@ -294,6 +302,8 @@ export function DeviceCard({
   sameDevice: boolean;
   selectedDeviceId?: string;
   onSelect: (deviceId: string) => void;
+  onEditDevice?: (deviceId: string) => void;
+  onEditService?: (serviceId: string) => void;
   selectedServiceId?: string;
   onSelectService: (serviceId: string) => void;
   demoMode: boolean;
@@ -349,12 +359,6 @@ export function DeviceCard({
     >
       <StatusBubble info={statusInfo} />
       <header className="ouchi-node-header">
-        {connect && (
-          <DeviceConnectButton
-            deviceName={displayName}
-            targets={connect}
-          />
-        )}
         <button
           aria-label={`${displayName}を${selected ? "選択解除" : "選択"}`}
           aria-pressed={selected}
@@ -374,6 +378,16 @@ export function DeviceCard({
             {` / ${iface.name}`}
           </span>
         </button>
+        {connect && (
+          <DeviceConnectButton
+            deviceName={displayName}
+            menuAlign="right"
+            onEdit={
+              onEditDevice ? () => onEditDevice(device.id) : undefined
+            }
+            targets={connect}
+          />
+        )}
       </header>
 
       {services.length === 0 ? (
@@ -389,6 +403,7 @@ export function DeviceCard({
               iconBaseUrl={iconBaseUrl}
               allowRemoteIcons={allowRemoteIcons}
               onDemoClick={onDemoServiceClick}
+              onEditService={onEditService}
               onSelect={onSelectService}
               selected={service.id === selectedServiceId}
               statusInfo={serviceStatusInfo?.get(service.id)}

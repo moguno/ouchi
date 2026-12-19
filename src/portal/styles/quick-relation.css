@@ -1,0 +1,176 @@
+/* The map header hamburger (2026-12-19): a round button at the
+   header's right end, purple while relation editing is on. */
+.ouchi-map-menu-trigger {
+  display: inline-flex;
+  /* Matches the title's line height so the map header height equals
+     the other views' at every viewport width. */
+  width: calc(clamp(24px, 2.3vw, 31px) * 1.15);
+  height: calc(clamp(24px, 2.3vw, 31px) * 1.15);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid #d6dde4;
+  border-radius: 50%;
+  background: #f8fafb;
+  color: #4d5964;
+  cursor: pointer;
+}
+
+.ouchi-map-menu-trigger:hover {
+  background: #eef4fb;
+}
+
+.ouchi-map-menu-trigger.is-active {
+  border-color: #6259d8;
+  background: #6259d8;
+  color: #fff;
+}
+
+.ouchi-portal-main {
+  position: relative;
+}
+
+.ouchi-quick-relation {
+  position: fixed;
+  /* Below the map header menu, so the open menu does not
+     cover this window's ✕. */
+  top: 218px;
+  right: 48px;
+  z-index: 60;
+  display: grid;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  gap: 10px;
+  padding: 14px 16px 16px;
+  border: 1px solid #e2e6ee;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 18px 44px rgba(38, 42, 92, 0.18);
+}
+
+.ouchi-quick-relation-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: move;
+  font-size: 14px;
+  touch-action: none;
+  user-select: none;
+}
+
+.ouchi-quick-relation-head strong {
+  margin-right: auto;
+}
+
+.ouchi-quick-relation-grip {
+  color: #aab4c0;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.ouchi-quick-relation-close {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #4d5964;
+  cursor: pointer;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.ouchi-quick-relation-close:hover {
+  background: #eef4fb;
+}
+
+.ouchi-quick-relation-row {
+  display: grid;
+  grid-template-columns: 72px 36px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.ouchi-quick-relation-label {
+  color: #5b6672;
+  font-size: 13px;
+  text-align: right;
+}
+
+.ouchi-quick-relation-row select,
+.ouchi-quick-relation-row input {
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid #d6dde4;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 13px;
+}
+
+.ouchi-quick-relation-pick {
+  width: 36px;
+  height: 38px;
+  border: 1px solid #d6dde4;
+  border-radius: 10px;
+  background: #f8fafb;
+  color: #4d5964;
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.ouchi-quick-relation-pick.is-active {
+  border-color: #6259d8;
+  background: #6259d8;
+  color: #fff;
+}
+
+.ouchi-quick-relation-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.ouchi-quick-relation-reset {
+  margin-left: auto;
+}
+
+.ouchi-quick-relation-actions button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.ouchi-quick-relation-ifaces {
+  position: fixed;
+  z-index: 70;
+  display: grid;
+  min-width: 200px;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid #e2e6ee;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 14px 36px rgba(38, 42, 92, 0.2);
+  font-size: 13px;
+  transform: translate(-50%, 12px);
+}
+
+.ouchi-quick-relation-ifaces button {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+}
+
+.ouchi-quick-relation-ifaces button:hover {
+  background: #eef0fb;
+}

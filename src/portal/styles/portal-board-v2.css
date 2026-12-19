@@ -275,6 +275,32 @@
   box-shadow: 0 5px 12px rgba(34, 47, 60, 0.08);
 }
 
+/* The map tile's hamburger sits at the top-right corner
+   (2026-12-19), like the device and status cards; the shared
+   trigger rule keeps the launcher's tiles top-left. It also
+   shrinks to 17px with a 10px glyph, matching those cards,
+   so it stops covering the tile icon; the invisible ::after
+   keeps the pressable area at roughly the old footprint. */
+.ouchi-service-tile > .ouchi-plugin-action-trigger--hamburger {
+  top: 3px;
+  right: 3px;
+  left: auto;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+}
+
+.ouchi-service-tile > .ouchi-plugin-action-trigger--hamburger::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.ouchi-service-tile > .ouchi-plugin-action-trigger--hamburger svg {
+  width: 10px;
+  height: 10px;
+}
+
 /* Status bubble: warning is yellow, err and above is red (both
    colour-only), a timeout is purple with "?" — state unknown. */
 .ouchi-status-bubble {

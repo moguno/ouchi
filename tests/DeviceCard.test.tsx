@@ -63,13 +63,13 @@ describe("DeviceCard service tiles", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.click(trigger);
     expect(
-      screen.getByRole("menuitem", { name: "SSH" }).getAttribute("href"),
+      screen.getByRole("menuitem", { name: "SSHで接続" }).getAttribute("href"),
     ).toBe("ssh://root@192.168.0.19:22");
     expect(
-      screen.getByRole("menuitem", { name: "SFTP" }).getAttribute("href"),
+      screen.getByRole("menuitem", { name: "SFTPで接続" }).getAttribute("href"),
     ).toBe("sftp://root@192.168.0.19:22");
     // Picking an item closes the menu.
-    fireEvent.click(screen.getByRole("menuitem", { name: "SSH" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "SSHで接続" }));
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
@@ -130,8 +130,60 @@ describe("DeviceCard connect button", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "門番のメニュー" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "SSH" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "SSHで接続" }));
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("デバイスを編集 in the menu hands the device id to onEditDevice", () => {
+    const onEditDevice = vi.fn();
+    render(
+      <DeviceCard
+        allowRemoteIcons
+        demoMode={false}
+        device={device}
+        iconBaseUrl=""
+        iface={iface}
+        onDemoServiceClick={() => undefined}
+        onEditDevice={onEditDevice}
+        onSelect={() => undefined}
+        onSelectService={() => undefined}
+        sameDevice={false}
+        services={[sshService]}
+        visual={{ mode: "neutral" }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "門番のメニュー" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "デバイスを編集" }));
+    expect(onEditDevice).toHaveBeenCalledWith(device.id);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("DeviceCard service menu", () => {
+  it("サービスを編集 in the service hamburger hands the service id to onEditService", () => {
+    const onEditService = vi.fn();
+    render(
+      <DeviceCard
+        allowRemoteIcons
+        demoMode={false}
+        device={device}
+        iconBaseUrl=""
+        iface={iface}
+        onDemoServiceClick={() => undefined}
+        onEditService={onEditService}
+        onSelect={() => undefined}
+        onSelectService={() => undefined}
+        sameDevice={false}
+        services={[sshService]}
+        visual={{ mode: "neutral" }}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "SSH接続のメニュー" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "サービスを編集" }));
+    expect(onEditService).toHaveBeenCalledWith(sshService.id);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
 

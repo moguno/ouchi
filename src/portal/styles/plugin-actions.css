@@ -18,6 +18,20 @@
   flex-direction: column;
 }
 
+/* Section heading in the service hamburger menu: 編集 sits at
+   the top with no heading, plugin actions are grouped under
+   プラグイン (then by plugin name, 2026-12-19). */
+.ouchi-plugin-action-section-heading {
+  border-top: 1px solid #eef1f4;
+  margin-top: 4px;
+  padding: 7px 10px 3px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #7a8794;
+  white-space: nowrap;
+}
+
 .ouchi-plugin-action-heading {
   padding: 7px 10px 3px;
   font-size: 11px;
@@ -55,7 +69,8 @@
 }
 
 /* The service tile's menu trigger: a small hamburger pinned to
-   the tile's top-left corner, clear of the centered icon. */
+   a tile corner, clear of the centered icon (top-left here;
+   the map tile overrides it to top-right in portal-board-v2). */
 .ouchi-plugin-action-trigger--hamburger {
   position: absolute;
   top: 4px;

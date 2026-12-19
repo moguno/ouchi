@@ -340,13 +340,13 @@ describe("StatusView", () => {
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Beelinkのメニュー" }));
     expect(
-      screen.getByRole("menuitem", { name: "SSH" }).getAttribute("href"),
+      screen.getByRole("menuitem", { name: "SSHで接続" }).getAttribute("href"),
     ).toBe("ssh://192.168.0.12:22");
     expect(
-      screen.getByRole("menuitem", { name: "SFTP" }).getAttribute("href"),
+      screen.getByRole("menuitem", { name: "SFTPで接続" }).getAttribute("href"),
     ).toBe("sftp://192.168.0.12:22");
     expect(
-      screen.getByRole("menuitem", { name: "管理画面" }).getAttribute("href"),
+      screen.getByRole("menuitem", { name: "管理画面を開く" }).getAttribute("href"),
     ).toBe("https://192.168.0.12:8443/");
   });
 
@@ -379,8 +379,8 @@ describe("StatusView", () => {
     render(<StatusView data={jumped} status={status} />);
     fireEvent.click(screen.getByRole("button", { name: "Beelinkのメニュー" }));
     // No direct SSH/SFTP URL items; commands copy instead.
-    expect(screen.queryByRole("menuitem", { name: "SSH" })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: "SFTP" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "SSHで接続" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "SFTPで接続" })).toBeNull();
     const sshItem = screen.getByRole("menuitem", {
       name: "SSHコマンドをコピー",
     });
@@ -393,7 +393,7 @@ describe("StatusView", () => {
         .getAttribute("title"),
     ).toBe("sftp -J admin@192.168.0.19:2222 moguno@192.168.0.12");
     expect(
-      screen.getByRole("menuitem", { name: "管理画面" }).getAttribute("href"),
+      screen.getByRole("menuitem", { name: "管理画面を開く" }).getAttribute("href"),
     ).toBe("https://192.168.0.19:18443/");
     fireEvent.click(sshItem);
     expect(writeText).toHaveBeenCalledWith(
@@ -407,7 +407,7 @@ describe("StatusView", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "NanoPi-R2Sのメニュー" }),
     );
-    fireEvent.click(screen.getByRole("menuitem", { name: "SSH" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "SSHで接続" }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

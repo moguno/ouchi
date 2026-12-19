@@ -19,6 +19,7 @@ import {
 import type {
   PortalDataV2,
   PortalLineEndpointShape,
+  PortalRelation,
 } from "./types";
 import { relationTooltip } from "./portalPresentation";
 import { displayRelationLabel } from "./relationLabels";
@@ -29,6 +30,7 @@ import {
 
 export interface RelationConnector {
   id: string;
+  relationId?: string;
   kind: "same-device" | "relation";
   color: string;
   tooltip: string;
@@ -38,6 +40,12 @@ export interface RelationConnector {
   /** Drawn because one of its endpoints is the selected device:
    * its endpoint labels stay visible while the selection lasts. */
   selected?: boolean;
+  /** The quick-relation builder's unsaved draft, drawn blinking in
+   * the relation's color on top of the saved lines. */
+  preview?: boolean;
+  /** Relation name shown at the preview line's midpoint, following
+   * the builder's 関係 selection as it changes. */
+  nameLabel?: string;
   startLabel?: string;
   endLabel?: string;
   startShape?: PortalLineEndpointShape;
@@ -68,12 +76,14 @@ interface PortalConnectorHandlers {
     event: PointerEvent<SVGGElement>,
     connector: RelationConnector,
   ) => void;
+  onClick?: (connector: RelationConnector) => void;
 }
 
 export function usePortalConnectors({
   canvas,
   data,
   layoutMode,
+  previewRelation,
   relationModes,
   selectedDeviceId,
   selectedServiceId,
@@ -81,6 +91,7 @@ export function usePortalConnectors({
   canvas: HTMLDivElement | null;
   data: PortalDataV2;
   layoutMode: string;
+  previewRelation?: PortalRelation | null;
   relationModes?: RelationDisplayModes;
   selectedDeviceId?: string;
   selectedServiceId?: string;
@@ -179,11 +190,14 @@ export function usePortalConnectors({
       const directConnectors: RelationConnector[] = [];
       type ConnectorMeta = Pick<
         RelationConnector,
+        | "relationId"
         | "kind"
         | "color"
         | "tooltip"
         | "always"
         | "selected"
+        | "preview"
+        | "nameLabel"
         | "startLabel"
         | "endLabel"
         | "startShape"
@@ -202,8 +216,9 @@ export function usePortalConnectors({
         from: ResolvedEndpoint,
         to: ResolvedEndpoint,
         meta: ConnectorMeta,
+        forceDirect = false,
       ) => {
-        if (from.kind === "card" && to.kind === "card") {
+        if (!forceDirect && from.kind === "card" && to.kind === "card") {
           links.push({ id, from: from.node, to: to.node });
           metadata.set(id, meta);
           return;
@@ -307,6 +322,7 @@ export function usePortalConnectors({
             const id = `${relation.id}-${selectedIndex}-${relatedIndex}`;
             addLink(id, selectedEndpoint, relatedEndpoint, {
               kind: "relation",
+              relationId: relation.id,
               color: relation.color,
               tooltip: relationTooltip(relation),
               always:
@@ -366,6 +382,7 @@ export function usePortalConnectors({
               const id = `service-${relation.id}-${selectedIndex}-${relatedIndex}`;
               addLink(id, selectedEndpoint, relatedEndpoint, {
                 kind: "relation",
+                relationId: relation.id,
                 color: relation.color,
                 tooltip: relationTooltip(relation),
                 always:
@@ -432,6 +449,7 @@ export function usePortalConnectors({
             const id = `always-${relation.id}-${fromIndex}-${toIndex}`;
             addLink(id, fromEndpoint, toEndpoint, {
               kind: "relation",
+              relationId: relation.id,
               color: relation.color,
               tooltip: relationTooltip(relation),
               always: true,
@@ -440,6 +458,42 @@ export function usePortalConnectors({
               startShape: relation.lineStart,
               endShape: relation.lineEnd,
             });
+          });
+        });
+      }
+      // The builder's unsaved draft is drawn last (on top), as a
+      // straight blinking line so it neither shifts the routed
+      // lines' endpoint slots nor intercepts their clicks.
+      if (previewRelation) {
+        const fromTargets = endpointsFor(
+          previewRelation.fromDeviceId,
+          previewRelation.fromInterfaceId,
+          previewRelation.fromServiceId,
+        );
+        const toTargets = endpointsFor(
+          previewRelation.toDeviceId,
+          previewRelation.toInterfaceId,
+          previewRelation.toServiceId,
+        );
+        fromTargets.forEach((fromEndpoint, fromIndex) => {
+          toTargets.forEach((toEndpoint, toIndex) => {
+            addLink(
+              `preview-${fromIndex}-${toIndex}`,
+              fromEndpoint,
+              toEndpoint,
+              {
+                kind: "relation",
+                color: previewRelation.color,
+                tooltip: previewRelation.relationName,
+                preview: true,
+                nameLabel: previewRelation.relationName,
+                startLabel: displayRelationLabel(previewRelation.fromLabel),
+                endLabel: displayRelationLabel(previewRelation.toLabel),
+                startShape: previewRelation.lineStart,
+                endShape: previewRelation.lineEnd,
+              },
+              true,
+            );
           });
         });
       }
@@ -476,6 +530,7 @@ export function usePortalConnectors({
     canvas,
     data,
     layoutMode,
+    previewRelation,
     relationModes,
     selectedDeviceId,
     selectedServiceId,
@@ -577,11 +632,14 @@ export function PortalConnectorLayer({
     : undefined;
   // Endpoint labels show for the hovered connector, and stay visible
   // for connectors touching the selected device and for connectors
-  // whose relation name is in "always" display mode.
+  // whose relation name is in "always" display mode. The preview
+  // connector always shows its labels so label edits in the builder
+  // are visible on the map as they are typed.
   const labelConnectors = connectors.filter(
     (connector) =>
       connector.kind === "relation" &&
-      (connector.always ||
+      (connector.preview ||
+        connector.always ||
         connector.selected ||
         connector.id === activeConnector?.id),
   );
@@ -594,6 +652,7 @@ export function PortalConnectorLayer({
         x: connector.startX,
         y: connector.startY,
         color: connector.color,
+        preview: connector.preview,
       },
       {
         key: `${connector.id}-end`,
@@ -602,6 +661,7 @@ export function PortalConnectorLayer({
         x: connector.endX,
         y: connector.endY,
         color: connector.color,
+        preview: connector.preview,
       },
     ].filter((endpoint) => endpoint.label),
   );
@@ -621,7 +681,7 @@ export function PortalConnectorLayer({
             const uy = dy / length;
             return (
             <g
-              className={`ouchi-relation-connector ouchi-relation-connector--${connector.kind}`}
+              className={`ouchi-relation-connector ouchi-relation-connector--${connector.kind}${connector.preview ? " is-preview" : ""}`}
               key={connector.id}
               onPointerEnter={(event) =>
                 handlers.onPointerEnter(event, connector)
@@ -629,6 +689,11 @@ export function PortalConnectorLayer({
               onPointerLeave={handlers.onPointerLeave}
               onPointerMove={(event) =>
                 handlers.onPointerMove(event, connector)
+              }
+              onClick={
+                handlers.onClick
+                  ? () => handlers.onClick?.(connector)
+                  : undefined
               }
               style={
                 {
@@ -677,7 +742,7 @@ export function PortalConnectorLayer({
       )}
       {endpointLabels.map((endpoint) => (
         <div
-          className={`ouchi-relation-endpoint-label ouchi-relation-endpoint-label--${endpoint.side}`}
+          className={`ouchi-relation-endpoint-label ouchi-relation-endpoint-label--${endpoint.side}${endpoint.preview ? " is-preview" : ""}`}
           key={endpoint.key}
           style={
             {
@@ -690,6 +755,23 @@ export function PortalConnectorLayer({
           {endpoint.label}
         </div>
       ))}
+      {connectors
+        .filter((connector) => connector.preview && connector.nameLabel)
+        .map((connector) => (
+          <div
+            className="ouchi-relation-endpoint-label ouchi-relation-preview-name is-preview"
+            key={`${connector.id}-name`}
+            style={
+              {
+                left: (connector.startX + connector.endX) / 2,
+                top: (connector.startY + connector.endY) / 2,
+                "--ouchi-relation-color": connector.color,
+              } as CSSProperties
+            }
+          >
+            {connector.nameLabel}
+          </div>
+        ))}
     </>
   );
 }

@@ -87,7 +87,10 @@ button.ouchi-home-mark {
 }
 
 .ouchi-segmented button {
-  min-height: 38px;
+  /* Match the title's line height (clamp font-size x 1.15) minus the
+     container border, so the map header stays the same height as the
+     other views' title-only headers at every viewport width. */
+  min-height: calc(clamp(24px, 2.3vw, 31px) * 1.15 - 2px);
   border-radius: 999px;
 }
 

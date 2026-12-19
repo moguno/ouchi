@@ -7,7 +7,7 @@ import {
 } from "./PluginActionMenu";
 import type { PortalProject } from "./types";
 
-export type PortalNavView = "board" | "launcher" | "memo" | "status" | "reports" | "ipam" | "manage";
+export type PortalNavView = "board" | "launcher" | "status" | "reports" | "ipam" | "memo" | "manage";
 
 const NAV_ITEMS: Array<{
   view: PortalNavView;
@@ -16,10 +16,10 @@ const NAV_ITEMS: Array<{
 }> = [
   { view: "board", label: "地図", Icon: MapIcon },
   { view: "launcher", label: "ランチャー", Icon: LauncherIcon },
-  { view: "memo", label: "メモ", Icon: MemoIcon },
   { view: "status", label: "ステータス", Icon: StatusIcon },
   { view: "reports", label: "レポート", Icon: ReportIcon },
   { view: "ipam", label: "IPアドレス管理", Icon: IpamIcon },
+  { view: "memo", label: "メモ", Icon: MemoIcon },
   { view: "manage", label: "管理", Icon: SettingsIcon },
 ];
 

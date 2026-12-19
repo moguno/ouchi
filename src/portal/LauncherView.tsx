@@ -14,6 +14,8 @@ interface LauncherViewProps {
   demoMode?: boolean;
   onDemoServiceClick?: () => void;
   allowRemoteIcons?: boolean;
+  /** Open the service in the management screen (menu's サービスを編集). */
+  onEditService?: (serviceId: string) => void;
 }
 
 interface LauncherGroup {
@@ -36,6 +38,7 @@ export function LauncherView({
   demoMode = false,
   onDemoServiceClick,
   allowRemoteIcons = true,
+  onEditService,
 }: LauncherViewProps) {
   const groups = useMemo<LauncherGroup[]>(() => {
     const ifaceById = new Map(
@@ -212,11 +215,17 @@ export function LauncherView({
                     >
                       {tileNode}
                       <PluginActionMenuButton
-                        label={`${name}へのプラグインアクション`}
+                        label={`${name}のメニュー`}
+                        onEdit={
+                          onEditService
+                            ? () => onEditService(service.id)
+                            : undefined
+                        }
                         target={{
                           type: "service",
                           serviceId: Number(service.id),
                         }}
+                        triggerVariant="hamburger"
                       />
                     </span>
                   );

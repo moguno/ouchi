@@ -13,12 +13,20 @@ interface SshConnectMenuButtonProps {
    * device registers one (device connect button only; service
    * tiles never pass it). */
   webUrl?: string | null;
+  /** The menu's top plain item: opens the management screen
+   * with this device/network selected, or (map header menu)
+   * the quick relation builder. Picking it closes the menu. */
+  onEdit?: () => void;
+  /** Label of the edit item (device menu by default; the
+   * network menu passes ネットワークを編集, the map header
+   * menu 関係を追加). */
+  editLabel?: string;
   /** Class for the trigger button (the host's tile/icon styling). */
   triggerClassName: string;
   /** Accessible name for the trigger; omit when the content names it. */
   triggerLabel?: string;
-  /** Where the menu's left edge anchors: the trigger's center or left. */
-  menuAlign?: "center" | "left";
+  /** Where the menu anchors: the trigger's center, left, or right edge. */
+  menuAlign?: "center" | "left" | "right";
   children: ReactNode;
 }
 
@@ -40,6 +48,8 @@ export function SshConnectMenuButton({
   sshCommand,
   sftpCommand,
   webUrl,
+  onEdit,
+  editLabel = "デバイスを編集",
   triggerClassName,
   triggerLabel,
   menuAlign = "center",
@@ -98,7 +108,9 @@ export function SshConnectMenuButton({
               left:
                 menuAlign === "left"
                   ? rect.left
-                  : rect.left + rect.width / 2,
+                  : menuAlign === "right"
+                    ? rect.right
+                    : rect.left + rect.width / 2,
             });
           }
           setOpen((value) => !value);
@@ -124,9 +136,29 @@ export function SshConnectMenuButton({
               top: position.top,
               left: position.left,
               transform:
-                menuAlign === "center" ? "translateX(-50%)" : undefined,
+                menuAlign === "center"
+                  ? "translateX(-50%)"
+                  : menuAlign === "right"
+                    ? "translateX(-100%)"
+                    : undefined,
             }}
           >
+            {onEdit && (
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  onEdit();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                {editLabel}
+              </button>
+            )}
+            {onEdit &&
+              (sshUrl || sshCommand || sftpUrl || sftpCommand || webUrl) && (
+                <div className="ouchi-connect-menu-heading">保守</div>
+              )}
             {sshUrl && (
               <a
                 href={sshUrl}
@@ -135,7 +167,7 @@ export function SshConnectMenuButton({
                 role="menuitem"
                 target="_blank"
               >
-                SSH
+                SSHで接続
               </a>
             )}
             {sshCommand && (
@@ -161,7 +193,7 @@ export function SshConnectMenuButton({
                 role="menuitem"
                 target="_blank"
               >
-                SFTP
+                SFTPで接続
               </a>
             )}
             {sftpCommand && (
@@ -187,7 +219,7 @@ export function SshConnectMenuButton({
                 role="menuitem"
                 target="_blank"
               >
-                管理画面
+                管理画面を開く
               </a>
             )}
           </div>,
@@ -198,18 +230,25 @@ export function SshConnectMenuButton({
 }
 
 /**
- * The small menu button at a device title's top-left (status
- * cards, the status detail popup, map cards, 2026-12-09): the
- * SSH/SFTP chooser above with a compact trigger, its menu
- * anchored to the button's left edge. The trigger carries a
- * hamburger icon, not a terminal glyph: the menu it opens is a
- * general one (SSH/SFTP/admin UI, and plugin actions where a
- * host merges them in), not an SSH-only affordance (2026-12-10).
+ * The small menu button beside a device title (status cards,
+ * the status detail popup, map cards, 2026-12-09): the
+ * SSH/SFTP chooser above with a compact trigger. Hosts that
+ * place it at a card's top-right (map and status cards,
+ * 2026-12-19) pass menuAlign="right" so the menu opens
+ * leftwards from the trigger's right edge instead of running
+ * off the card. The trigger carries a hamburger icon, not a
+ * terminal glyph: the menu it opens is a general one
+ * (SSH/SFTP/admin UI, and plugin actions where a host merges
+ * them in), not an SSH-only affordance (2026-12-10).
  */
 export function DeviceConnectButton({
   targets,
   deviceName,
+  onEdit,
+  menuAlign = "left",
 }: {
+  onEdit?: () => void;
+  menuAlign?: "left" | "right";
   targets: {
     sshUrl: string | null;
     sftpUrl: string | null;
@@ -221,30 +260,91 @@ export function DeviceConnectButton({
 }) {
   return (
     <SshConnectMenuButton
-      menuAlign="left"
+      menuAlign={menuAlign}
       sftpCommand={targets.sftpCommand}
       sftpUrl={targets.sftpUrl}
       sshCommand={targets.sshCommand}
       sshUrl={targets.sshUrl}
       triggerClassName="ouchi-connect-trigger"
       triggerLabel={`${deviceName}のメニュー`}
+      onEdit={onEdit}
       webUrl={targets.webUrl}
     >
-      <svg
-        aria-hidden="true"
-        fill="none"
-        height="14"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth="2.2"
-        viewBox="0 0 24 24"
-        width="14"
-      >
-        <path d="M4 7h16" />
-        <path d="M4 12h16" />
-        <path d="M4 17h16" />
-      </svg>
+      <HamburgerIcon />
+    </SshConnectMenuButton>
+  );
+}
+
+function HamburgerIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      fill="none"
+      height={size}
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="2.2"
+      viewBox="0 0 24 24"
+      width={size}
+    >
+      <path d="M4 7h16" />
+      <path d="M4 12h16" />
+      <path d="M4 17h16" />
+    </svg>
+  );
+}
+
+/**
+ * The hamburger menu on a map network frame (2026-12-19):
+ * ネットワークを編集 only, mirroring the device/service menus.
+ * It sits at the frame header's right end, so its menu opens
+ * leftwards from the trigger's right edge. Rendered only when
+ * the caller passes onEdit (not in demo / read-only mode).
+ */
+export function NetworkMenuButton({
+  networkName,
+  onEdit,
+}: {
+  networkName: string;
+  onEdit: () => void;
+}) {
+  return (
+    <SshConnectMenuButton
+      editLabel="ネットワークを編集"
+      menuAlign="right"
+      onEdit={onEdit}
+      triggerClassName="ouchi-connect-trigger"
+      triggerLabel={`${networkName}のメニュー`}
+    >
+      <HamburgerIcon />
+    </SshConnectMenuButton>
+  );
+}
+
+/**
+ * The hamburger menu at the map header's right end (2026-12-19):
+ * 関係を追加 is a plain menu item that opens the quick relation
+ * builder (build mode on; the window's ✕ returns to viewing).
+ * The trigger itself turns purple while build mode is on,
+ * keeping the mode visible with the menu closed.
+ */
+export function MapMenuButton({
+  relationBuildActive,
+  onAddRelation,
+}: {
+  relationBuildActive: boolean;
+  onAddRelation: () => void;
+}) {
+  return (
+    <SshConnectMenuButton
+      editLabel="関係を追加"
+      menuAlign="right"
+      onEdit={onAddRelation}
+      triggerClassName={`ouchi-map-menu-trigger${relationBuildActive ? " is-active" : ""}`}
+      triggerLabel="地図のメニュー"
+    >
+      <HamburgerIcon size={20} />
     </SshConnectMenuButton>
   );
 }

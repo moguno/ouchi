@@ -710,7 +710,7 @@ it("keeps demo editing disabled but allows export", async () => {
       />,
     );
     const configuredTile = await screen.findByRole("button", {
-      name: /ホームダッシュボード/,
+      name: /ホームダッシュボードを開く/,
     });
     expect(configuredTile).not.toHaveAttribute("href");
 
@@ -2079,6 +2079,25 @@ it("shows services under their device and keeps icon selection on the right", as
     expect(manageStyles).toMatch(/\.ouchi-manage-dialog::backdrop/);
     expect(manageStyles).not.toMatch(/linear-gradient|radial-gradient/);
     expect(manageStyles).not.toMatch(/box-shadow/);
+  });
+
+  it("unifies the map header bar with the other views", () => {
+    expect(portalStyles).toMatch(
+      /\.ouchi-portal-header \{[^}]*padding: 10px 16px;[^}]*border-bottom: 1px solid #ccc;/,
+    );
+    // Header actions must track the title's fluid line height, or the
+    // map header grows taller than the other views' at narrower widths
+    // (their titles shrink with the viewport, fixed buttons do not).
+    expect(portalStyles).toMatch(
+      /\.ouchi-segmented button \{\s*(?:\/\*[\s\S]*?\*\/\s*)?min-height: calc\(clamp\(24px, 2\.3vw, 31px\) \* 1\.15 - 2px\);/,
+    );
+    const quickRelationStyles = readFileSync(
+      resolve(process.cwd(), "src/portal/styles/quick-relation.css"),
+      "utf8",
+    );
+    expect(quickRelationStyles).toMatch(
+      /\.ouchi-map-menu-trigger \{[^}]*width: calc\(clamp\(24px, 2\.3vw, 31px\) \* 1\.15\);\s*height: calc\(clamp\(24px, 2\.3vw, 31px\) \* 1\.15\);/,
+    );
   });
 
 it("displays settings.title and saves changes through the API", async () => {

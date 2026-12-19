@@ -14,6 +14,16 @@
   margin-bottom: 16px;
 }
 
+/* Network frame heading: the network label with its CIDR and
+   counts beside it on the left; the hamburger menu (when
+   editable) sits at the header's right end. */
+.ouchi-network-heading {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
 .ouchi-network-label {
   display: inline-flex;
   min-width: 0;

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local API
-  version: 2.0.0-rc10
+  version: 2.0.0-rc11
   description: |
     ouchi.local（自宅サーバ用アプライアンス配布物）の REST API の正となる定義。
     台帳（ネットワーク／デバイス／インターフェース／サービス／関係）の CRUD、

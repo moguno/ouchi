@@ -37,6 +37,41 @@
   opacity: 1;
 }
 
+/* The quick-relation builder's unsaved draft: blinking in the
+   relation's own color, and never in the way of map clicks. */
+.ouchi-relation-connector.is-preview {
+  pointer-events: none;
+  animation: ouchi-relation-preview-blink 900ms ease-in-out infinite
+    alternate;
+}
+
+.ouchi-relation-connector.is-preview .ouchi-relation-visible {
+  stroke-width: 3.5;
+  opacity: 1;
+  animation: none;
+}
+
+.ouchi-relation-connector.is-preview .ouchi-relation-hit-area {
+  pointer-events: none;
+}
+
+@keyframes ouchi-relation-preview-blink {
+  from {
+    opacity: 0.2;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ouchi-relation-connector.is-preview,
+  .ouchi-relation-endpoint-label.is-preview {
+    animation: none;
+    opacity: 0.9;
+  }
+}
+
 .ouchi-relation-connector circle,
 .ouchi-relation-connector .ouchi-relation-endpoint {
   fill: var(--ouchi-relation-color);
@@ -76,6 +111,18 @@
   line-height: 1.3;
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* The preview's unsaved chips (relation name and endpoint labels)
+   blink together with the preview line. */
+.ouchi-relation-endpoint-label.is-preview {
+  animation: ouchi-relation-preview-blink 900ms ease-in-out infinite
+    alternate;
+}
+
+/* The preview line's relation name, centered on the line. */
+.ouchi-relation-preview-name {
+  transform: translate(-50%, -50%);
 }
 
 /* Chips sit on the card side of each endpoint (inside the card), not in

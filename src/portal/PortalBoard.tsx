@@ -28,6 +28,7 @@ import {
   type RelationDisplayModes,
 } from "./relationDisplay";
 import type { PortalRelationName } from "./types";
+import { NetworkMenuButton } from "./SshConnectMenu";
 
 export function RelationFilterBar({
   modes,
@@ -87,6 +88,9 @@ function NetworkCard({
   data,
   selectedDeviceId,
   onSelect,
+  onEditDevice,
+  onEditService,
+  onEditNetwork,
   selectedServiceId,
   onSelectService,
   demoMode,
@@ -100,6 +104,9 @@ function NetworkCard({
   data: PortalDataV2;
   selectedDeviceId?: string;
   onSelect: (deviceId: string) => void;
+  onEditDevice?: (deviceId: string) => void;
+  onEditService?: (serviceId: string) => void;
+  onEditNetwork?: (networkId: string) => void;
   selectedServiceId?: string;
   onSelectService: (serviceId: string) => void;
   demoMode: boolean;
@@ -136,20 +143,28 @@ function NetworkCard({
       }
     >
       <header className="ouchi-network-header">
-        <span className="ouchi-network-label">
-          <span className="ouchi-network-glyph" aria-hidden="true">
-            {network.name.slice(0, 1)}
+        <span className="ouchi-network-heading">
+          <span className="ouchi-network-label">
+            <span className="ouchi-network-glyph" aria-hidden="true">
+              {network.name.slice(0, 1)}
+            </span>
+            <NetworkKindIcon kind={network.kind} size={20} />
+            <span id={`network-${network.id}`}>{network.name}</span>
           </span>
-          <NetworkKindIcon kind={network.kind} size={20} />
-          <span id={`network-${network.id}`}>{network.name}</span>
+          <span className="ouchi-network-meta">
+            {network.cidr && <code>{network.cidr}</code>}
+            <small>
+              {new Set(interfaces.map((item) => item.deviceId)).size}台 / I/F{" "}
+              {interfaces.length}件
+            </small>
+          </span>
         </span>
-        <span className="ouchi-network-meta">
-          {network.cidr && <code>{network.cidr}</code>}
-          <small>
-            {new Set(interfaces.map((item) => item.deviceId)).size}台 / I/F{" "}
-            {interfaces.length}件
-          </small>
-        </span>
+        {onEditNetwork && (
+          <NetworkMenuButton
+            networkName={network.name}
+            onEdit={() => onEditNetwork(network.id)}
+          />
+        )}
       </header>
 
       {interfaces.length > 0 && (
@@ -206,6 +221,8 @@ function NetworkCard({
                           iconBaseUrl={iconBaseUrl}
                           iface={iface}
                           onDemoServiceClick={onDemoServiceClick}
+                          onEditDevice={onEditDevice}
+                          onEditService={onEditService}
                           onSelect={onSelect}
                           onSelectService={onSelectService}
                           sameDevice={
@@ -242,6 +259,9 @@ export function IconBoard({
   relationModes,
   selectedDeviceId,
   onSelect,
+  onEditDevice,
+  onEditService,
+  onEditNetwork,
   selectedServiceId,
   onSelectService,
   demoMode,
@@ -255,6 +275,9 @@ export function IconBoard({
   relationModes?: RelationDisplayModes;
   selectedDeviceId?: string;
   onSelect: (deviceId: string) => void;
+  onEditDevice?: (deviceId: string) => void;
+  onEditService?: (serviceId: string) => void;
+  onEditNetwork?: (networkId: string) => void;
   selectedServiceId?: string;
   onSelectService: (serviceId: string) => void;
   demoMode: boolean;
@@ -277,6 +300,9 @@ export function IconBoard({
           network={network}
           onDemoServiceClick={onDemoServiceClick}
           serviceStatusInfo={serviceStatusInfo}
+          onEditDevice={onEditDevice}
+          onEditNetwork={onEditNetwork}
+          onEditService={onEditService}
           onSelect={onSelect}
           onSelectService={onSelectService}
           selectedDeviceId={selectedDeviceId}
@@ -352,6 +378,7 @@ export function ListBoard({
   relationModes,
   selectedDeviceId,
   onSelect,
+  onEditNetwork,
   selectedServiceId,
   onSelectService,
   demoMode,
@@ -362,6 +389,9 @@ export function ListBoard({
   relationModes?: RelationDisplayModes;
   selectedDeviceId?: string;
   onSelect: (deviceId: string) => void;
+  onEditDevice?: (deviceId: string) => void;
+  onEditService?: (serviceId: string) => void;
+  onEditNetwork?: (networkId: string) => void;
   selectedServiceId?: string;
   onSelectService: (serviceId: string) => void;
   demoMode: boolean;
@@ -399,21 +429,29 @@ export function ListBoard({
                   }
           >
             <header className="ouchi-list-network-header">
-              <div>
-                <span className="ouchi-network-label">
-                  <span className="ouchi-network-glyph" aria-hidden="true">
-                    {network.name.slice(0, 1)}
+              <div className="ouchi-network-heading">
+                <span>
+                  <span className="ouchi-network-label">
+                    <span className="ouchi-network-glyph" aria-hidden="true">
+                      {network.name.slice(0, 1)}
+                    </span>
+                    <NetworkKindIcon kind={network.kind} size={20} />
+                    <strong>{network.name}</strong>
                   </span>
-                  <NetworkKindIcon kind={network.kind} size={20} />
-                  <strong>{network.name}</strong>
+                  <p>{network.cidr || "CIDRなし"}</p>
                 </span>
-                <p>{network.cidr || "CIDRなし"}</p>
+                <span className="ouchi-list-count">
+                  デバイス{" "}
+                  {new Set(interfaces.map((item) => item.deviceId)).size}台 /
+                  I/F {interfaces.length}件
+                </span>
               </div>
-              <span className="ouchi-list-count">
-                デバイス{" "}
-                {new Set(interfaces.map((item) => item.deviceId)).size}台 / I/F{" "}
-                {interfaces.length}件
-              </span>
+              {onEditNetwork && (
+                <NetworkMenuButton
+                  networkName={network.name}
+                  onEdit={() => onEditNetwork(network.id)}
+                />
+              )}
             </header>
 
             {interfaces.length > 0 && (

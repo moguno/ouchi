@@ -1,9 +1,15 @@
+/* Map header bar unified with the other views (status / reports /
+   launcher / memo / IPAM / manage): same padding and bottom rule,
+   stretched over the main pane's inset. The label stays the
+   configured title. */
 .ouchi-portal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 18px;
+  gap: 16px;
+  margin: -18px -24px 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid #ccc;
 }
 
 .ouchi-title-block {
@@ -121,7 +127,7 @@
 
 .ouchi-readonly-note {
   display: inline-flex;
-  min-height: 38px;
+  min-height: calc(clamp(24px, 2.3vw, 31px) * 1.15 - 2px);
   align-items: center;
   padding: 0 13px;
   color: #665f91;

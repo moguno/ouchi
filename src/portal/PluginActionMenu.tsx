@@ -33,7 +33,8 @@ function pluginLabel(plugin: PluginViewData): string {
 // plugins tab), as before.
 //
 // On the map's service tiles the same button takes a small
-// hamburger form at the tile's top-left (2026-12-10). Opening
+// hamburger form at the tile's top-right (2026-12-19; the
+// launcher's tiles keep it top-left). Opening
 // the service itself stays on the tile's icon click, so the
 // menu carries actions only.
 //
@@ -296,11 +297,21 @@ export function PluginActionMenuButton({
   target,
   label,
   triggerVariant = "bolt",
+  onEdit,
+  menuAlign = "left",
 }: {
   target: PluginActionTargetInput;
   label: string;
   /** "bolt" (default) or the service tile's small hamburger. */
   triggerVariant?: "bolt" | "hamburger";
+  /** Hosts that place the trigger at a card's top-right pass
+   * "right" so the menu opens leftwards from the trigger's
+   * right edge instead of running off the card (2026-12-19). */
+  menuAlign?: "left" | "right";
+  /** When set, the menu always shows (even with no plugin
+   * actions) and carries a サービスを編集 item that opens the target
+   * in the management screen, mirroring the device menu. */
+  onEdit?: () => void;
 }) {
   const plugins = useSyncExternalStore(
     subscribe,
@@ -345,7 +356,7 @@ export function PluginActionMenuButton({
   }, [open ]);
 
   const groups = groupsFor(plugins ?? [], target.type);
-  if (groups.length === 0) {
+  if (groups.length === 0 && !onEdit) {
     return null;
   }
 
@@ -366,7 +377,10 @@ export function PluginActionMenuButton({
           event.stopPropagation();
           if (!open && triggerRef.current) {
             const rect = triggerRef.current.getBoundingClientRect();
-            setPosition({ top: rect.bottom + 4, left: rect.left });
+            setPosition({
+              top: rect.bottom + 4,
+              left: menuAlign === "right" ? rect.right : rect.left,
+            });
           }
           setOpen((value) => !value);
         }}
@@ -410,8 +424,30 @@ export function PluginActionMenuButton({
             onClick={(event) => event.stopPropagation()}
             ref={menuRef}
             role="menu"
-            style={{ top: position.top, left: position.left }}
+            style={{
+              top: position.top,
+              left: position.left,
+              transform:
+                menuAlign === "right" ? "translateX(-100%)" : undefined,
+            }}
           >
+            {onEdit && (
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  onEdit();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                サービスを編集
+              </button>
+            )}
+            {onEdit && groups.length > 0 && (
+              <div className="ouchi-plugin-action-section-heading">
+                プラグイン
+              </div>
+            )}
             <ActionGroups
               groups={groups}
               onPick={() => setOpen(false)}

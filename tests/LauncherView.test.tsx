@@ -107,11 +107,11 @@ describe("LauncherView", () => {
     // SSH tiles open the SSH/SFTP chooser instead of navigating.
     const sshTile = screen.getByRole("button", { name: /SSH接続/ });
     fireEvent.click(sshTile);
-    expect(screen.getByRole("menuitem", { name: "SSH" }).getAttribute("href")).toBe(
+    expect(screen.getByRole("menuitem", { name: "SSHで接続" }).getAttribute("href")).toBe(
       "ssh://root@192.168.0.19:22",
     );
     expect(
-      screen.getByRole("menuitem", { name: "SFTP" }).getAttribute("href"),
+      screen.getByRole("menuitem", { name: "SFTPで接続" }).getAttribute("href"),
     ).toBe("sftp://root@192.168.0.19:22");
     const rdp = screen.getByRole("button", { name: /RDP接続/ });
     expect(rdp.textContent).toContain("moguno@192.168.0.19:3389");
@@ -130,6 +130,16 @@ describe("LauncherView", () => {
     expect(screen.queryByRole("link", { name: /おうちGit/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /おうちGit/ }));
     expect(onDemoServiceClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers サービスを編集 in the service menu even without plugin actions", () => {
+    const onEditService = vi.fn();
+    render(<LauncherView data={data} onEditService={onEditService} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "おうちGitのメニュー" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "サービスを編集" }));
+    expect(onEditService).toHaveBeenCalledWith("s1");
   });
 
   it("shows an empty message when nothing is clickable", () => {

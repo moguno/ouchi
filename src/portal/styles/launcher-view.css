@@ -91,6 +91,9 @@
   position: absolute;
   top: 6px;
   right: 6px;
+  left: auto;
+  width: 24px;
+  height: 24px;
 }
 
 .ouchi-launcher-tile {

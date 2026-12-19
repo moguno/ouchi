@@ -195,6 +195,17 @@
   font-size: 15px;
 }
 
+/* The title starts at the card's left edge and the menu
+   buttons sit at the top-right (2026-12-19); the title takes
+   the slack and truncates instead of pushing them out. */
+.ouchi-status-card header h3 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ouchi-status-card-sub {
   margin: 2px 0 0;
   color: #889;

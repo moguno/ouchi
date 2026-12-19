@@ -222,7 +222,9 @@ export function StatusView({
   data,
   display,
   status,
+  onEditDevice,
 }: {
+  onEditDevice?: (deviceId: string) => void;
   data: PortalDataV2;
   /** display.* resolution inputs (project instruction layer +
    * plugin declarations); absent = important-flag behaviour. */
@@ -400,17 +402,22 @@ export function StatusView({
             already excludes hidden keys. */}
         <StatusBubble info={bubble} />
         <header>
+          <h3>{deviceName(device)}</h3>
+          <PluginActionMenuButton
+            label={`${deviceName(device)}へのプラグインアクション`}
+            menuAlign="right"
+            target={{ type: "device", deviceId: Number(device.id) }}
+          />
           {connect && (
             <DeviceConnectButton
               deviceName={deviceName(device)}
+              menuAlign="right"
+              onEdit={
+                onEditDevice ? () => onEditDevice(device.id) : undefined
+              }
               targets={connect}
             />
           )}
-          <PluginActionMenuButton
-            label={`${deviceName(device)}へのプラグインアクション`}
-            target={{ type: "device", deviceId: Number(device.id) }}
-          />
-          <h3>{deviceName(device)}</h3>
         </header>
         <p className="ouchi-status-card-sub">
           {ifaces.length > 0
@@ -538,6 +545,7 @@ export function StatusView({
           entry={deviceEntries.get(Number(detailDevice.id))}
           ifaces={interfacesByDevice.get(detailDevice.id) ?? []}
           onClose={() => setDetailCard(null)}
+          onEditDevice={onEditDevice}
         />
       )}
     </main>
@@ -848,7 +856,9 @@ function DeviceDetailDialog({
   entry,
   ifaces,
   onClose,
+  onEditDevice,
 }: {
+  onEditDevice?: (deviceId: string) => void;
   /** The bubble of the card this popup was opened from. The
    * integrated band under the header mirrors it exactly — same
    * tier winner, same colours, same text (2026-12-08 user rule:
@@ -1059,6 +1069,9 @@ function DeviceDetailDialog({
           {connectUrls && (
             <DeviceConnectButton
               deviceName={deviceName(device)}
+              onEdit={
+                onEditDevice ? () => onEditDevice(device.id) : undefined
+              }
               targets={connectUrls}
             />
           )}

@@ -37,6 +37,20 @@
   text-align: left;
 }
 
+/* Section heading in the device hamburger menu: 編集 sits at
+   the top with no heading, the maintenance items (SSH/SFTP/
+   admin UI) are grouped under 保守 (2026-12-19). */
+.ouchi-connect-menu-heading {
+  border-top: 1px solid #eef1f4;
+  margin-top: 4px;
+  padding: 7px 10px 3px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #7a8794;
+  white-space: nowrap;
+}
+
 .ouchi-connect-menu a:hover,
 .ouchi-connect-menu button:hover {
   background: #eef4fb;
@@ -61,4 +75,31 @@
 
 .ouchi-connect-trigger:hover {
   background: #eef4fb;
+}
+
+/* The hamburgers moved to the map/status cards' top-right
+   (2026-12-19) read as overlapping the card at the shared
+   24px size, so those two shrink to 17px with a 10px glyph.
+   The invisible ::after keeps the pressable area at roughly
+   the old footprint. Other hosts (status detail, network
+   frame) keep the shared size. */
+.ouchi-node-header .ouchi-connect-trigger,
+.ouchi-status-card header .ouchi-connect-trigger {
+  position: relative;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+}
+
+.ouchi-node-header .ouchi-connect-trigger::after,
+.ouchi-status-card header .ouchi-connect-trigger::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.ouchi-node-header .ouchi-connect-trigger svg,
+.ouchi-status-card header .ouchi-connect-trigger svg {
+  width: 10px;
+  height: 10px;
 }
