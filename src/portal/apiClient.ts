@@ -114,9 +114,12 @@ function serviceFrom(service: PortalApiService) {
   return {
     projectId: String(service.projectId),
     id: String(service.id),
-    interfaceId: String(service.interfaceId),
+    deviceId: String(service.deviceId),
+    interfaceId:
+      service.interfaceId === null ? null : String(service.interfaceId),
     petname: service.petname,
     description: service.description ?? undefined,
+    announcement: service.announcement ?? null,
     properties: service.properties ?? {},
     pluginProperties: service.pluginProperties ?? {},
     instructionProperties: service.instructionProperties ?? {},
@@ -149,7 +152,7 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       projectId: String(network.projectId),
       id: String(network.id),
       name: network.name,
-      kind: network.kind ?? "local",
+      iconKey: normalizeIconKey(network.iconKey),
       cidr: network.cidr ?? undefined,
       accent: normalizeAccent(network.accent),
       description: network.description ?? undefined,
@@ -171,6 +174,8 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
       meterEnabled: device.meterEnabled,
       sortOrder: device.sortOrder,
       description: device.description ?? undefined,
+      announcement: device.announcement ?? null,
+      iconKey: normalizeIconKey(device.iconKey),
       ssh:
         device.sshUser || device.sshPort
           ? {

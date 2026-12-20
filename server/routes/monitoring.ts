@@ -145,7 +145,7 @@ export function registerMonitoringRoutes(
                 (device.interfaces ?? []).some(
                   (iface) =>
                     iface.id ===
-                    (exists as { interfaceId: number }).interfaceId,
+                    (exists as { interfaceId: number | null }).interfaceId,
                 ),
               )?.id ?? null);
       if (fileDeviceId !== null) {
@@ -358,12 +358,7 @@ export function registerMonitoringRoutes(
     const services = database.listServices();
     const deviceName = (device: (typeof devices)[number]) =>
       device.petname || device.hostname;
-    const deviceIdByInterface = new Map<number, number>();
-    for (const device of devices) {
-      for (const iface of device.interfaces ?? []) {
-        deviceIdByInterface.set(iface.id, device.id);
-      }
-    }
+    const deviceById = new Map(devices.map((device) => [device.id, device]));
     return context.json({
       version: 4,
       timeoutSeconds: settings.statusTimeoutSeconds ?? 300,
@@ -403,11 +398,8 @@ export function registerMonitoringRoutes(
         .filter(
           (service) =>
             service.monitorEnabled &&
-            (devices.find(
-              (device) =>
-                device.id ===
-                deviceIdByInterface.get(service.interfaceId),
-            )?.monitorEnabled ?? true),
+            (deviceById.get(service.deviceId)?.monitorEnabled ??
+              true),
         )
         .flatMap((service) => {
           const url = service.monitorUrl ?? service.url;
@@ -416,8 +408,7 @@ export function registerMonitoringRoutes(
                 {
                   id: service.id,
                   name: service.petname,
-                  deviceId:
-                    deviceIdByInterface.get(service.interfaceId) ?? null,
+                  deviceId: service.deviceId,
                   url,
                 },
               ]
@@ -514,13 +505,6 @@ export function registerMonitoringRoutes(
     const timeoutMs = timeoutSeconds * 1000;
     const devices = database.listDevices();
     const services = database.listServices();
-    // Services reach their device through the interface they sit on.
-    const deviceIdByInterface = new Map<number, number>();
-    for (const device of devices) {
-      for (const iface of device.interfaces ?? []) {
-        deviceIdByInterface.set(iface.id, device.id);
-      }
-    }
     const deviceById = new Map(devices.map((device) => [device.id, device]));
     const serviceViews = services.map((service) => {
       const view = statusStore.serviceView(service.id, timeoutMs);
@@ -529,14 +513,13 @@ export function registerMonitoringRoutes(
       // A service on a device whose monitoring switch is off takes
       // no part either; its monitorEnabled reads as the effective
       // (folded) value.
-      const owner = deviceById.get(
-        deviceIdByInterface.get(service.interfaceId) ?? -1,
-      );
+      const ownerDeviceId = service.deviceId;
+      const owner = deviceById.get(ownerDeviceId);
       const monitored =
         service.monitorEnabled && (owner?.monitorEnabled ?? true);
       return {
         id: service.id,
-        deviceId: deviceIdByInterface.get(service.interfaceId) ?? null,
+        deviceId: ownerDeviceId,
         monitorEnabled: monitored,
         ...(monitored
           ? view

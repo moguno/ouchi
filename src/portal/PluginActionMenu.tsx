@@ -298,6 +298,7 @@ export function PluginActionMenuButton({
   label,
   triggerVariant = "bolt",
   onEdit,
+  onEditAnnouncement,
   menuAlign = "left",
 }: {
   target: PluginActionTargetInput;
@@ -312,6 +313,8 @@ export function PluginActionMenuButton({
    * actions) and carries a サービスを編集 item that opens the target
    * in the management screen, mirroring the device menu. */
   onEdit?: () => void;
+  /** アナウンスを編集 item under サービスを編集 (2026-12-20). */
+  onEditAnnouncement?: () => void;
 }) {
   const plugins = useSyncExternalStore(
     subscribe,
@@ -356,7 +359,7 @@ export function PluginActionMenuButton({
   }, [open ]);
 
   const groups = groupsFor(plugins ?? [], target.type);
-  if (groups.length === 0 && !onEdit) {
+  if (groups.length === 0 && !onEdit && !onEditAnnouncement) {
     return null;
   }
 
@@ -443,7 +446,19 @@ export function PluginActionMenuButton({
                 サービスを編集
               </button>
             )}
-            {onEdit && groups.length > 0 && (
+            {onEditAnnouncement && (
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  onEditAnnouncement();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                アナウンスを編集
+              </button>
+            )}
+            {(onEdit || onEditAnnouncement) && groups.length > 0 && (
               <div className="ouchi-plugin-action-section-heading">
                 プラグイン
               </div>

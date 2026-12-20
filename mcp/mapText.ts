@@ -74,11 +74,14 @@ function relationLine(
 ): string {
   const deviceById = new Map(data.devices.map((device) => [device.id, device]));
   const endpoint = (
-    deviceId: number,
+    deviceId: number | null,
     interfaceName: string | null,
     serviceName: string | null,
   ): string => {
-    const host = deviceById.get(deviceId)?.hostname ?? "?";
+    const host =
+      deviceId === null
+        ? "?"
+        : (deviceById.get(deviceId)?.hostname ?? "?");
     return serviceName
       ? `${host}:service:${serviceName}`
       : `${host}:${interfaceName ?? "?"}`;
@@ -111,6 +114,9 @@ function relatedServiceMap(
 ): Map<number, PortalApiService[]> {
   const servicesByInterface = new Map<number, PortalApiService[]>();
   for (const service of services) {
+    if (service.interfaceId === null) {
+      continue;
+    }
     const list =
       servicesByInterface.get(service.interfaceId) ?? [];
     list.push(service);
@@ -163,6 +169,18 @@ function hierarchyLines(data: PortalApiData): string[] {
           lines.push(`    - ${serviceLine(service)}`);
         }
       }
+    }
+  }
+  const deviceOnlyServices = data.services.filter(
+    (service) => service.interfaceId === null,
+  );
+  if (deviceOnlyServices.length > 0) {
+    lines.push("services without interface restriction:");
+    for (const service of deviceOnlyServices) {
+      const device = deviceById.get(service.deviceId);
+      lines.push(
+        `- ${device ? deviceLabel(device) : "?"}: ${serviceLine(service)}`,
+      );
     }
   }
   if (unnetworkedInterfaces.length > 0) {
@@ -229,7 +247,10 @@ function collectRelationTraversal(
           directionLabel,
         });
       }
-      if (!deviceDepths.has(relatedDeviceId)) {
+      if (
+        relatedDeviceId !== null &&
+        !deviceDepths.has(relatedDeviceId)
+      ) {
         deviceDepths.set(relatedDeviceId, traversalDepth);
         queue.push({
           deviceId: relatedDeviceId,
@@ -262,15 +283,9 @@ function neighborhoodLines(
   }
   const deviceById = new Map(data.devices.map((device) => [device.id, device]));
   const traversal = collectRelationTraversal(data, startDeviceId, depth);
-  const deviceServices = data.services.filter((service) => {
-    const iface = data.devices
-      .flatMap((device) => device.interfaces)
-      .find((item) => item.id === service.interfaceId);
-    return (
-      iface !== undefined &&
-      traversal.deviceDepths.has(iface.deviceId)
-    );
-  });
+  const deviceServices = data.services.filter((service) =>
+    traversal.deviceDepths.has(service.deviceId),
+  );
   const lines = [
     `device neighborhood: ${deviceLabel(startDevice)}`,
     `depth: ${depth}`,

@@ -149,8 +149,7 @@ function resolveActionTarget(
     });
     return { type, deviceId: null, interfaceId: null, serviceId: null };
   }
-  const iface = database.getInterface(service.interfaceId);
-  const deviceId = iface?.deviceId ?? null;
+  const deviceId = service.deviceId;
   const carried = integerId(raw.deviceId);
   if (carried !== null && carried !== deviceId) {
     issues.push({
@@ -158,9 +157,7 @@ function resolveActionTarget(
       message: "対象サービスがデバイスに属していません",
     });
   }
-  if (deviceId !== null) {
-    checkProject(database.getDevice(deviceId)?.projectId);
-  }
+  checkProject(database.getDevice(deviceId)?.projectId);
   return {
     type,
     deviceId,

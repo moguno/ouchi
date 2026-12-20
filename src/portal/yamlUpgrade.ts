@@ -8,7 +8,9 @@ import {
 } from "./colorValue";
 import { isLineEndpointShape } from "./validation";
 
-export const LEDGER_FORMAT = "ouchi-ledger/25";
+export const LEDGER_FORMAT = "ouchi-ledger/27";
+export const V27_LEDGER_FORMAT = "ouchi-ledger/27";
+export const V26_LEDGER_FORMAT = "ouchi-ledger/26";
 export const V25_LEDGER_FORMAT = "ouchi-ledger/25";
 export const V24_LEDGER_FORMAT = "ouchi-ledger/24";
 export const V23_LEDGER_FORMAT = "ouchi-ledger/23";
@@ -918,4 +920,95 @@ export function upgradeV24Document(
     return root;
   }
   return { ...root, format: V25_LEDGER_FORMAT };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/25: devices and services
+ * gain the optional announcement key (absent = none). Nothing
+ * to rewrite, but the format advances so a pre-/26 reader does
+ * not silently drop it on a round trip.
+ */
+export function upgradeV25Document(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V25_LEDGER_FORMAT) {
+    return root;
+  }
+  return { ...root, format: V26_LEDGER_FORMAT };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/26: the network kind key
+ * (local / trunk / internet / vpn) is retired in favour of an
+ * optional iconKey (a PortalIconReference; absent = default
+ * icon). Non-local kinds convert to the icon they used to
+ * derive; local (or absent) becomes no iconKey. An unknown
+ * kind, or a kind beside an iconKey, is left in place so
+ * validation rejects it instead of silently dropping it.
+ * /27 also makes services device-subordinate with a
+ * required device key (interface alone is not a /27 shape).
+ * A pre-/27 service must name its interface: the device is
+ * derived from that interface's owner below, and a missing
+ * interface is stamped 0 so validation rejects it.
+ */
+export function upgradeV26Document(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V26_LEDGER_FORMAT) {
+    return root;
+  }
+  const iconByKind: Record<string, string> = {
+    trunk: "iconify:mdi:transit-connection-variant",
+    internet: "iconify:mdi:web",
+    vpn: "iconify:mdi:shield-lock-outline",
+  };
+  const networks = (Array.isArray(root.networks) ? root.networks : []).map((item) => {
+    if (!isRecord(item) || !Object.hasOwn(item, "kind")) {
+      return item;
+    }
+    if (item.kind === "local" && item.iconKey === undefined) {
+      const { kind: _kind, ...rest } = item;
+      return rest;
+    }
+    const iconKey =
+      typeof item.kind === "string" ? iconByKind[item.kind] : undefined;
+    if (iconKey && item.iconKey === undefined) {
+      const { kind: _kind, ...rest } = item;
+      return { ...rest, iconKey };
+    }
+    return item;
+  });
+  // Pre-/27 services name their interface and the device
+  // is derived from its owner; a missing interface is
+  // stamped 0 so validation rejects it instead of reading
+  // the service as a device-only /27 shape.
+  const deviceByInterface = new Map<unknown, unknown>();
+  for (const device of (Array.isArray(root.devices) ? root.devices : [])) {
+    if (!isRecord(device)) {
+      continue;
+    }
+    for (const iface of (Array.isArray(device.interfaces) ? device.interfaces : [])) {
+      if (isRecord(iface)) {
+        deviceByInterface.set(iface.id, device.id);
+      }
+    }
+  }
+  const services = (Array.isArray(root.services) ? root.services : []).map((item) => {
+    if (!isRecord(item)) {
+      return item;
+    }
+    const missing = (value: unknown) =>
+      value === undefined || value === null;
+    if (missing(item.interface)) {
+      return { ...item, interface: 0 };
+    }
+    if (missing(item.device)) {
+      return {
+        ...item,
+        device: deviceByInterface.get(item.interface) ?? 0,
+      };
+    }
+    return item;
+  });
+  return { ...root, networks, services, format: V27_LEDGER_FORMAT };
 }

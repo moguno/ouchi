@@ -52,6 +52,8 @@ export function toDeviceInput(device: PortalDevice): PortalDeviceInput {
     adminForwardPort: device.adminForwardPort ?? null,
     meterEnabled: device.meterEnabled ?? false,
     description: device.description || null,
+    announcement: device.announcement || null,
+    iconKey: device.iconKey ?? null,
     sortOrder: device.sortOrder,
     managementInterfaceId: device.managementInterfaceId
       ? Number(device.managementInterfaceId)
@@ -87,9 +89,12 @@ export function toRelationInput(
 
 export function toServiceInput(service: PortalService): PortalServiceInput {
   return {
-    interfaceId: Number(service.interfaceId),
+    deviceId: Number(service.deviceId),
+    interfaceId:
+      service.interfaceId === null ? null : Number(service.interfaceId),
     petname: service.petname,
     description: service.description || null,
+    announcement: service.announcement || null,
     properties: service.properties ?? {},
     instructionProperties: service.instructionProperties ?? {},
     port: service.port,

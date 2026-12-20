@@ -1,7 +1,7 @@
 import "./styles/portal-board.css";
 import "./styles/portal-board-v2.css";
 import type { CSSProperties } from "react";
-import { ExternalLinkIcon, NetworkKindIcon } from "./icons";
+import { ExternalLinkIcon, NetworkIcon } from "./icons";
 import {
   DEVICE_CATEGORY_LABELS,
   PORTAL_DEVICE_CATEGORIES,
@@ -14,6 +14,7 @@ import { sortNetworksForDisplay } from "./networkOrder";
 import {
   DeviceCard,
   DeviceCategoryIcon,
+  DeviceIcon,
   StatusBubble,
 } from "./DeviceCard";
 import {
@@ -29,6 +30,7 @@ import {
 } from "./relationDisplay";
 import type { PortalRelationName } from "./types";
 import { NetworkMenuButton } from "./SshConnectMenu";
+import { isServicePressableOnInterface } from "./serviceReachability";
 
 export function RelationFilterBar({
   modes,
@@ -83,6 +85,27 @@ function visibleData(
   };
 }
 
+/** Services shown on an interface's device card: those
+ * restricted to this interface, plus the owning device's
+ * unrestricted (INADDR_ANY) services on every one of its
+ * interfaces. Only the copy on the management interface's
+ * frame is pressable; the other copies are dimmed
+ * (2026-12-20). A device with no management interface shows
+ * its unrestricted services dimmed on every frame, and a
+ * SaaS pseudo-device with no interface in a network frame
+ * does not appear on the map at all. */
+function servicesForInterface(
+  data: PortalDataV2,
+  iface: PortalInterface,
+): PortalService[] {
+  return data.services.filter(
+    (service) =>
+      service.interfaceId === iface.id ||
+      (service.interfaceId === null &&
+        service.deviceId === iface.deviceId),
+  );
+}
+
 function NetworkCard({
   network,
   data,
@@ -90,6 +113,8 @@ function NetworkCard({
   onSelect,
   onEditDevice,
   onEditService,
+  onEditDeviceAnnouncement,
+  onEditServiceAnnouncement,
   onEditNetwork,
   selectedServiceId,
   onSelectService,
@@ -106,6 +131,8 @@ function NetworkCard({
   onSelect: (deviceId: string) => void;
   onEditDevice?: (deviceId: string) => void;
   onEditService?: (serviceId: string) => void;
+  onEditDeviceAnnouncement?: (deviceId: string) => void;
+  onEditServiceAnnouncement?: (serviceId: string) => void;
   onEditNetwork?: (networkId: string) => void;
   selectedServiceId?: string;
   onSelectService: (serviceId: string) => void;
@@ -148,7 +175,7 @@ function NetworkCard({
             <span className="ouchi-network-glyph" aria-hidden="true">
               {network.name.slice(0, 1)}
             </span>
-            <NetworkKindIcon kind={network.kind} size={20} />
+            <NetworkIcon iconKey={network.iconKey} size={20} />
             <span id={`network-${network.id}`}>{network.name}</span>
           </span>
           <span className="ouchi-network-meta">
@@ -206,9 +233,9 @@ function NetworkCard({
                       if (!device) {
                         return null;
                       }
-                      const services = data.services.filter(
-                        (service) =>
-                          service.interfaceId === iface.id,
+                      const services = servicesForInterface(
+                        data,
+                        iface,
                       );
                       return (
                         <DeviceCard
@@ -223,6 +250,8 @@ function NetworkCard({
                           onDemoServiceClick={onDemoServiceClick}
                           onEditDevice={onEditDevice}
                           onEditService={onEditService}
+                          onEditDeviceAnnouncement={onEditDeviceAnnouncement}
+                          onEditServiceAnnouncement={onEditServiceAnnouncement}
                           onSelect={onSelect}
                           onSelectService={onSelectService}
                           sameDevice={
@@ -261,6 +290,8 @@ export function IconBoard({
   onSelect,
   onEditDevice,
   onEditService,
+  onEditDeviceAnnouncement,
+  onEditServiceAnnouncement,
   onEditNetwork,
   selectedServiceId,
   onSelectService,
@@ -277,6 +308,8 @@ export function IconBoard({
   onSelect: (deviceId: string) => void;
   onEditDevice?: (deviceId: string) => void;
   onEditService?: (serviceId: string) => void;
+  onEditDeviceAnnouncement?: (deviceId: string) => void;
+  onEditServiceAnnouncement?: (serviceId: string) => void;
   onEditNetwork?: (networkId: string) => void;
   selectedServiceId?: string;
   onSelectService: (serviceId: string) => void;
@@ -303,6 +336,8 @@ export function IconBoard({
           onEditDevice={onEditDevice}
           onEditNetwork={onEditNetwork}
           onEditService={onEditService}
+          onEditDeviceAnnouncement={onEditDeviceAnnouncement}
+          onEditServiceAnnouncement={onEditServiceAnnouncement}
           onSelect={onSelect}
           onSelectService={onSelectService}
           selectedDeviceId={selectedDeviceId}
@@ -320,6 +355,7 @@ function ListService({
   onDemoClick,
   selected,
   onSelect,
+  pressable,
 }: {
   service: PortalService;
   iface: PortalInterface;
@@ -327,12 +363,13 @@ function ListService({
   onDemoClick: () => void;
   selected: boolean;
   onSelect: (serviceId: string) => void;
+  pressable: boolean;
 }) {
   const href = service.url ?? "";
   const name = serviceName(service);
   // The external-link mark is the jump target; the row itself
   // selects the service, mirroring the tile board's split.
-  const jump = demoMode ? (
+  const jump = !pressable ? null : demoMode ? (
     <button
       aria-label={`${name}を開く`}
       className="ouchi-list-service-jump"
@@ -358,10 +395,19 @@ function ListService({
   ) : null;
   return (
     <div
-      className={`ouchi-list-service${selected ? " ouchi-list-service--selected" : ""}`}
+      aria-disabled={pressable ? undefined : true}
+      className={[
+        "ouchi-list-service",
+        selected ? "ouchi-list-service--selected" : "",
+        pressable ? "" : "ouchi-list-service--unpressable",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       onClick={(event) => {
         event.stopPropagation();
-        onSelect(service.id);
+        if (pressable) {
+          onSelect(service.id);
+        }
       }}
     >
       <span className="ouchi-list-service-name">{name}</span>
@@ -391,6 +437,8 @@ export function ListBoard({
   onSelect: (deviceId: string) => void;
   onEditDevice?: (deviceId: string) => void;
   onEditService?: (serviceId: string) => void;
+  onEditDeviceAnnouncement?: (deviceId: string) => void;
+  onEditServiceAnnouncement?: (serviceId: string) => void;
   onEditNetwork?: (networkId: string) => void;
   selectedServiceId?: string;
   onSelectService: (serviceId: string) => void;
@@ -435,7 +483,7 @@ export function ListBoard({
                     <span className="ouchi-network-glyph" aria-hidden="true">
                       {network.name.slice(0, 1)}
                     </span>
-                    <NetworkKindIcon kind={network.kind} size={20} />
+                    <NetworkIcon iconKey={network.iconKey} size={20} />
                     <strong>{network.name}</strong>
                   </span>
                   <p>{network.cidr || "CIDRなし"}</p>
@@ -496,9 +544,9 @@ export function ListBoard({
                               selectedDeviceId,
                               visibleData(data, relationModes).relations,
                             );
-                            const services = data.services.filter(
-                              (service) =>
-                                service.interfaceId === iface.id,
+                            const services = servicesForInterface(
+                              data,
+                              iface,
                             );
                             const selected =
                               device.id === selectedDeviceId;
@@ -536,12 +584,18 @@ export function ListBoard({
                                 }
                               >
                                 <StatusBubble
+                                  announcement={device.announcement}
                                   info={deviceStatusInfo?.get(
                                     `${device.id}:${network.id}`,
                                   )}
                                 />
                                 <div className="ouchi-list-node-summary">
                                   <div className="ouchi-list-node-meta">
+                                    <DeviceIcon
+                                      category={device.category}
+                                      iconKey={device.iconKey}
+                                      size={18}
+                                    />
                                     <button
                                       aria-label={`${displayName}を${selected ? "選択解除" : "選択"}`}
                                       aria-pressed={selected}
@@ -575,6 +629,11 @@ export function ListBoard({
                                           iface={iface}
                                           onDemoClick={onDemoServiceClick}
                                           onSelect={onSelectService}
+                                          pressable={isServicePressableOnInterface(
+                                            service,
+                                            device,
+                                            iface,
+                                          )}
                                           selected={
                                             service.id === selectedServiceId
                                           }

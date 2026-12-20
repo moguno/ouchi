@@ -6,7 +6,9 @@ import { deviceName, serviceName } from "./portalPresentation";
 import { buildRdpFile, buildSftpUrl, downloadRdpFile } from "./urls";
 import { SshConnectMenuButton } from "./SshConnectMenu";
 import { PluginActionMenuButton } from "./PluginActionMenu";
+import { StatusBubble } from "./DeviceCard";
 import type { PortalDataV2, PortalService } from "./types";
+import { isServicePressable } from "./serviceReachability";
 
 interface LauncherViewProps {
   data: PortalDataV2;
@@ -16,6 +18,7 @@ interface LauncherViewProps {
   allowRemoteIcons?: boolean;
   /** Open the service in the management screen (menu's サービスを編集). */
   onEditService?: (serviceId: string) => void;
+  onEditServiceAnnouncement?: (serviceId: string) => void;
 }
 
 interface LauncherGroup {
@@ -28,7 +31,12 @@ interface LauncherGroup {
 /**
  * The launcher: the services that can actually be opened or
  * connected to — web (http/https) and SSH links, plus RDP services
- * whose tile downloads an .rdp file — grouped by network. These are
+ * whose tile downloads an .rdp file — grouped by network. Only
+ * pressable services appear (2026-12-20): a service restricted
+ * to a non-management interface has no pressable path and is
+ * left out, as is an unrestricted service whose device has no
+ * management interface (an explicit URL or forward source
+ * still counts). These are
  * the maintenance access paths, so SSH/RDP belong here too.
  * Networks without such a service do not appear. Each tile shows
  * the service name, the owning device and the URL or target.
@@ -39,12 +47,45 @@ export function LauncherView({
   onDemoServiceClick,
   allowRemoteIcons = true,
   onEditService,
+  onEditServiceAnnouncement,
 }: LauncherViewProps) {
-  const groups = useMemo<LauncherGroup[]>(() => {
-    const ifaceById = new Map(
-      data.interfaces.map((iface) => [iface.id, iface]),
+  // The interface a service's address comes from: its
+  // restriction when set, else the owning device's
+  // management interface.
+  const hostIfaceFor = (service: PortalService) => {
+    if (service.interfaceId !== null) {
+      return data.interfaces.find(
+        (item) => item.id === service.interfaceId,
+      );
+    }
+    const device = data.devices.find(
+      (item) => item.id === service.deviceId,
     );
+    return data.interfaces.find(
+      (item) => item.id === device?.managementInterfaceId,
+    );
+  };
+  const rdpFileFor = (service: PortalService) => {
+    if (service.scheme !== "rdp") {
+      return null;
+    }
+    if (service.forwardPort != null && service.forwardIp?.trim()) {
+      return buildRdpFile(
+        { ...service, port: service.forwardPort },
+        { ip: service.forwardIp },
+      );
+    }
+    const iface = hostIfaceFor(service);
+    return iface ? buildRdpFile(service, iface) : null;
+  };
+  const groups = useMemo<LauncherGroup[]>(() => {
     const clickable = data.services.filter((service) => {
+      const device = data.devices.find(
+        (item) => item.id === service.deviceId,
+      );
+      if (!isServicePressable(service, device)) {
+        return false;
+      }
       if (
         service.scheme === "http" ||
         service.scheme === "https" ||
@@ -53,15 +94,14 @@ export function LauncherView({
         return Boolean(service.url);
       }
       if (service.scheme === "rdp") {
-        const iface = ifaceById.get(service.interfaceId);
-        return iface ? buildRdpFile(service, iface) !== null : false;
+        return rdpFileFor(service) !== null;
       }
       return false;
     });
     const byNetwork = new Map<string, PortalService[]>();
     const noNetwork: PortalService[] = [];
     for (const service of clickable) {
-      const networkId = ifaceById.get(service.interfaceId)?.networkId;
+      const networkId = hostIfaceFor(service)?.networkId ?? undefined;
       if (networkId) {
         const list = byNetwork.get(networkId) ?? [];
         list.push(service);
@@ -89,12 +129,9 @@ export function LauncherView({
   }, [data]);
 
   const deviceNameFor = (service: PortalService): string => {
-    const iface = data.interfaces.find(
-      (item) => item.id === service.interfaceId,
+    const device = data.devices.find(
+      (item) => item.id === service.deviceId,
     );
-    const device = iface
-      ? data.devices.find((item) => item.id === iface.deviceId)
-      : undefined;
     return device ? deviceName(device) : "";
   };
 
@@ -131,15 +168,15 @@ export function LauncherView({
                 {group.services.map((service) => {
                   const name = serviceName(service);
                   const url = service.url ?? "";
-                  const iface = data.interfaces.find(
-                    (item) => item.id === service.interfaceId,
-                  );
-                  const rdpFile =
-                    service.scheme === "rdp" && iface
-                      ? buildRdpFile(service, iface)
-                      : null;
+                  const iface = hostIfaceFor(service);
+                  const rdpFile = rdpFileFor(service);
+                  const rdpTarget =
+                    service.forwardPort != null &&
+                    service.forwardIp?.trim()
+                      ? `${service.forwardIp.trim()}:${service.forwardPort}`
+                      : `${iface?.ip}:${service.port}`;
                   const targetLabel = rdpFile
-                    ? `${service.sshUsername ? `${service.sshUsername}@` : ""}${iface?.ip}:${service.port}`
+                    ? `${service.sshUsername ? `${service.sshUsername}@` : ""}${rdpTarget}`
                     : url;
                   const content = (
                     <>
@@ -214,11 +251,20 @@ export function LauncherView({
                       key={service.id}
                     >
                       {tileNode}
+                      <StatusBubble
+                        announcement={service.announcement}
+                        small
+                      />
                       <PluginActionMenuButton
                         label={`${name}のメニュー`}
                         onEdit={
                           onEditService
                             ? () => onEditService(service.id)
+                            : undefined
+                        }
+                        onEditAnnouncement={
+                          onEditServiceAnnouncement
+                            ? () => onEditServiceAnnouncement(service.id)
                             : undefined
                         }
                         target={{

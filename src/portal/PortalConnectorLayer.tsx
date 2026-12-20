@@ -145,26 +145,39 @@ export function usePortalConnectors({
           );
 
       // Service tiles anchor on their icon frame: map each rendered
-      // service to the local rect of its icon wrap.
+      // service to the local rect of its icon wrap. An
+      // unrestricted service renders on every frame of its
+      // device; the pressable (management-frame) copy wins.
       const tileRects = new Map<string, ConnectorRect>();
+      const pressableTiles = new Set<string>();
       canvas
         .querySelectorAll<HTMLElement>("[data-service-id]")
         .forEach((tile) => {
           const serviceId = tile.dataset.serviceId;
-          if (!serviceId || tileRects.has(serviceId)) {
+          if (!serviceId) {
+            return;
+          }
+          const pressable = tile.dataset.pressable !== "false";
+          if (pressableTiles.has(serviceId)) {
+            return;
+          }
+          if (tileRects.has(serviceId) && !pressable) {
             return;
           }
           const icon =
             tile.querySelector<HTMLElement>(".ouchi-service-icon-wrap") ??
             tile;
           tileRects.set(serviceId, localRect(icon));
+          if (pressable) {
+            pressableTiles.add(serviceId);
+          }
         });
 
       type ResolvedEndpoint =
         | { kind: "card"; node: ConnectorNode }
         | { kind: "tile"; rect: ConnectorRect };
       const endpointsFor = (
-        deviceId: string,
+        deviceId: string | null,
         interfaceId: string | null,
         serviceId: string | null,
       ): ResolvedEndpoint[] => {
@@ -173,16 +186,23 @@ export function usePortalConnectors({
           if (tile) {
             return [{ kind: "tile", rect: tile }];
           }
-          return cardsFor(deviceId).map(({ node }) => ({
-            kind: "card" as const,
-            node,
-          }));
+          return deviceId === null
+            ? []
+            : cardsFor(deviceId).map(({ node }) => ({
+                kind: "card" as const,
+                node,
+              }));
         }
-        const specific = interfaceId
-          ? cardsFor(deviceId, interfaceId)
-          : [];
+        const specific =
+          interfaceId && deviceId !== null
+            ? cardsFor(deviceId, interfaceId)
+            : [];
         const targets =
-          specific.length > 0 ? specific : cardsFor(deviceId);
+          specific.length > 0
+            ? specific
+            : deviceId === null
+              ? []
+              : cardsFor(deviceId);
         return targets.map(({ node }) => ({ kind: "card" as const, node }));
       };
 

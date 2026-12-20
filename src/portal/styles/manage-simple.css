@@ -1012,3 +1012,25 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Announcement editor (2026-12-20): one line plus its count. */
+.ouchi-announcement-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid #b9c4ce;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.ouchi-announcement-input:focus {
+  border-color: #0f766e;
+  outline: 2px solid rgba(15, 118, 110, 0.25);
+}
+
+.ouchi-announcement-count {
+  margin-top: 4px;
+  color: #77808a;
+  font-size: 12px;
+  text-align: right;
+}

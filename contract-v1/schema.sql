@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS relations (
 );
 CREATE TABLE IF NOT EXISTS services (
   id INTEGER PRIMARY KEY,
-  interface_id INTEGER NOT NULL REFERENCES interfaces(id),
+  interface_id INTEGER REFERENCES interfaces(id),
   subdomain TEXT UNIQUE NOT NULL,
   petname TEXT,
   description TEXT,
@@ -158,7 +158,7 @@ CREATE TABLE IF NOT EXISTS services (
 CREATE TABLE IF NOT EXISTS settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   domain TEXT NOT NULL DEFAULT 'ouchi.local',
-  title TEXT NOT NULL DEFAULT 'あなたのラボ',
+  title TEXT NOT NULL DEFAULT 'うちのラボ',
   properties TEXT NOT NULL DEFAULT '{}'
 );
 -- Key-pair management (May proposal, 2026-11-19; priority undecided).

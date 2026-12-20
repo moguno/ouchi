@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local API
-  version: 2.0.0-rc11
+  version: 2.0.0-rc12
   description: |
     ouchi.local（自宅サーバ用アプライアンス配布物）の REST API の正となる定義。
     台帳（ネットワーク／デバイス／インターフェース／サービス／関係）の CRUD、
@@ -123,12 +123,12 @@ components:
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
     Network:
       type: object
-      required: [id, projectId, name, kind, cidr, accent, description, properties, dhcpRanges, sortOrder, pluginProperties, instructionProperties]
+      required: [id, projectId, name, iconKey, cidr, accent, description, properties, dhcpRanges, sortOrder, pluginProperties, instructionProperties]
       properties:
         id: { type: integer }
         projectId: { type: integer }
         name: { type: string, description: プロジェクト内で一意 }
-        kind: { type: string, enum: [local, trunk, internet, vpn], description: ネットワーク種別。アイコンは種別から導出する }
+        iconKey: { type: ["string", "null"], description: "ネットワークのアイコン参照（url:<URL> または iconify:<prefix>:<name>）。null は既定アイコン" }
         cidr: { type: ["string", "null"] }
         accent: { type: string }
         description: { type: ["string", "null"] }
@@ -150,7 +150,7 @@ components:
       properties:
         projectId: { type: integer }
         name: { type: string }
-        kind: { type: string, enum: [local, trunk, internet, vpn], description: ネットワーク種別。作成時省略は local、更新時省略は保持、明示 null と未知値は 400 }
+        iconKey: { type: ["string", "null"], description: "ネットワークのアイコン参照（url:<URL> または iconify:<prefix>:<name>）。作成時省略は未設定、更新時省略は保持、null または空文字で消去、形式不正は 400。旧 kind は廃止（指定は 400）" }
         cidr: { type: ["string", "null"] }
         accent: { type: string }
         description: { type: ["string", "null"], description: 説明（旧名 note も入力時は一巡受理） }
@@ -366,7 +366,7 @@ components:
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
     Device:
       type: object
-      required: [id, projectId, hostname, petname, properties, category, sshUser, sshPort, sshEnabled, sftpEnabled, monitorEnabled, adminWebEnabled, adminWebScheme, adminWebPort, meterEnabled, description, sortOrder, managementInterfaceId, jumpDeviceId, adminForwardInterfaceId, adminForwardPort, interfaces, pluginProperties, instructionProperties]
+      required: [id, projectId, hostname, petname, properties, category, sshUser, sshPort, sshEnabled, sftpEnabled, monitorEnabled, adminWebEnabled, adminWebScheme, adminWebPort, meterEnabled, description, announcement, iconKey, sortOrder, managementInterfaceId, jumpDeviceId, adminForwardInterfaceId, adminForwardPort, interfaces, pluginProperties, instructionProperties]
       properties:
         id: { type: integer }
         projectId: { type: integer }
@@ -389,6 +389,8 @@ components:
         adminWebPort: { type: ["integer", "null"], description: 管理画面のポート（null はスキームの既定） }
         meterEnabled: { type: boolean }
         description: { type: ["string", "null"] }
+        announcement: { type: ["string", "null"], description: "アナウンス（人間が書く一言、100文字まで。null はなし）" }
+        iconKey: { type: ["string", "null"], description: "デバイスのアイコン参照（url:<URL> または iconify:<prefix>:<name>）。null はカテゴリ既定アイコン" }
         sortOrder: { type: integer }
         managementInterfaceId:
           type: ["integer", "null"]
@@ -422,6 +424,8 @@ components:
         adminWebPort: { type: ["integer", "null"] }
         meterEnabled: { type: boolean }
         description: { type: ["string", "null"], description: 説明（旧名 note も入力時は一巡受理） }
+        announcement: { type: ["string", "null"], description: "アナウンス（100文字まで、超過は 400。更新時に省略すると既存値を保持し、null または空文字で消去）" }
+        iconKey: { type: ["string", "null"], description: "デバイスのアイコン参照（url:<URL> または iconify:<prefix>:<name>）。作成時省略は未設定、更新時省略は保持、null または空文字で消去、形式不正は 400" }
         sortOrder: { type: integer }
         managementInterfaceId: { type: ["integer", "null"] }
         jumpDeviceId: { type: ["integer", "null"], description: "踏み台デバイスの ID（同じプロジェクトのデバイス。null は直接接続。自分自身・別プロジェクト・存在しない ID・循環は 400。更新時に省略すると既存値を保持）" }
@@ -429,13 +433,15 @@ components:
         adminForwardPort: { type: ["integer", "null"], description: "転送元ポート（1〜65535）。adminForwardInterfaceId とペア。更新時に省略すると既存値を保持" }
     Service:
       type: object
-      required: [id, projectId, interfaceId, petname, description, properties, port, protocol, scheme, topPath, monitorPath, serviceUrl, sshUsername, forwardInterfaceId, forwardPort, forwardIp, iconKey, monitorEnabled, sortOrder, url, monitorUrl, pluginProperties, instructionProperties]
+      required: [id, projectId, deviceId, interfaceId, petname, description, announcement, properties, port, protocol, scheme, topPath, monitorPath, serviceUrl, sshUsername, forwardInterfaceId, forwardPort, forwardIp, iconKey, monitorEnabled, sortOrder, url, monitorUrl, pluginProperties, instructionProperties]
       properties:
         id: { type: integer }
         projectId: { type: integer }
-        interfaceId: { type: integer }
+        deviceId: { type: integer, description: "所属デバイスの ID（必須。サービスはデバイスに従属し、SaaSは疑似デバイス配下に置く）。限定なしのサービスは地図でデバイスの全ネットワーク枠に出て、管理インターフェースの枠のものだけ押せる" }
+        interfaceId: { type: ["integer", "null"], description: "特定インターフェースへの限定指定の ID（任意、所属デバイスのインターフェースのみ、null は全インターフェース）。限定指定サービスは地図でそのインターフェースのネットワーク枠に出る。URL は明示 serviceUrl、転送元、限定インターフェースの IP、デバイスの管理インターフェースの IP の順で組み立て、限定インターフェースに IP が無ければ管理インターフェースへ落とさず url は null" }
         petname: { type: string, description: サービス名（必須・重複可） }
         description: { type: ["string", "null"] }
+        announcement: { type: ["string", "null"], description: "アナウンス（人間が書く一言、100文字まで。null はなし）" }
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
@@ -456,11 +462,13 @@ components:
         monitorUrl: { type: ["string", "null"] }
     ServiceInput:
       type: object
-      required: [interfaceId, petname, port]
+      required: [petname, port]
       properties:
-        interfaceId: { type: integer }
+        deviceId: { type: integer, description: "所属デバイスの ID（必須、同一プロジェクトのみ、不存在・別プロジェクト・null は 400）。作成時に省略した場合は interfaceId から導出し、どちらも無ければ 400。更新時に省略すると既存の所属を保持する" }
+        interfaceId: { type: ["integer", "null"], description: "特定インターフェースへの限定指定の ID（任意、同一プロジェクトのみ、不存在・別プロジェクト・所属デバイス以外のインターフェースは 400）。更新時に省略すると既存の限定を保持し、null で限定だけを解除してデバイス従属は維持する" }
         petname: { type: string }
         description: { type: ["string", "null"] }
+        announcement: { type: ["string", "null"], description: "アナウンス（100文字まで、超過は 400。更新時に省略すると既存値を保持し、null または空文字で消去）" }
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
@@ -509,8 +517,8 @@ components:
         projectId: { type: integer }
         relationNameId: { type: integer }
         relationName: { type: string }
-        fromDeviceId: { type: integer }
-        toDeviceId: { type: integer }
+        fromDeviceId: { type: integer, description: "始点デバイスの ID。サービスが端点の場合はその所属デバイス" }
+        toDeviceId: { type: integer, description: "終点デバイスの ID。サービスが端点の場合はその所属デバイス" }
         fromInterfaceId: { type: ["integer", "null"] }
         toInterfaceId: { type: ["integer", "null"] }
         fromInterfaceName: { type: ["string", "null"] }
@@ -869,7 +877,7 @@ components:
             additionalProperties: true
         services:
           type: array
-          description: 監視対象のサービス
+          description: 監視対象のサービス（deviceId は所属デバイスの ID を直接載せる）
           items:
             type: object
             additionalProperties: true
@@ -1147,7 +1155,7 @@ paths:
     get:
       tags: [台帳]
       summary: 台帳 YAML のエクスポート
-      description: 1プロジェクト分の台帳を YAML（ouchi-ledger/25）で返す。project の指定は必須（省略時は 400）。
+      description: 1プロジェクト分の台帳を YAML（ouchi-ledger/27）で返す。project の指定は必須（省略時は 400）。
       operationId: exportLedger
       parameters:
         - name: project
@@ -1167,7 +1175,7 @@ paths:
     post:
       tags: [台帳]
       summary: 台帳 YAML のインポート
-      description: YAML 全体を検証し、問題がなければトランザクションで台帳を置き換える。検証エラー時は DB を変更しない。現行形式は ouchi-ledger/25（デバイスの踏み台参照はキー jumpDevice、サービスの転送元はキー forwardInterface / forwardPort、ネットワーク種別はキー kind で local のとき省略、デバイスの管理画面転送元はキー adminForwardInterface / adminForwardPort で未設定時は省略）。旧形式は段階変換で取り込め、jumpDevice の欠落は直接接続、forwardInterface / forwardPort の欠落は転送元なし、kind の欠落は local、adminForwardInterface / adminForwardPort の欠落は転送元なしとして扱う。
+      description: YAML 全体を検証し、問題がなければトランザクションで台帳を置き換える。検証エラー時は DB を変更しない。現行形式は ouchi-ledger/27（デバイスの踏み台参照はキー jumpDevice、サービスの転送元はキー forwardInterface / forwardPort、ネットワーク／デバイスのアイコンはキー iconKey で未設定時は省略、デバイスの管理画面転送元はキー adminForwardInterface / adminForwardPort で未設定時は省略、デバイス／サービスのアナウンスはキー announcement で未設定時は省略、サービスはキー device（所属デバイス、必須）とキー interface（特定インターフェースへの限定時のみ）で運ぶ）。旧形式は段階変換で取り込め、jumpDevice の欠落は直接接続、forwardInterface / forwardPort の欠落は転送元なし、ネットワークの旧キー kind は非 local を対応アイコンへ変換し local／欠落はアイコン未設定、デバイスの iconKey 欠落はアイコン未設定、adminForwardInterface / adminForwardPort の欠落は転送元なし、announcement の欠落はアナウンスなしとして扱う。/27 で device が欠落したサービスは検証エラーになる（interface のみでも導出しない）。device と interface が食い違う場合も検証エラーになる。/26 以前は interface が必須で、所属デバイスはそのインターフェースから導出する。
       operationId: importLedger
       requestBody:
         required: true

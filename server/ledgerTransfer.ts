@@ -7,7 +7,6 @@ import type {
   PortalProperties,
   PortalServiceInput,
   PortalInterfaceKind,
-  PortalNetworkKind,
 } from "../src/portal/types";
 import { LEDGER_FORMAT } from "./ledgerTypes";
 import type {
@@ -35,6 +34,8 @@ import {
   upgradeV22LedgerDocument,
   upgradeV23LedgerDocument,
   upgradeV24LedgerDocument,
+  upgradeV25LedgerDocument,
+  upgradeV26LedgerDocument,
   upgradeV2LedgerDocument,
   upgradeV3LedgerDocument,
   upgradeV4LedgerDocument,
@@ -63,7 +64,7 @@ type NetworkRow = {
   id: number;
   project_id: number;
   name: string;
-  kind: string | null;
+  icon_key: string | null;
   cidr: string | null;
   accent: string | null;
   description: string | null;
@@ -90,6 +91,8 @@ type DeviceRow = {
   admin_web_port: number | null;
   meter_enabled: number;
   description: string | null;
+  announcement: string | null;
+  icon_key: string | null;
   properties: string;
   plugin_properties: string | null;
   instruction_properties: string | null;
@@ -139,9 +142,11 @@ type RelationRow = {
 type ServiceRow = {
   id: number;
   project_id: number;
-  interface_id: number;
+  device_id: number;
+  interface_id: number | null;
   petname: string;
   description: string | null;
+  announcement: string | null;
   port: number;
   protocol: PortalServiceInput["protocol"];
   scheme: PortalServiceInput["scheme"];
@@ -212,6 +217,8 @@ export function parseLedgerYaml(input: string): LedgerDocument[] {
   // project independently importable.
   return splitV15LedgerDocuments(root).map((doc) =>
     validateDocument(
+      upgradeV26LedgerDocument(
+      upgradeV25LedgerDocument(
       upgradeV24LedgerDocument(
       upgradeV23LedgerDocument(
       upgradeV22LedgerDocument(
@@ -224,6 +231,8 @@ export function parseLedgerYaml(input: string): LedgerDocument[] {
         ),
         ),
         ),
+      ),
+      ),
       ),
       ),
       ),
@@ -277,7 +286,7 @@ export function createLedgerDocument(
   const pid = projectRow.id;
   const networks = database
     .prepare(
-      `SELECT id, project_id, name, kind, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
+      `SELECT id, project_id, name, icon_key, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
        FROM networks WHERE project_id = ? ORDER BY sort_order, name, id`,
     )
     .all(pid) as NetworkRow[];
@@ -285,7 +294,7 @@ export function createLedgerDocument(
     .prepare(
       `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
               ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
-              meter_enabled, description, properties, plugin_properties, instruction_properties, sort_order,
+              meter_enabled, description, announcement, icon_key, properties, plugin_properties, instruction_properties, sort_order,
               management_interface_id, jump_device_id,
               admin_forward_interface_id, admin_forward_port
        FROM devices WHERE project_id = ?
@@ -322,8 +331,8 @@ export function createLedgerDocument(
     .all(pid) as RelationRow[];
   const services = database
     .prepare(
-      `SELECT s.id, s.project_id, s.interface_id,
-              s.petname, s.description, s.port, s.protocol, s.scheme,
+      `SELECT s.id, s.project_id, s.device_id, s.interface_id,
+              s.petname, s.description, s.announcement, s.port, s.protocol, s.scheme,
               s.top_path, s.monitor_path, s.service_url, s.ssh_username, s.icon_key,
               s.forward_interface_id, s.forward_port,
               s.favicon_url, s.monitor_enabled, s.properties, s.plugin_properties, s.instruction_properties, s.sort_order
@@ -394,9 +403,9 @@ export function createLedgerDocument(
     networks: networks.map((network) => ({
       id: network.id,
       name: network.name,
-      // Network kind (ledger/24): emitted only when not local.
-      ...(network.kind && network.kind !== "local"
-        ? { kind: network.kind as PortalNetworkKind }
+      // Network icon (ledger/27): emitted only when set.
+      ...(normalizeServiceIconReference(network.icon_key)
+        ? { iconKey: normalizeServiceIconReference(network.icon_key)! }
         : {}),
       cidr: network.cidr,
       accent: network.accent ?? "",
@@ -430,6 +439,14 @@ export function createLedgerDocument(
         : {}),
       meterEnabled: Boolean(device.meter_enabled),
       description: device.description,
+      // Announcement (ledger/26): emitted only when set.
+      ...(device.announcement
+        ? { announcement: device.announcement }
+        : {}),
+      // Device icon (ledger/27): emitted only when set.
+      ...(normalizeServiceIconReference(device.icon_key)
+        ? { iconKey: normalizeServiceIconReference(device.icon_key)! }
+        : {}),
       properties: parseStoredProperties(device.properties),
       ...emittedPluginProperties(device.plugin_properties),
       ...emittedInstructionProperties(device.instruction_properties),
@@ -495,10 +512,18 @@ export function createLedgerDocument(
     })),
     services: services.map((service) => ({
       id: service.id,
-      device: interfaceDevice.get(service.interface_id)!,
-      interface: service.interface_id,
+      // Ledger/27: device always, interface only when
+      // restricted.
+      device: service.device_id,
+      ...(service.interface_id !== null &&
+      service.interface_id !== undefined
+        ? { interface: service.interface_id }
+        : {}),
       petname: service.petname,
       description: service.description,
+      ...(service.announcement
+        ? { announcement: service.announcement }
+        : {}),
       port: service.port,
       protocol: service.protocol,
       scheme: service.scheme,
@@ -699,14 +724,14 @@ function importProjectDocument(
 
   const networkIds = new Map<number, number>();
   const insertNetwork = database.prepare(
-    `INSERT INTO networks (project_id, name, kind, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order)
+    `INSERT INTO networks (project_id, name, icon_key, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   document.networks.forEach((network, index) => {
     const result = insertNetwork.run(
       projectId,
       network.name,
-      network.kind ?? "local",
+      network.iconKey ?? null,
       network.cidr,
       network.accent,
       network.description,
@@ -724,8 +749,8 @@ function importProjectDocument(
     `INSERT INTO devices
       (project_id, hostname, petname, category, ssh_user, ssh_port,
        ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
-       meter_enabled, description, properties, plugin_properties, instruction_properties, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       meter_enabled, description, announcement, icon_key, properties, plugin_properties, instruction_properties, sort_order)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   document.devices.forEach((device, index) => {
     const result = insertDevice.run(
@@ -743,6 +768,8 @@ function importProjectDocument(
       device.adminWebPort ?? null,
       device.meterEnabled ? 1 : 0,
       device.description,
+      device.announcement ?? null,
+      device.iconKey ?? null,
       JSON.stringify(device.properties),
       serializeProperties(device.pluginProperties ?? {}),
       serializeProperties(device.instructionProperties ?? {}),
@@ -854,19 +881,23 @@ function importProjectDocument(
 
   const insertService = database.prepare(
     `INSERT INTO services
-      (project_id, interface_id, petname, description, port, protocol,
+      (project_id, device_id, interface_id, petname, description, announcement, port, protocol,
        scheme, top_path, monitor_path, service_url, ssh_username, icon_key, favicon_url,
        monitor_enabled, properties, plugin_properties, instruction_properties, sort_order,
        forward_interface_id, forward_port)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const serviceIds = new Map<number, number>();
   document.services.forEach((service, index) => {
     const result = insertService.run(
       projectId,
-      interfaceIds.get(service.interface)!,
+      deviceIds.get(service.device)!,
+      service.interface !== undefined
+        ? interfaceIds.get(service.interface)!
+        : null,
       service.petname,
       service.description,
+      service.announcement ?? null,
       service.port,
       service.protocol,
       service.scheme,

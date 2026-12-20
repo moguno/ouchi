@@ -222,8 +222,8 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     networks.push({
       id: idValue(item.id),
       name: textValue(item.name),
-      ...(item.kind !== undefined && item.kind !== "local"
-        ? { kind: item.kind as LedgerNetwork["kind"] }
+      ...(normalizeServiceIconReference(item.iconKey)
+        ? { iconKey: normalizeServiceIconReference(item.iconKey)! }
         : {}),
       cidr: nullableText(item.cidr),
       accent: textValue(item.accent),
@@ -353,6 +353,12 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         typeof item.adminWebPort === "number" ? item.adminWebPort : null,
       meterEnabled: item.meterEnabled as boolean,
       description: nullableText(item.description ?? item.note),
+      ...(nullableText(item.announcement)
+        ? { announcement: nullableText(item.announcement)! }
+        : {}),
+      ...(normalizeServiceIconReference(item.iconKey)
+        ? { iconKey: normalizeServiceIconReference(item.iconKey)! }
+        : {}),
       properties: normalizeProperties(item.properties),
       ...pluginPropertiesField(item.pluginProperties),
       ...instructionPropertiesField(item.instructionProperties),
@@ -599,9 +605,11 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       item.faviconUrl,
     );
     const synthetic: PortalServiceInput = {
+      deviceId: index + 1,
       interfaceId: index + 1,
       petname: textValue(item.petname),
       description: nullableText(item.description),
+      announcement: nullableText(item.announcement),
       port: item.port as number,
       protocol: item.protocol as PortalServiceInput["protocol"],
       scheme: item.scheme as PortalServiceInput["scheme"],
@@ -633,13 +641,37 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         message: "idは必須です",
       });
     }
-    for (const field of ["device", "interface"] as const) {
-      if (idValue(item[field]) === 0) {
-        issues.push({
-          path: `services[${index}].${field}`,
-          message: `${field}のIDは必須です`,
-        });
-      }
+    // Device-subordinate services (ledger/27): the device
+    // key is required (device alone is a plain subordinate
+    // service, device + interface is restricted to that
+    // interface); a missing device is a validation error,
+    // never derived here. Pre-/27 documents reach here
+    // through the upgrade step, which derives the device
+    // from the required interface and stamps a missing
+    // interface as 0 so it is rejected.
+    const hasInterface =
+      item.interface !== undefined && item.interface !== null;
+    if (idValue(item.device) === 0) {
+      issues.push({
+        path: `services[${index}].device`,
+        message: "deviceのIDは必須です",
+      });
+    }
+    if (hasInterface && idValue(item.interface) === 0) {
+      issues.push({
+        path: `services[${index}].interface`,
+        message: "interfaceのIDは必須です",
+      });
+    }
+    if (
+      item.announcement !== undefined &&
+      item.announcement !== null &&
+      typeof item.announcement !== "string"
+    ) {
+      issues.push({
+        path: `services[${index}].announcement`,
+        message: "アナウンスが不正です",
+      });
     }
     if (
       item.monitorEnabled !== undefined &&
@@ -676,9 +708,12 @@ export function validateDocument(root: RecordValue): LedgerDocument {
     services.push({
       id: idValue(item.id),
       device: idValue(item.device),
-      interface: idValue(item.interface),
+      ...(hasInterface ? { interface: idValue(item.interface) } : {}),
       petname: textValue(item.petname),
       description: nullableText(item.description),
+      ...(nullableText(item.announcement)
+        ? { announcement: nullableText(item.announcement)! }
+        : {}),
       port: item.port as number,
       protocol: item.protocol as PortalServiceInput["protocol"],
       scheme: item.scheme as PortalServiceInput["scheme"],
@@ -900,7 +935,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       if (!service) {
         return undefined;
       }
-      return interfaceById.get(service.interface)?.device.id;
+      return service.device;
     }
     return endpoint.device;
   };
@@ -987,11 +1022,14 @@ export function validateDocument(root: RecordValue): LedgerDocument {
   });
 
   services.forEach((service, index) => {
-    if (!deviceById.has(service.device)) {
+    if (service.device !== 0 && !deviceById.has(service.device)) {
       issues.push({
         path: `services[${index}].device`,
         message: `デバイスID ${service.device} が存在しません`,
       });
+    }
+    if (service.interface === undefined) {
+      return;
     }
     const ifaceEntry = interfaceById.get(service.interface);
     if (!ifaceEntry) {
@@ -999,7 +1037,9 @@ export function validateDocument(root: RecordValue): LedgerDocument {
         path: `services[${index}].interface`,
         message: `インターフェースID ${service.interface} が存在しません`,
       });
-    } else if (ifaceEntry.device.id !== service.device) {
+      return;
+    }
+    if (ifaceEntry.device.id !== service.device) {
       issues.push({
         path: `services[${index}].interface`,
         message: `インターフェースID ${service.interface} はデバイスID ${service.device} に属していません`,

@@ -110,7 +110,7 @@ const projectInputProperties = {
   title: {
     type: "string",
     description:
-      "このプロジェクトのouchi（ポータル）のタイトル。省略時は「あなたのラボ」。",
+      "このプロジェクトのouchi（ポータル）のタイトル。省略時は「うちのラボ」。",
   },
   properties: {
     ...propertiesSchema,
@@ -128,10 +128,10 @@ const sortOrderProperty = {
 const networkInputProperties = {
   projectId: projectIdProperty,
   name: { type: "string" },
-  kind: {
-    type: "string",
+  iconKey: {
+    type: ["string", "null"],
     description:
-      "ネットワーク種別 local / trunk / internet / vpn（作成時省略は local、更新時省略は保持）",
+      "ネットワークのアイコン参照 url:<URL> または iconify:<prefix>:<name>（作成時省略は未設定、更新時省略は保持、null または空文字で消去）",
   },
   cidr: { type: ["string", "null"] },
   accent: { type: "string" },
@@ -169,6 +169,16 @@ const deviceInputProperties = {
   },
   meterEnabled: { type: "boolean" },
   description: { type: ["string", "null"] },
+  announcement: {
+    type: ["string", "null"],
+    description:
+      "アナウンス（人間が書く一言、100文字まで。カードに吹き出しで表示）。更新時に省略すると既存値を保持し、null または空文字で消去します。",
+  },
+  iconKey: {
+    type: ["string", "null"],
+    description:
+      "デバイスのアイコン参照 url:<URL> または iconify:<prefix>:<name>（作成時省略は未設定でカテゴリ既定アイコン、更新時省略は保持、null または空文字で消去）",
+  },
   properties: propertiesSchema,
   sortOrder: sortOrderProperty,
 };
@@ -200,12 +210,26 @@ const interfaceInputProperties = {
 
 const serviceInputProperties = {
   projectId: projectIdProperty,
-  interfaceId: idSchema,
+  deviceId: {
+    type: "integer",
+    description:
+      "所属デバイスのID（必須。サービスはデバイスに従属し、SaaSは疑似デバイス配下に置きます）。作成時に省略・null は400（interfaceId のみ指定した場合は所属デバイスをそのインターフェースから導出します）。更新時に省略すると既存の所属を保持し、null は400です。",
+  },
+  interfaceId: {
+    type: ["integer", "null"],
+    description:
+      "特定インターフェースへの限定指定（任意）。指定する場合はそのインターフェースが所属デバイスのものでなければ400。更新時に省略すると既存の限定を保持し、null で限定だけを解除してデバイス従属は維持します。限定時はそのインターフェースのIPで、限定なしではデバイスの管理インターフェースのIPでURLを組み立てます。",
+  },
   petname: {
     type: "string",
     description: "サービスの表示名です。必須です。",
   },
   description: { type: ["string", "null"] },
+  announcement: {
+    type: ["string", "null"],
+    description:
+      "アナウンス（人間が書く一言、100文字まで。タイルに吹き出しで表示）。更新時に省略すると既存値を保持し、null または空文字で消去します。",
+  },
   port: {
     type: "integer",
     description:
@@ -895,13 +919,7 @@ const TOOLS: McpTool[] = [
       "service",
       "サービス",
       serviceInputProperties,
-      [
-        "interfaceId",
-        "petname",
-        "port",
-        "protocol",
-        "scheme",
-      ],
+      ["deviceId", "petname", "port", "protocol", "scheme"],
     ),
     createHandler((client, body) => client.createService(body), serviceBody),
   ),
@@ -911,7 +929,6 @@ const TOOLS: McpTool[] = [
       "サービス",
       serviceInputProperties,
       [
-        "interfaceId",
         "petname",
         "description",
         "port",
@@ -1317,16 +1334,22 @@ function serviceOwner(
   networkName?: string;
 } {
   const context = interfaceContext(data);
-  const iface = context.interfaceById.get(service.interfaceId);
-  const device = iface
-    ? context.deviceById.get(iface.deviceId)
-    : undefined;
+  const iface =
+    service.interfaceId === null
+      ? undefined
+      : context.interfaceById.get(service.interfaceId);
+  const device = context.deviceById.get(service.deviceId);
+  const networkIface =
+    iface ??
+    (device?.managementInterfaceId != null
+      ? context.interfaceById.get(device.managementInterfaceId)
+      : undefined);
   return {
     interface: iface,
     device,
     networkName:
-      iface && iface.networkId !== null
-        ? context.networkNameById.get(iface.networkId)
+      networkIface && networkIface.networkId !== null
+        ? context.networkNameById.get(networkIface.networkId)
         : undefined,
   };
 }
@@ -1405,6 +1428,9 @@ function networkBody(args: ToolArguments): PortalNetworkInput {
   return {
     ...projectIdField(args),
     name: stringArgument(args, "name"),
+    ...(Object.hasOwn(args, "iconKey")
+      ? { iconKey: args.iconKey as PortalNetworkInput["iconKey"] }
+      : {}),
     cidr: args.cidr as string | null | undefined,
     accent: stringArgument(args, "accent"),
     description: args.description as string | null | undefined,
@@ -1442,6 +1468,12 @@ function deviceBody(args: ToolArguments): PortalDeviceInput {
       : {}),
     meterEnabled: args.meterEnabled as boolean,
     description: args.description as string | null | undefined,
+    ...(Object.hasOwn(args, "announcement")
+      ? { announcement: args.announcement as string | null }
+      : {}),
+    ...(Object.hasOwn(args, "iconKey")
+      ? { iconKey: args.iconKey as PortalDeviceInput["iconKey"] }
+      : {}),
     sortOrder: args.sortOrder as number | undefined,
     ...(Object.hasOwn(args, "properties")
       ? {
@@ -1476,9 +1508,17 @@ function interfaceBody(args: ToolArguments): PortalInterfaceInput {
 function serviceBody(args: ToolArguments): PortalServiceInput {
   return {
     ...projectIdField(args),
-    interfaceId: numberArgument(args, "interfaceId"),
+    ...(Object.hasOwn(args, "deviceId")
+      ? { deviceId: args.deviceId as number }
+      : {}),
+    ...(Object.hasOwn(args, "interfaceId")
+      ? { interfaceId: args.interfaceId as number | null }
+      : {}),
     petname: stringArgument(args, "petname"),
     description: args.description as string | null | undefined,
+    ...(Object.hasOwn(args, "announcement")
+      ? { announcement: args.announcement as string | null }
+      : {}),
     port: numberArgument(args, "port"),
     protocol: args.protocol as PortalServiceInput["protocol"],
     scheme: args.scheme as PortalServiceInput["scheme"],

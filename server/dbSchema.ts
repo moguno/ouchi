@@ -57,6 +57,12 @@ export type DbOptions = {
   networkKindMigrationPath?: string;
   deviceAdminForwardMigrationPath?: string;
   projectScopedUniqueNamesMigrationPath?: string;
+  announcementMigrationPath?: string;
+  networkIconMigrationPath?: string;
+  deviceIconMigrationPath?: string;
+  orphanServiceMigrationPath?: string;
+  serviceDeviceMigrationPath?: string;
+  serviceDeviceRequiredMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -1059,6 +1065,144 @@ export function applySchemaAndMigrations(
           );
         database.exec(
           readFileSync(projectScopedUniqueNamesMigrationPath, "utf8"),
+        );
+      }
+
+      // Devices and services gain an announcement (054,
+      // 2026-12-20): one human-written line shown as a speech
+      // bubble. Existing rows stay null.
+      const deviceColumnsFor054 = database
+        .prepare("PRAGMA table_info(devices)")
+        .all() as Array<{ name: string }>;
+      if (
+        !deviceColumnsFor054.some(
+          (column) => column.name === "announcement",
+        )
+      ) {
+        const announcementMigrationPath =
+          options.announcementMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "054_announcement.sql",
+          );
+        database.exec(readFileSync(announcementMigrationPath, "utf8"));
+      }
+
+      // Networks trade their kind for an optional icon_key
+      // (055, 2026-12-20): non-local kinds convert to the icon
+      // they used to derive, local becomes null, and the kind
+      // column is dropped.
+      const networkColumnsFor055 = database
+        .prepare("PRAGMA table_info(networks)")
+        .all() as Array<{ name: string }>;
+      if (
+        !networkColumnsFor055.some(
+          (column) => column.name === "icon_key",
+        )
+      ) {
+        const networkIconMigrationPath =
+          options.networkIconMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "055_network_icon.sql",
+          );
+        database.exec(readFileSync(networkIconMigrationPath, "utf8"));
+      }
+
+      // Devices gain an optional icon_key (056, 2026-12-20):
+      // null keeps the category default icon, derived on the
+      // display side and never stored. Existing rows stay null.
+      const deviceColumnsFor056 = database
+        .prepare("PRAGMA table_info(devices)")
+        .all() as Array<{ name: string }>;
+      if (
+        !deviceColumnsFor056.some(
+          (column) => column.name === "icon_key",
+        )
+      ) {
+        const deviceIconMigrationPath =
+          options.deviceIconMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "056_device_icon.sql",
+          );
+        database.exec(readFileSync(deviceIconMigrationPath, "utf8"));
+      }
+
+      // Services may have no owning interface (057, 2026-12-20):
+      // interface_id becomes nullable via a table rebuild.
+      const serviceColumnsFor057 = database
+        .prepare("PRAGMA table_info(services)")
+        .all() as Array<{ name: string; notnull: number }>;
+      if (
+        serviceColumnsFor057.some(
+          (column) =>
+            column.name === "interface_id" && column.notnull === 1,
+        )
+      ) {
+        const orphanServiceMigrationPath =
+          options.orphanServiceMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "057_orphan_service.sql",
+          );
+        database.exec(readFileSync(orphanServiceMigrationPath, "utf8"));
+      }
+
+      // Services become subordinate to a device (058,
+      // 2026-12-20): device_id is the owner, interface_id an
+      // optional restriction within it. Existing rows derive
+      // the device from their interface.
+      const serviceColumnsFor058 = database
+        .prepare("PRAGMA table_info(services)")
+        .all() as Array<{ name: string }>;
+      if (
+        !serviceColumnsFor058.some(
+          (column) => column.name === "device_id",
+        )
+      ) {
+        const serviceDeviceMigrationPath =
+          options.serviceDeviceMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "058_service_device.sql",
+          );
+        database.exec(readFileSync(serviceDeviceMigrationPath, "utf8"));
+      }
+
+      // Orphan services are abolished (059, 2026-12-20):
+      // device_id becomes NOT NULL via a table rebuild. A
+      // row with neither device nor interface fails the
+      // rebuild rather than being dropped.
+      const serviceColumnsFor059 = database
+        .prepare("PRAGMA table_info(services)")
+        .all() as Array<{ name: string; notnull: number }>;
+      if (
+        serviceColumnsFor059.some(
+          (column) =>
+            column.name === "device_id" && column.notnull === 0,
+        )
+      ) {
+        const serviceDeviceRequiredMigrationPath =
+          options.serviceDeviceRequiredMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "059_service_device_required.sql",
+          );
+        database.exec(
+          readFileSync(serviceDeviceRequiredMigrationPath, "utf8"),
         );
       }
 

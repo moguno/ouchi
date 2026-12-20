@@ -45,7 +45,7 @@ import type { EventApi, OutboundEvent } from "./eventApi";
 /** ouchi's own version, announced on connect so a plugin can
  * tell what it is talking to. Kept in step with the OpenAPI
  * books' info.version. */
-export const OUCHI_VERSION = "2.0.0-rc11";
+export const OUCHI_VERSION = "2.0.0-rc12";
 
 export interface PluginView extends PluginRecord {
   lastOkAt: number | null;

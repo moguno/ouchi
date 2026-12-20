@@ -9,7 +9,11 @@ import { useEffect, useRef, useState } from "react";
 import { IconifyPicker } from "../IconifyPicker";
 import { iconifyIconUrl } from "../iconCatalog";
 import { ServiceIcon } from "../icons";
-import type { PortalIconReference } from "../types";
+import { DeviceIcon } from "../DeviceCard";
+import type {
+  PortalDeviceCategory,
+  PortalIconReference,
+} from "../types";
 
 /** Editor kinds. The first eight match the plugin property
  * schema types one to one; ranges and readonly are main-only. */
@@ -71,6 +75,11 @@ export interface PropertyRow {
   keyLabel?: string;
   /** For the icon editor: preview fallback URL. */
   serviceUrl?: string;
+  /** For the icon editor: icon shown when the value is unset. */
+  defaultIconKey?: PortalIconReference;
+  /** For the icon editor: device category whose default mark
+   * shows when the value is unset. */
+  defaultDeviceCategory?: PortalDeviceCategory;
   /** Row-level disable (e.g. mutually exclusive fields). */
   disabled?: boolean;
   /** Undefined means read-only. Rejection reverts the editor. */
@@ -793,7 +802,11 @@ function IconEditor({
         onClick={() => setOpen(true)}
         type="button"
       >
-        <ServiceIcon iconKey={value} serviceUrl={row.serviceUrl} size={26} />
+        {value || !row.defaultDeviceCategory ? (
+          <ServiceIcon iconKey={value ?? row.defaultIconKey ?? null} serviceUrl={row.serviceUrl} size={26} />
+        ) : (
+          <DeviceIcon category={row.defaultDeviceCategory} size={26} />
+        )}
         <span>{label}</span>
       </button>
       {open && (

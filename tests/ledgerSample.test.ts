@@ -13,7 +13,7 @@ describe("Pages sample ledger", () => {
     expect(documents).toHaveLength(1);
     const ledger = documents[0];
 
-    expect(ledger.format).toBe("ouchi-ledger/25");
+    expect(ledger.format).toBe("ouchi-ledger/27");
     expect(ledger.settings.color).toBe("#c0a359");
     expect(ledger.project).toBe("デフォルト");
     expect(ledger.settings.title).toBe("あなたのおうち環境");
@@ -173,7 +173,10 @@ describe("Pages sample ledger", () => {
     ).toBe(true);
     expect(
       ledger.services.every((service) => {
-        const entry = interfaceById.get(service.interface);
+        const entry =
+          service.interface === undefined
+            ? undefined
+            : interfaceById.get(service.interface);
         return entry !== undefined && entry.device.id === service.device;
       }),
     ).toBe(true);
@@ -206,7 +209,9 @@ describe("Pages sample ledger", () => {
       );
       expect(
         ledger.services.some(
-          (service) => deviceById.get(service.device)?.hostname === hostname,
+          (service) =>
+            service.device !== undefined &&
+            deviceById.get(service.device)?.hostname === hostname,
         ),
       ).toBe(true);
     }
@@ -525,6 +530,7 @@ describe("Pages sample ledger", () => {
     ).toBe("physical");
     expect(
       ledger.services.filter((service) =>
+        service.device !== undefined &&
         ["basalt-db", "onyx-db"].includes(
           deviceById.get(service.device)?.hostname ?? "",
         ),
@@ -661,7 +667,7 @@ describe("ouchi-ledger/17 compatibility", () => {
     const documents = parseLedgerYaml(legacy);
     expect(documents).toHaveLength(1);
     const ledger = documents[0];
-    expect(ledger.format).toBe("ouchi-ledger/25");
+    expect(ledger.format).toBe("ouchi-ledger/27");
     expect(ledger.networks[0].id).toBe(1);
     expect(ledger.devices[0].id).toBe(1);
     expect(ledger.devices[0].interfaces[0].id).toBe(1);
@@ -718,7 +724,7 @@ describe("per-project YAML documents", () => {
     expect(documents[0].networks.map((n) => n.name)).toEqual(["LAN-A"]);
     // The second project gets the default ouchi, not the first one's.
     expect(documents[1].project).toBe("実験");
-    expect(documents[1].settings.title).toBe("あなたのラボ");
+    expect(documents[1].settings.title).toBe("うちのラボ");
     expect(documents[1].settings.properties).toEqual({});
     expect(documents[1].networks.map((n) => n.name)).toEqual(["LAN-B"]);
   });

@@ -1,5 +1,9 @@
-/* 3-pane management screen (2026-12-11): left tabs,
-   middle hierarchy column, right property editor. */
+/* 3-pane management screen: tabs on top, fixed 3 panes
+   below (left list 300px / middle 220px / right property
+   editor). Only the devices tab uses the middle pane
+   (interfaces over services); other tabs leave it blank.
+   The middle rows carry names only (no grey sublabels), so
+   the pane stays narrow and the editor gets the width. */
 
 .ouchi-m3 {
   display: flex;
@@ -22,22 +26,22 @@
   min-height: 0;
 }
 
-/* Left: tabs */
+/* Top: tabs */
 .ouchi-m3 .ouchi-m3-tabs {
   display: flex;
-  flex-direction: column;
-  width: 150px;
   flex: none;
-  padding: 10px 0;
+  gap: 2px;
+  padding: 6px 10px 0;
   background: #f4f5f7;
-  border-right: 1px solid #d8dce2;
+  border-bottom: 1px solid #d8dce2;
 }
 
 .ouchi-m3 .ouchi-m3-tabs button {
-  padding: 9px 16px;
-  border: 0;
+  padding: 7px 16px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
   background: none;
-  text-align: left;
   font-size: 14px;
   color: #25303a;
   cursor: pointer;
@@ -48,19 +52,58 @@
 }
 
 .ouchi-m3 .ouchi-m3-tabs button.is-active {
-  background: #6259d8;
-  color: #fff;
-  font-weight: 600;
+  background: #fff;
+  border-color: #d8dce2;
+  font-weight: 700;
+  box-shadow: 0 1px 0 #fff;
 }
 
-/* Middle: hierarchy column */
-.ouchi-m3 .ouchi-m3-middle {
+/* Left: entity list */
+.ouchi-m3 .ouchi-m3-left {
   display: flex;
   flex-direction: column;
-  width: 320px;
+  width: 300px;
   flex: none;
   border-right: 1px solid #d8dce2;
   background: #fff;
+}
+
+/* Middle: interfaces over services (devices tab only) */
+.ouchi-m3 .ouchi-m3-middle {
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  flex: none;
+  border-right: 1px solid #d8dce2;
+  background: #fff;
+}
+
+.ouchi-m3 .ouchi-m3-left.is-blank,
+.ouchi-m3 .ouchi-m3-middle.is-blank {
+  background: #fbfcfd;
+}
+
+.ouchi-m3 .ouchi-m3-tier {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.ouchi-m3 .ouchi-m3-tier + .ouchi-m3-tier {
+  border-top: 1px solid #d8dce2;
+}
+
+.ouchi-m3 .ouchi-m3-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  padding: 7px 6px 7px 14px;
+  border-bottom: 1px solid #e4e8ee;
+  color: #5b6472;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .ouchi-m3 .ouchi-m3-list {
@@ -82,28 +125,14 @@
   padding: 2px 8px 2px 4px;
 }
 
-.ouchi-m3 .ouchi-m3-item.is-indent {
-  padding-left: 30px;
-}
-
 .ouchi-m3 .ouchi-m3-item.is-selected {
   background: #eceafd;
 }
 
-.ouchi-m3 .ouchi-m3-expander {
-  width: 22px;
-  flex: none;
-  border: 0;
-  background: none;
-  color: #6b7684;
-  font-size: 11px;
-  cursor: pointer;
-  padding: 4px 0;
-}
-
-.ouchi-m3 .ouchi-m3-expander-spacer {
-  width: 22px;
-  flex: none;
+/* The device owning the middle pane, while one of its
+   interfaces or services is picked. */
+.ouchi-m3 .ouchi-m3-item.is-context {
+  background: #f3f1fd;
 }
 
 .ouchi-m3 .ouchi-m3-item-label {
@@ -123,7 +152,19 @@
   overflow: hidden;
 }
 
+.ouchi-m3 .ouchi-m3-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ouchi-m3 .ouchi-m3-item-label small {
+  flex: 0 1 auto;
+  max-width: 50%;
+  min-width: 0;
+  margin-left: auto;
+  padding-left: 8px;
   color: #8a94a3;
   font-size: 12.5px;
   overflow: hidden;
@@ -175,19 +216,10 @@
   text-decoration: underline;
 }
 
-.ouchi-m3 .ouchi-m3-add.is-indent {
-  padding-left: 56px;
-}
-
 .ouchi-m3 .ouchi-m3-add:disabled {
   color: #b3bac4;
   cursor: default;
   text-decoration: none;
-}
-
-.ouchi-m3 .ouchi-m3-middle-header {
-  border-bottom: 1px solid #e4e8ee;
-  padding: 9px 4px;
 }
 
 .ouchi-m3 .ouchi-m3-plugin-add {
@@ -443,11 +475,6 @@
   padding: 0 !important;
   flex: none;
   align-self: center;
-}
-
-/* Settings tab: the middle column has nothing to pick. */
-.ouchi-m3 .ouchi-m3-middle.is-disabled {
-  background: #f2f4f7;
 }
 
 /* Icon picker inside a property row: keep it within the cell. */

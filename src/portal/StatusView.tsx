@@ -2,7 +2,11 @@ import "./styles/status-view.css";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { deviceName } from "./portalPresentation";
 import { sortNetworksForDisplay } from "./networkOrder";
-import { DeviceCategoryIcon, StatusBubble } from "./DeviceCard";
+import {
+  DeviceCategoryIcon,
+  DeviceIcon,
+  StatusBubble,
+} from "./DeviceCard";
 import {
   DEVICE_CATEGORY_LABELS,
   PORTAL_DEVICE_CATEGORIES,
@@ -223,21 +227,19 @@ export function StatusView({
   display,
   status,
   onEditDevice,
+  onEditDeviceAnnouncement,
 }: {
   onEditDevice?: (deviceId: string) => void;
+  onEditDeviceAnnouncement?: (deviceId: string) => void;
   data: PortalDataV2;
   /** display.* resolution inputs (project instruction layer +
    * plugin declarations); absent = important-flag behaviour. */
   display?: StatusDisplayContext;
   status: StatusResponseView | null;
 }) {
-  // The detail popup is opened from one card, and its integrated
-  // band mirrors that card's bubble — so the click's network is
-  // part of the selection, not just the device (2026-12-08).
-  const [detailCard, setDetailCard] = useState<{
-    deviceId: string;
-    networkKey: string;
-  } | null>(null);
+  const [detailDeviceId, setDetailDeviceId] = useState<string | null>(
+    null,
+  );
   const deviceEntries = new Map(
     (status?.devices ?? []).map((entry) => [entry.id, entry]),
   );
@@ -252,75 +254,23 @@ export function StatusView({
       (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
       deviceName(a).localeCompare(deviceName(b), "ja"),
   );
-  // Cards are sectioned like the map view (2026-12-07): network
-  // sections on the outside, device categories inside each
-  // network. A device appears under every network it has an
-  // interface on; devices without a networked interface gather
-  // in the trailing no-network section.
+  // Cards are grouped by category only (2026-12-20 A案): no
+  // network sections, and a multi-NIC device gets one card.
+  // Its networks are named on the card instead.
   const categorize = (members: PortalDevice[]) =>
     PORTAL_DEVICE_CATEGORIES.map((category) => ({
       category,
       devices: members.filter((device) => device.category === category),
     })).filter((group) => group.devices.length > 0);
+  const categoryGroups = categorize(devices);
   const knownNetworkIds = new Set(data.networks.map((n) => n.id));
-  // Interfaces of the member devices that belong to one
-  // section — the same scoping the cards' IP lines use.
-  const scopedIfaceCount = (members: PortalDevice[], key: string) =>
-    members.reduce(
-      (sum, device) =>
-        sum +
-        (interfacesByDevice.get(device.id) ?? []).filter((iface) =>
-          key === "__none__"
-            ? !iface.networkId || !knownNetworkIds.has(iface.networkId)
-            : iface.networkId === key,
-        ).length,
-      0,
-    );
-  const networkGroups = (() => {
-    const groups: Array<{
-      key: string;
-      name: string;
-      cidr?: string;
-      accent?: string;
-      count: number;
-      interfaceCount: number;
-      categories: ReturnType<typeof categorize>;
-    }> = [];
-    for (const network of sortNetworksForDisplay(data.networks)) {
-      const members = devices.filter((device) =>
-        (interfacesByDevice.get(device.id) ?? []).some(
-          (iface) => iface.networkId === network.id,
-        ),
-      );
-      if (members.length > 0) {
-        groups.push({
-          key: network.id,
-          name: network.name,
-          cidr: network.cidr,
-          accent: network.accent,
-          count: members.length,
-          interfaceCount: scopedIfaceCount(members, network.id),
-          categories: categorize(members),
-        });
-      }
-    }
-    const noNetwork = devices.filter(
-      (device) =>
-        !(interfacesByDevice.get(device.id) ?? []).some(
-          (iface) => iface.networkId && knownNetworkIds.has(iface.networkId),
-        ),
-    );
-    if (noNetwork.length > 0) {
-      groups.push({
-        key: "__none__",
-        name: "ネットワークなし",
-        count: noNetwork.length,
-        interfaceCount: scopedIfaceCount(noNetwork, "__none__"),
-        categories: categorize(noNetwork),
-      });
-    }
-    return groups;
-  })();
+  const networksById = new Map(data.networks.map((n) => [n.id, n]));
+  const networkOrder = new Map(
+    sortNetworksForDisplay(data.networks).map((n, index) => [
+      n.id,
+      index,
+    ]),
+  );
   const bubbleMaps = status
     ? statusBubbleMaps(
         status,
@@ -345,12 +295,9 @@ export function StatusView({
     device: PortalDevice,
     iface: (typeof data.interfaces)[number] | undefined,
   ) => {
-    const deviceIfaceIds = new Set(
-      (interfacesByDevice.get(device.id) ?? []).map((item) => item.id),
-    );
     const sshServices = data.services.filter(
       (service) =>
-        service.scheme === "ssh" && deviceIfaceIds.has(service.interfaceId),
+        service.scheme === "ssh" && service.deviceId === device.id,
     );
     return buildDeviceConnectUrls(device, sshServices, iface, {
       devices: data.devices,
@@ -358,31 +305,65 @@ export function StatusView({
     });
   };
 
-  const cardFor = (device: PortalDevice, networkKey: string) => {
+  // The judgement is device-level, filed under every network
+  // key the device sits on; any one of them reads the same.
+  const bubbleFor = (device: PortalDevice) => {
+    if (!bubbleMaps) {
+      return undefined;
+    }
+    for (const iface of interfacesByDevice.get(device.id) ?? []) {
+      const key =
+        iface.networkId && knownNetworkIds.has(iface.networkId)
+          ? iface.networkId
+          : NO_NETWORK_KEY;
+      const bubble = bubbleMaps.byDeviceNetwork.get(
+        `${device.id}:${key}`,
+      );
+      if (bubble) {
+        return bubble;
+      }
+    }
+    return bubbleMaps.byDeviceNetwork.get(
+      `${device.id}:${NO_NETWORK_KEY}`,
+    );
+  };
+
+  const cardFor = (device: PortalDevice) => {
     const entry = deviceEntries.get(Number(device.id));
     const modes = entry
       ? resolveDisplayModes(entry, display)
       : new Map<string, DisplayMode>();
-    const bubble = bubbleMaps?.byDeviceNetwork.get(
-      `${device.id}:${networkKey}`,
-    );
+    const bubble = bubbleFor(device);
     // The card shows the important keys, in report order: the
     // display.* select when the reporter declares it, else the
     // reported important flag (2026-12-10 / 2026-12-13).
     const keys = cardPropertyKeys(entry?.properties, modes);
-    // The card sits inside one network's section, so its IP line
-    // lists only that network's interfaces (2026-12-07) — the
-    // no-network section lists interfaces without a known
-    // network. The detail popup still shows them all.
-    const ifaces = (interfacesByDevice.get(device.id) ?? []).filter(
-      (iface) =>
-        networkKey === "__none__"
-          ? !iface.networkId || !knownNetworkIds.has(iface.networkId)
-          : iface.networkId === networkKey,
+    // Every interface's IP is listed on the one card
+    // (2026-12-20 A案), the management interface marked.
+    const ifaces = interfacesByDevice.get(device.id) ?? [];
+    const deviceNetworks = [
+      ...new Map(
+        ifaces
+          .filter(
+            (iface) =>
+              iface.networkId && knownNetworkIds.has(iface.networkId),
+          )
+          .map((iface) => {
+            const network = networksById.get(iface.networkId!)!;
+            return [network.id, network] as const;
+          }),
+      ).values(),
+    ].sort(
+      (a, b) =>
+        (networkOrder.get(a.id) ?? 0) - (networkOrder.get(b.id) ?? 0),
     );
     const connect = connectUrlsFor(
       device,
-      ifaces.find((iface) => iface.ip.trim()),
+      ifaces.find(
+        (iface) =>
+          iface.id === device.managementInterfaceId &&
+          iface.ip.trim(),
+      ) ?? ifaces.find((iface) => iface.ip.trim()),
     );
     const statusExpected =
       entry?.statusExpected ?? Boolean(device.managementInterfaceId);
@@ -394,14 +375,19 @@ export function StatusView({
           device.monitorEnabled === false ? " is-unmonitored" : ""
         }`}
         key={device.id}
-        onClick={() => setDetailCard({ deviceId: device.id, networkKey })}
+        onClick={() => setDetailDeviceId(device.id)}
       >
         {/* The map view's alarm bubble, shared as-is (2026-12-14):
             warning yellow, err+ red, timeout purple, several
             alarms cycling every three seconds. The bubble info
             already excludes hidden keys. */}
-        <StatusBubble info={bubble} />
+        <StatusBubble announcement={device.announcement} info={bubble} />
         <header>
+          <DeviceIcon
+            category={device.category}
+            iconKey={device.iconKey}
+            size={20}
+          />
           <h3>{deviceName(device)}</h3>
           <PluginActionMenuButton
             label={`${deviceName(device)}へのプラグインアクション`}
@@ -415,18 +401,52 @@ export function StatusView({
               onEdit={
                 onEditDevice ? () => onEditDevice(device.id) : undefined
               }
+              onEditAnnouncement={
+                onEditDeviceAnnouncement
+                  ? () => onEditDeviceAnnouncement(device.id)
+                  : undefined
+              }
               targets={connect}
             />
           )}
         </header>
-        <p className="ouchi-status-card-sub">
-          {ifaces.length > 0
-            ? ifaces.map((iface) => iface.ip).join(" / ")
-            : "インターフェースなし"}
-          {statusExpected && entry?.timedOut && entry.level !== null
-            ? ` ・ 最終受信 ${entry.lastModified ? formatElapsed(Date.now() - Date.parse(entry.lastModified)) : ""}`
-            : ""}
-        </p>
+        {deviceNetworks.length > 0 && (
+          <p className="ouchi-status-card-networks">
+            {deviceNetworks.map((network, index) => (
+              <Fragment key={network.id}>
+                {index > 0 && (
+                  <span className="ouchi-status-card-network-sep">
+                    ・
+                  </span>
+                )}
+                <span style={{ color: network.accent }}>
+                  {network.name}
+                </span>
+              </Fragment>
+            ))}
+          </p>
+        )}
+        <div className="ouchi-status-card-ips">
+          {ifaces.length > 0 ? (
+            ifaces.map((iface) => (
+              <p className="ouchi-status-card-sub" key={iface.id}>
+                {iface.ip.trim() ? iface.ip : iface.name}
+                {iface.id === device.managementInterfaceId
+                  ? "（管理）"
+                  : ""}
+              </p>
+            ))
+          ) : (
+            <p className="ouchi-status-card-sub">
+              インターフェースなし
+            </p>
+          )}
+          {statusExpected && entry?.timedOut && entry.level !== null && (
+            <p className="ouchi-status-card-sub">
+              {`最終受信 ${entry.lastModified ? formatElapsed(Date.now() - Date.parse(entry.lastModified)) : ""}`}
+            </p>
+          )}
+        </div>
         <dl className="ouchi-status-metrics">
           {keys.map((key) => (
             <div className="ouchi-status-metric-row" key={key}>
@@ -453,8 +473,8 @@ export function StatusView({
     );
   };
 
-  const detailDevice = detailCard
-    ? data.devices.find((device) => device.id === detailCard.deviceId)
+  const detailDevice = detailDeviceId
+    ? data.devices.find((device) => device.id === detailDeviceId)
     : undefined;
 
   return (
@@ -468,58 +488,28 @@ export function StatusView({
           ステータスを取得できませんでした
         </p>
       ) : (
-        networkGroups.map((group) => (
-          <section className="ouchi-status-network" key={group.key}>
-            <h2 className="ouchi-status-network-title">
-              <span className="ouchi-status-network-label">
-                <span
-                  aria-hidden="true"
-                  className="ouchi-status-network-bar"
-                  style={{ background: group.accent ?? "#aab4bf" }}
-                />
-                <span
-                  style={
-                    group.accent ? { color: group.accent } : undefined
-                  }
-                >
-                  {group.name}
-                </span>
-              </span>
-              <span className="ouchi-status-network-meta">
-                {group.cidr && <code>{group.cidr}</code>}
-                <small>
-                  {group.count}台 / I/F {group.interfaceCount}件
-                </small>
+        categoryGroups.map((categoryGroup) => (
+          <div
+            className="ouchi-status-category"
+            key={categoryGroup.category}
+          >
+            <h2 className="ouchi-status-category-title">
+              <DeviceCategoryIcon category={categoryGroup.category} />
+              {DEVICE_CATEGORY_LABELS[categoryGroup.category]}
+              <span className="ouchi-status-category-count">
+                {categoryGroup.devices.length}
               </span>
             </h2>
-            {group.categories.map((categoryGroup) => (
-              <div
-                className="ouchi-status-category"
-                key={categoryGroup.category}
-              >
-                <h3 className="ouchi-status-category-title">
-                  <DeviceCategoryIcon category={categoryGroup.category} />
-                  {DEVICE_CATEGORY_LABELS[categoryGroup.category]}
-                  <span className="ouchi-status-category-count">
-                    {categoryGroup.devices.length}
-                  </span>
-                </h3>
-                <div className="ouchi-status-grid">
-                  {categoryGroup.devices.map((device) =>
-                    cardFor(device, group.key),
-                  )}
-                </div>
-              </div>
-            ))}
-          </section>
+            <div className="ouchi-status-grid">
+              {categoryGroup.devices.map((device) => cardFor(device))}
+            </div>
+          </div>
         ))
       )}
       </div>
-      {detailDevice && detailCard && (
+      {detailDevice && (
         <DeviceDetailDialog
-          bubble={bubbleMaps?.byDeviceNetwork.get(
-            `${detailDevice.id}:${detailCard.networkKey}`,
-          )}
+          bubble={bubbleFor(detailDevice)}
           connectUrls={connectUrlsFor(
             detailDevice,
             (() => {
@@ -544,8 +534,9 @@ export function StatusView({
           })()}
           entry={deviceEntries.get(Number(detailDevice.id))}
           ifaces={interfacesByDevice.get(detailDevice.id) ?? []}
-          onClose={() => setDetailCard(null)}
+          onClose={() => setDetailDeviceId(null)}
           onEditDevice={onEditDevice}
+          onEditDeviceAnnouncement={onEditDeviceAnnouncement}
         />
       )}
     </main>
@@ -857,8 +848,10 @@ function DeviceDetailDialog({
   ifaces,
   onClose,
   onEditDevice,
+  onEditDeviceAnnouncement,
 }: {
   onEditDevice?: (deviceId: string) => void;
+  onEditDeviceAnnouncement?: (deviceId: string) => void;
   /** The bubble of the card this popup was opened from. The
    * integrated band under the header mirrors it exactly — same
    * tier winner, same colours, same text (2026-12-08 user rule:
@@ -1071,6 +1064,11 @@ function DeviceDetailDialog({
               deviceName={deviceName(device)}
               onEdit={
                 onEditDevice ? () => onEditDevice(device.id) : undefined
+              }
+              onEditAnnouncement={
+                onEditDeviceAnnouncement
+                  ? () => onEditDeviceAnnouncement(device.id)
+                  : undefined
               }
               targets={connectUrls}
             />

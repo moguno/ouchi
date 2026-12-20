@@ -43,57 +43,8 @@
   gap: 26px 14px;
 }
 
-/* Network sections with category groups inside, like the map
-   view (2026-12-07). */
-.ouchi-status-network {
-  margin-bottom: 26px;
-}
-
-.ouchi-status-network-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0 0 12px;
-  font-size: 16px;
-}
-
-/* Network label and meta, mirroring the map view's header. */
-.ouchi-status-network-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 800;
-}
-
-.ouchi-status-network-bar {
-  width: 6px;
-  height: 21px;
-  border-radius: 999px;
-  flex: none;
-}
-
-.ouchi-status-network-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-}
-
-.ouchi-status-network-meta code {
-  padding: 3px 7px;
-  color: #666d77;
-  background: #f4f6f9;
-  border-radius: 5px;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.ouchi-status-network-meta small {
-  color: #8b929c;
-  font-size: 9px;
-  font-weight: 400;
-}
-
+/* Category groups only (2026-12-20 A案): no network
+   sections; a card names its networks itself. */
 .ouchi-status-category {
   margin-bottom: 20px;
 }
@@ -210,6 +161,19 @@
   margin: 2px 0 0;
   color: #889;
   font-size: 11px;
+}
+
+/* The card's network names, each in its network colour
+   (2026-12-20 A案), over one IP line per interface. */
+.ouchi-status-card-networks {
+  margin: 3px 0 0;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ouchi-status-card-network-sep {
+  color: #889;
+  font-weight: 400;
 }
 
 /* Stacked property layout (2026-12-12): small gray title over

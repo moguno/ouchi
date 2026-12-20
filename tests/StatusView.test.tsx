@@ -39,6 +39,7 @@ const data: PortalDataV2 = {
   services: [
     {
       id: "5",
+      deviceId: "1",
       interfaceId: "i1",
       petname: "おうちGit",
       scheme: "https",
@@ -237,7 +238,7 @@ describe("StatusView", () => {
     expect(screen.queryByText("表示キーを設定してください")).toBeNull();
   });
 
-  it("sections the cards by network, then category inside, like the map view", () => {
+  it("groups the cards by category only, one card per device", () => {
     const grouped: PortalDataV2 = {
       ...data,
       networks: [
@@ -245,14 +246,18 @@ describe("StatusView", () => {
         { id: "n2", name: "OCI", cidr: "192.168.253.0/24", accent: "#c7509b" },
       ],
       devices: [
-        ...data.devices,
+        ...data.devices.map((device) =>
+          device.id === "1"
+            ? { ...device, managementInterfaceId: "i1" }
+            : device,
+        ),
         { id: "3", name: "kuro", petname: "OCI-Kuro", category: "vm" },
         { id: "4", name: "notion", petname: "Notion", category: "service" },
       ],
       interfaces: [
         ...data.interfaces,
-        // Device 1 also sits on the second network: its card
-        // appears in both network sections.
+        // Device 1 also sits on the second network: still one
+        // card, naming both networks (2026-12-20 A案).
         {
           id: "i9",
           deviceId: "1",
@@ -269,54 +274,34 @@ describe("StatusView", () => {
         },
       ],
     };
-    render(
-      <StatusView
-        data={grouped}
-        status={status}
-      />,
-    );
-    // Outer sections are the networks, in display order, with
-    // the interface-less devices gathered at the end.
-    const networkHeadings = screen
-      .getAllByRole("heading", { level: 2 })
-      .map((heading) => heading.textContent ?? "")
-      .filter((text) => text.includes("台"));
-    expect(networkHeadings).toHaveLength(3);
-    expect(networkHeadings[0]).toContain("おうちLAN");
-    expect(networkHeadings[0]).toContain("2台 / I/F 2件");
-    expect(networkHeadings[1]).toContain("OCI");
-    expect(networkHeadings[1]).toContain("2台 / I/F 2件");
-    expect(networkHeadings[2]).toContain("ネットワークなし");
-    // Inside each network, cards group by category in category
-    // order with the map view's labels and count pills.
+    render(<StatusView data={grouped} status={status} />);
+    // No network sections: the only headings are the category
+    // groups, in category order, with count pills.
     const categoryLabels = ["ネットワーク機器", "物理マシン", "VM", "SaaS"];
     const categoryHeadings = screen
-      .getAllByRole("heading", { level: 3 })
+      .getAllByRole("heading", { level: 2 })
       .map((heading) => heading.textContent ?? "")
       .filter((text) =>
         categoryLabels.some((label) => text.startsWith(label)),
       );
-    expect(categoryHeadings).toHaveLength(5);
+    expect(categoryHeadings).toHaveLength(4);
     expect(categoryHeadings[0]).toContain("ネットワーク機器");
     expect(categoryHeadings[1]).toContain("物理マシン");
-    expect(categoryHeadings[2]).toContain("ネットワーク機器");
-    expect(categoryHeadings[3]).toContain("VM");
-    expect(categoryHeadings[4]).toContain("SaaS");
-    // NanoPi-R2S is on both networks, so its card renders twice;
-    // Notion has no interface and lands in the no-network section.
-    expect(screen.getAllByText("NanoPi-R2S")).toHaveLength(2);
+    expect(categoryHeadings[2]).toContain("VM");
+    expect(categoryHeadings[3]).toContain("SaaS");
+    // NanoPi-R2S is on both networks but renders once; its card
+    // names both networks and lists every interface's IP, the
+    // management one marked.
+    expect(screen.getAllByText("NanoPi-R2S")).toHaveLength(1);
     expect(screen.getByText("Notion")).toBeTruthy();
     expect(screen.getByText("OCI-Kuro")).toBeTruthy();
-    // Each card's IP line lists only its own section's network:
-    // the おうちLAN card shows .19 but not the OCI address, and
-    // the OCI card the other way round.
-    const nanoCards = screen
-      .getAllByText("NanoPi-R2S")
-      .map((title) => title.closest("article")?.textContent ?? "");
-    expect(nanoCards[0]).toContain("192.168.0.19");
-    expect(nanoCards[0]).not.toContain("192.168.253.19");
-    expect(nanoCards[1]).toContain("192.168.253.19");
-    expect(nanoCards[1]).not.toContain("192.168.0.19");
+    const nanoCard =
+      screen.getByText("NanoPi-R2S").closest("article")
+        ?.textContent ?? "";
+    expect(nanoCard).toContain("おうちLAN・OCI");
+    expect(nanoCard).toContain("192.168.0.19（管理）");
+    expect(nanoCard).toContain("192.168.253.19");
+    expect(nanoCard).not.toContain("192.168.253.19（管理）");
   });
 
   it("offers the admin web UI in the connect menu and hides the button when everything is off", () => {
@@ -543,10 +528,9 @@ describe("StatusView", () => {
     expect(none?.className).toContain("is-none");
   });
 
-  it("mirrors the device judgement in the popup band from any card", () => {
-    // Two networks: the judgement is device-level (2026-12-10),
-    // so the band belongs to every card of the device — the n2
-    // card mirrors it just like the n1 card.
+  it("mirrors the device judgement in the popup band", () => {
+    // Two networks, one card: the judgement is device-level
+    // (2026-12-10), so the band mirrors the card's bubble.
     const dualData: PortalDataV2 = {
       ...data,
       networks: [
@@ -598,25 +582,12 @@ describe("StatusView", () => {
       ),
     };
     render(<StatusView data={dualData} status={dualStatus} />);
-
-    const lanSection = screen
-      .getByText("おうちLAN")
-      .closest("section") as HTMLElement;
-    fireEvent.click(within(lanSection).getByText("NanoPi-R2S"));
+    expect(screen.getAllByText("NanoPi-R2S")).toHaveLength(1);
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
     const dialog = screen.getByRole("dialog");
     const band = dialog.querySelector(".ouchi-status-reach");
     expect(band?.className).toContain("ouchi-status-reach--warning");
     expect(band?.textContent).toContain("ディスク 88.7%");
-    fireEvent.click(within(dialog).getByRole("button", { name: "閉じる" }));
-
-    const otherSection = screen
-      .getByText("別ネット")
-      .closest("section") as HTMLElement;
-    fireEvent.click(within(otherSection).getByText("NanoPi-R2S"));
-    const dialog2 = screen.getByRole("dialog");
-    const band2 = dialog2.querySelector(".ouchi-status-reach");
-    expect(band2?.className).toContain("ouchi-status-reach--warning");
-    expect(band2?.textContent).toContain("ディスク 88.7%");
   });
 
   it("shows デバイス情報不明 as the popup band when the device status timed out", () => {

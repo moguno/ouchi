@@ -1,8 +1,8 @@
 export type ManageTab =
   | "networks"
   | "devices"
-  | "services"
   | "relations"
+  | "relationNames"
   | "settings"
   | "plugins"
   | "utility";

@@ -54,9 +54,8 @@ function endpointSummary(
     if (!service) {
       return fallback;
     }
-    const host = interfaces.find((iface) => iface.id === service.interfaceId);
     const label = service.petname.trim();
-    return `${deviceLabel(devices, host?.deviceId)} / サービス: ${label}`;
+    return `${deviceLabel(devices, service.deviceId)} / サービス: ${label}`;
   }
   const iface = interfaces.find((candidate) => candidate.id === interfaceId);
   if (!iface) {
@@ -119,12 +118,9 @@ export function RelationEditor({
 
   function serviceOptions() {
     return devices.map((device) => {
-      const deviceServices = services.filter((service) => {
-        const host = interfaces.find(
-          (iface) => iface.id === service.interfaceId,
-        );
-        return host?.deviceId === device.id;
-      });
+      const deviceServices = services.filter(
+        (service) => service.deviceId === device.id,
+      );
       if (deviceServices.length === 0) {
         return null;
       }

@@ -553,6 +553,7 @@ describe("YAML data source", () => {
         .filter(
           (relation) =>
             relation.fromDeviceId === host?.id &&
+            relation.toDeviceId !== null &&
             newVmIds.includes(relation.toDeviceId),
         )
         .map((relation) => relation.toDeviceId),
@@ -780,6 +781,6 @@ describe("YAML data source", () => {
           "format: ouchi-ledger/99",
         ),
       ),
-    ).toThrow(/formatは「ouchi-ledger\/25」/);
+    ).toThrow(/formatは「ouchi-ledger\/27」/);
   });
 });

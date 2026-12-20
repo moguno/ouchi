@@ -13,7 +13,7 @@ const data: PortalDataV2 = {
     {
       id: "2",
       name: "おうちLAN",
-      kind: "local",
+      iconKey: null,
       cidr: "192.168.0.0/24",
       accent: "#2f5067",
     },

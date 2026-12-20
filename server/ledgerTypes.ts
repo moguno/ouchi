@@ -5,11 +5,13 @@ import type {
   PortalProperties,
   PortalServiceInput,
   ValidationIssue,
+  PortalIconReference,
   PortalInterfaceKind,
-  PortalNetworkKind,
 } from "../src/portal/types";
 
-export const LEDGER_FORMAT = "ouchi-ledger/25";
+export const LEDGER_FORMAT = "ouchi-ledger/27";
+export const V27_LEDGER_FORMAT = "ouchi-ledger/27";
+export const V26_LEDGER_FORMAT = "ouchi-ledger/26";
 export const V25_LEDGER_FORMAT = "ouchi-ledger/25";
 export const V24_LEDGER_FORMAT = "ouchi-ledger/24";
 export const V23_LEDGER_FORMAT = "ouchi-ledger/23";
@@ -37,7 +39,7 @@ export const V2_LEDGER_FORMAT = "ouchi-ledger/2";
 export const LEGACY_LEDGER_FORMAT = "ouchi-ledger/1";
 
 export const DEFAULT_PROJECT_NAME = "デフォルト";
-export const DEFAULT_PROJECT_TITLE = "あなたのラボ";
+export const DEFAULT_PROJECT_TITLE = "うちのラボ";
 
 export interface LedgerInterface {
   id: number;
@@ -79,6 +81,10 @@ export interface LedgerDevice {
   adminWebPort?: number | null;
   meterEnabled: boolean;
   description: string | null;
+  /** Announcement (ledger/26): present only when set. */
+  announcement?: string;
+  /** Device icon (ledger/27): present only when set. */
+  iconKey?: PortalIconReference;
   properties: PortalProperties;
   /** Plugin properties (ledger/20): a second memo map beside
    * properties. Emitted only when non-empty. */
@@ -102,8 +108,8 @@ export interface LedgerDevice {
 export interface LedgerNetwork {
   id: number;
   name: string;
-  /** Network kind (ledger/24); omitted in YAML when local. */
-  kind?: PortalNetworkKind;
+  /** Network icon (ledger/27); omitted in YAML when unset. */
+  iconKey?: PortalIconReference;
   cidr: string | null;
   accent: string;
   description: string | null;
@@ -142,10 +148,14 @@ export interface LedgerRelationName {
 
 export interface LedgerService {
   id: number;
+  /** Owning device ledger id; required (ledger/27). */
   device: number;
-  interface: number;
+  /** Interface restriction within the device; present only
+   * when restricted (ledger/27). */
+  interface?: number;
   petname: string;
   description: string | null;
+  announcement?: string;
   port: number;
   protocol: PortalServiceInput["protocol"];
   scheme: PortalServiceInput["scheme"];

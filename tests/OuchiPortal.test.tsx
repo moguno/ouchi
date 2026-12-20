@@ -50,6 +50,7 @@ const service = (
   overrides: Partial<PortalService> = {},
 ): PortalService => ({
   id: "1",
+  deviceId: "2",
   interfaceId: "11",
   petname: "おうちGit",
   description: "Gitサーバ",
@@ -88,12 +89,14 @@ const portalData: PortalDataV2 = {
     {
       id: "1",
       name: "fortigate",
+      managementInterfaceId: "10",
       category: "network",
       meterEnabled: false,
     },
     {
       id: "2",
       name: "nanopi-r2s",
+      managementInterfaceId: "11",
       category: "physical",
       meterEnabled: true,
       ssh: { user: "monitor", port: 22 },
@@ -101,12 +104,14 @@ const portalData: PortalDataV2 = {
     {
       id: "3",
       name: "openmediavault",
+      managementInterfaceId: "12",
       category: "vm",
       meterEnabled: true,
     },
     {
       id: "4",
       name: "notion",
+      managementInterfaceId: "13",
       category: "service",
       meterEnabled: false,
     },
@@ -177,6 +182,7 @@ const portalData: PortalDataV2 = {
     service(),
     service({
       id: "2",
+      deviceId: "4",
       interfaceId: "13",
       petname: "Notion",
       description: "外部SaaS",
@@ -191,20 +197,20 @@ const portalData: PortalDataV2 = {
   ],
   settings: {
     domain: "ouchi.local",
-    title: "あなたのラボ",
+    title: "うちのラボ",
   },
 };
 
 const apiData: PortalApiData = {
   version: 2,
   projects: [
-    { id: 1, name: "デフォルト", title: "あなたのラボ", color: "#c39a4a", properties: {}, pluginProperties: {}, instructionProperties: {} },
+    { id: 1, name: "デフォルト", title: "うちのラボ", color: "#c39a4a", properties: {}, pluginProperties: {}, instructionProperties: {} },
   ],
   networks: portalData.networks.map((network, index) => ({
     id: index + 1,
     projectId: 1,
     name: network.name,
-    kind: "local" as const,
+    iconKey: null,
     cidr: network.cidr ?? null,
     accent: network.accent,
     description: null,
@@ -231,8 +237,12 @@ const apiData: PortalApiData = {
     adminWebPort: device.adminWebPort ?? null,
     meterEnabled: device.meterEnabled ?? false,
     description: null,
+    announcement: device.announcement ?? null,
+    iconKey: device.iconKey ?? null,
     sortOrder: (index + 1) * 10,
-    managementInterfaceId: null,
+    managementInterfaceId: device.managementInterfaceId
+      ? Number(device.managementInterfaceId)
+      : null,
     jumpDeviceId: device.jumpDeviceId ?? null,
     adminForwardInterfaceId: device.adminForwardInterfaceId
       ? Number(device.adminForwardInterfaceId)
@@ -257,9 +267,14 @@ const apiData: PortalApiData = {
   services: portalData.services.map((item, index) => ({
     id: index + 1,
     projectId: 1,
-    interfaceId: Number(item.interfaceId),
+    deviceId:
+      portalData.devices.findIndex(
+        (device) => device.id === item.deviceId,
+      ) + 1,
+    interfaceId: item.interfaceId ? Number(item.interfaceId) : null,
     petname: item.petname,
     description: item.description ?? null,
+    announcement: item.announcement ?? null,
     properties: item.properties ?? {},
     pluginProperties: {}, instructionProperties: {},
     port: item.port,
@@ -327,7 +342,7 @@ const apiData: PortalApiData = {
   })),
   settings: {
     domain: "ouchi.local",
-    title: "あなたのラボ",
+    title: "うちのラボ",
   },
 };
 
@@ -385,7 +400,7 @@ it("opens the management tab named by the URL hash", async () => {
     });
     expect(settingsTab).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("タイトル")).toHaveValue(
-      "あなたのラボ",
+      "うちのラボ",
     );
     expect(screen.getByLabelText("ステータスタイムアウト（秒）")).toHaveValue(
       "300",
@@ -461,8 +476,8 @@ it("opens management from a relative YAML demo source", async () => {
     ).toEqual([
       "ネットワーク",
       "デバイス",
-      "サービス",
       "関係",
+      "関係名",
       "プラグイン",
       "共通設定",
       "ユーティリティ",
@@ -572,9 +587,12 @@ it("opens every management tab in YAML demo mode", async () => {
 
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
     expect(within(view).getByText("L3 Switch")).toBeVisible();
-
-    await user.click(within(view).getByRole("tab", { name: "サービス" }));
+    // Services live in the devices tab's middle pane.
+    await user.click(within(view).getByText("L3 Switch"));
     expect(within(view).getByText("ホームダッシュボード")).toBeVisible();
+
+    await user.click(within(view).getByRole("tab", { name: "関係名" }));
+    expect(within(view).getByText("レプリケーション")).toBeVisible();
 
     await user.click(within(view).getByRole("tab", { name: "プラグイン" }));
     expect(
@@ -582,7 +600,7 @@ it("opens every management tab in YAML demo mode", async () => {
     ).toBeVisible();
 
     await user.click(within(view).getByRole("tab", { name: "関係" }));
-    expect(within(view).getByText("VM")).toBeVisible();
+    expect(within(view).getAllByText("VM").length).toBeGreaterThan(0);
 
     await user.click(within(view).getByRole("tab", { name: "共通設定" }));
     expect(within(view).getByLabelText("タイトル")).toHaveValue(
@@ -630,7 +648,7 @@ it("keeps demo editing disabled but allows export", async () => {
 
     // Add and delete in the middle pane are disabled.
     expect(
-      within(view).getByRole("button", { name: "＋ 新規ネットワーク" }),
+      within(view).getByRole("button", { name: "新規ネットワーク" }),
     ).toBeDisabled();
     within(view)
       .getAllByLabelText(/を削除$/)
@@ -780,7 +798,9 @@ it("keeps demo editing disabled but allows export", async () => {
       within(homeLan).queryByRole("heading", { name: "サービス" }),
     ).not.toBeInTheDocument();
     const categoryIcons = Array.from(
-      homeLan.querySelectorAll(".ouchi-device-category-icon"),
+      homeLan.querySelectorAll(
+        ".ouchi-device-category-header .ouchi-device-category-icon",
+      ),
     );
     expect(categoryIcons).toHaveLength(3);
     expect(
@@ -1032,7 +1052,6 @@ it("uses a relation-name selector in the shared relation editor", async () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "関係" }));
-    await user.click(within(view).getByLabelText("展開する"));
     await user.click(
       within(view).getByText(
         "openmediavault / eth0 → nanopi-r2s / eth0",
@@ -1079,7 +1098,6 @@ it("always shows label inputs and keeps labels across relation names", async () 
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "関係" }));
-    await user.click(within(view).getAllByLabelText("展開する")[0]);
     await user.click(
       within(view).getByText(
         "openmediavault / eth0 → nanopi-r2s / eth0",
@@ -1142,12 +1160,12 @@ it("lists every relation and edits it through the shared relation editor", async
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "関係" }));
 
-    // Relations nest under their relation name with a count.
-    const nameRow = within(view)
-      .getByText("バックアップ先")
+    // Relations are a flat list; the relation name rides
+    // along as the row's sublabel.
+    const relationRow = within(view)
+      .getByText("openmediavault / eth0 → nanopi-r2s / eth0")
       .closest(".ouchi-m3-item") as HTMLElement;
-    expect(nameRow.textContent).toContain("1 件");
-    await user.click(within(view).getByLabelText("展開する"));
+    expect(relationRow.textContent).toContain("バックアップ先");
     await user.click(
       within(view).getByText(
         "openmediavault / eth0 → nanopi-r2s / eth0",
@@ -1202,9 +1220,8 @@ it("adds and deletes relations from the relations tab", async () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "関係" }));
-    await user.click(within(view).getByLabelText("展開する"));
     await user.click(
-      within(view).getByRole("button", { name: "＋ 関係を追加" }),
+      within(view).getByRole("button", { name: "新規関係" }),
     );
 
     await waitFor(() => {
@@ -1260,9 +1277,9 @@ it("creates, edits, counts, and deletes unused relation names", async () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
-    await user.click(within(view).getByRole("tab", { name: "関係" }));
+    await user.click(within(view).getByRole("tab", { name: "関係名" }));
     await user.click(
-      within(view).getByRole("button", { name: "＋ 新規関係名" }),
+      within(view).getByRole("button", { name: "新規関係名" }),
     );
     await waitFor(() => {
       const createCall = fetchMock.mock.calls.find(
@@ -1340,7 +1357,7 @@ it("keeps a named relation-name color as text with a fallback swatch", async () 
     render(<OuchiPortal data={namedColorData} />);
 
     await user.click(screen.getByRole("button", { name: "管理" }));
-    await user.click(screen.getByRole("tab", { name: "関係" }));
+    await user.click(screen.getByRole("tab", { name: "関係名" }));
     await user.click(screen.getByText("バックアップ先"));
 
     expect(screen.getByLabelText("色")).toHaveValue("blue");
@@ -1467,8 +1484,8 @@ it("keeps a named relation-name color as text with a fallback swatch", async () 
         { id: "1", name: "おうちLAN", accent: "blue", sortOrder: 10 },
       ],
       devices: [
-        { id: "1", name: "app-a", category: "physical", meterEnabled: false },
-        { id: "2", name: "app-b", category: "physical", meterEnabled: false },
+        { id: "1", name: "app-a", category: "physical", meterEnabled: false, managementInterfaceId: "11" },
+        { id: "2", name: "app-b", category: "physical", meterEnabled: false, managementInterfaceId: "12" },
       ],
       interfaces: [
         {
@@ -1515,8 +1532,8 @@ it("keeps a named relation-name color as text with a fallback swatch", async () 
         },
       ],
       services: [
-        service({ id: "s1", interfaceId: "11", petname: "appa" }),
-        service({ id: "s2", interfaceId: "12", petname: "appb" }),
+        service({ id: "s1", deviceId: "1", interfaceId: "11", petname: "appa" }),
+        service({ id: "s2", deviceId: "2", interfaceId: "12", petname: "appb" }),
       ],
       settings: { domain: "ouchi.local", title: "タイル確認" },
     };
@@ -1955,8 +1972,8 @@ it("switches to a full-screen seven-tab management view and preserves portal sta
     expect(tabs.map((tab) => tab.textContent)).toEqual([
       "ネットワーク",
       "デバイス",
-      "サービス",
       "関係",
+      "関係名",
       "プラグイン",
       "共通設定",
       "ユーティリティ",
@@ -1974,7 +1991,9 @@ it("switches to a full-screen seven-tab management view and preserves portal sta
 
     await user.click(within(view).getByRole("tab", { name: "関係" }));
     expect(within(view).getByText("バックアップ先")).toBeVisible();
-    expect(within(view).getByText("1 件")).toBeVisible();
+
+    await user.click(within(view).getByRole("tab", { name: "関係名" }));
+    expect(within(view).getByText("使用 1件")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "地図" }));
     expect(container.querySelector('[data-device-id="2"]')).toHaveClass(
@@ -1982,7 +2001,7 @@ it("switches to a full-screen seven-tab management view and preserves portal sta
     );
   });
 
-it("shows petname as the management device title and keeps the hostname beside it", async () => {
+it("shows petname as the management device title without a grey address", async () => {
     const user = userEvent.setup();
     vi.stubGlobal(
       "fetch",
@@ -2003,7 +2022,7 @@ it("shows petname as the management device title and keeps the hostname beside i
     const row = within(view)
       .getByText("門番", { exact: true })
       .closest(".ouchi-m3-item") as HTMLElement;
-    expect(within(row).getByText("nanopi-r2s", { exact: true })).toBeVisible();
+    expect(within(row).queryByText("192.168.0.19", { exact: true })).toBeNull();
 
     await user.click(within(view).getByText("門番", { exact: true }));
     expect(within(view).getByLabelText("表示名")).toHaveValue("門番");
@@ -2045,20 +2064,24 @@ it("shows services under their device and keeps icon selection on the right", as
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
-    await user.click(within(view).getByRole("tab", { name: "サービス" }));
+    await user.click(within(view).getByRole("tab", { name: "デバイス" }));
+    await user.click(within(view).getByText("nanopi-r2s"));
 
-    // Services are listed flat; the row shows scheme and port.
+    // The device's services sit in the middle pane's service
+    // tier; the row carries the name only, no grey sublabel.
     const gitRow = within(view)
       .getByText("おうちGit", { exact: true })
       .closest(".ouchi-m3-item") as HTMLElement;
-    expect(gitRow.textContent).toContain("http :3000");
+    expect(gitRow.textContent).not.toContain("eth0限定・:3000");
 
     await user.click(within(view).getByText("おうちGit"));
     expect(within(view).getByLabelText("名前")).toHaveValue("おうちGit");
     const iconButton = within(view).getByRole("button", { name: "Icon" });
     expect(iconButton.textContent).toContain("デフォルト");
 
-    // Notion carries an explicit icon; the button previews it.
+    // Notion belongs to the notion device; pick it there.
+    // It carries an explicit icon; the button previews it.
+    await user.click(within(view).getByText("notion", { selector: ".ouchi-m3-item-name" }));
     await user.click(within(view).getByText("Notion"));
     const notionIcon = within(view).getByRole("button", { name: "Icon" });
     expect(notionIcon.textContent).toContain(
@@ -2102,7 +2125,7 @@ it("shows services under their device and keeps icon selection on the right", as
 
 it("displays settings.title and saves changes through the API", async () => {
     const user = userEvent.setup();
-    let currentTitle = "あなたのラボ";
+    let currentTitle = "うちのラボ";
     const fetchMock = vi.fn(
       (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
@@ -2130,13 +2153,13 @@ it("displays settings.title and saves changes through the API", async () => {
 
     expect(
       await screen.findByRole("heading", {
-        name: "あなたのラボ",
+        name: "うちのラボ",
       }),
     ).toBeVisible();
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(screen.getByRole("tab", { name: "共通設定" }));
     const input = screen.getByLabelText("タイトル");
-    expect(input).toHaveValue("あなたのラボ");
+    expect(input).toHaveValue("うちのラボ");
     await user.clear(input);
     await user.type(input, "我が家のポータル");
     await user.tab();
@@ -2174,7 +2197,7 @@ it("saves the status timeout from the common settings tab", async () => {
           timeout = JSON.parse(String(init.body)).statusTimeoutSeconds;
           return jsonResponse({
             domain: "ouchi.local",
-            title: "あなたのラボ",
+            title: "うちのラボ",
             properties: {},
             statusTimeoutSeconds: timeout,
           });
@@ -2182,7 +2205,7 @@ it("saves the status timeout from the common settings tab", async () => {
         const snapshot = structuredClone(apiData);
         snapshot.settings = {
           domain: "ouchi.local",
-          title: "あなたのラボ",
+          title: "うちのラボ",
           properties: {},
           statusTimeoutSeconds: timeout,
         };
@@ -2209,7 +2232,7 @@ it("saves the status timeout from the common settings tab", async () => {
           init?.method === "PUT",
       );
       expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-        title: "あなたのラボ",
+        title: "うちのラボ",
         statusTimeoutSeconds: 120,
       });
     });
@@ -2348,7 +2371,7 @@ it("saves the status timeout from the common settings tab", async () => {
       "exportedAt: 2026-11-21T00:00:00.000Z",
       "settings:",
       "  domain: ouchi.local",
-      "  title: あなたのラボ",
+      "  title: うちのラボ",
       "networks: []",
       "devices: []",
       "relations: []",
@@ -2457,7 +2480,8 @@ it("adds a service with defaults and shows no status input", async () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
-    await user.click(within(view).getByRole("tab", { name: "サービス" }));
+    await user.click(within(view).getByRole("tab", { name: "デバイス" }));
+    await user.click(within(view).getByText("nanopi-r2s"));
 
     // An existing service's rows: link settings, no subdomain
     // or initial-status input.
@@ -2470,7 +2494,7 @@ it("adds a service with defaults and shows no status input", async () => {
     ).not.toBeInTheDocument();
 
     await user.click(
-      within(view).getByRole("button", { name: "＋ 新規サービス" }),
+      within(view).getByRole("button", { name: "新規サービス" }),
     );
     await waitFor(() => {
       const createCall = fetchMock.mock.calls.find(
@@ -2479,9 +2503,11 @@ it("adds a service with defaults and shows no status input", async () => {
           init?.method === "POST",
       );
       expect(createCall).toBeDefined();
-      // Added under the selected service's device (nanopi-r2s).
+      // A new service belongs to the selected device,
+      // with no interface restriction.
       expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({
-        interfaceId: 11,
+        deviceId: 2,
+        interfaceId: null,
         petname: "新規サービス",
         port: 80,
         protocol: "tcp",
@@ -2503,7 +2529,8 @@ it("edits link settings on the right, keeping a hand-set port", async () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
-    await user.click(within(view).getByRole("tab", { name: "サービス" }));
+    await user.click(within(view).getByRole("tab", { name: "デバイス" }));
+    await user.click(within(view).getByText("nanopi-r2s"));
     await user.click(within(view).getByText("おうちGit"));
 
     expect(within(view).getByLabelText("ポート")).toHaveValue("3000");
@@ -2569,8 +2596,7 @@ it("has no per-interface monitor switch in the property grid", async () => {
 
     // Per-interface liveness monitoring was abolished
     // (2026-12-10): the interface rows carry no monitor switch.
-    await user.click(within(view).getAllByLabelText("展開する")[0]);
-    await user.click(within(view).getByText("lan"));
+    await user.click(within(view).getByText("lan（管理）"));
     expect(within(view).getByLabelText("IPアドレス")).toHaveValue(
       "192.168.0.1",
     );
@@ -2881,7 +2907,8 @@ it("loads every service property in the memo row and sends the complete map on s
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
-    await user.click(within(view).getByRole("tab", { name: "サービス" }));
+    await user.click(within(view).getByRole("tab", { name: "デバイス" }));
+    await user.click(within(view).getByText("nanopi-r2s"));
     await user.click(within(view).getByText("おうちGit"));
     await user.click(
       within(view).getByRole("button", { name: /2 件/ }),
@@ -2935,7 +2962,7 @@ it("sends a network create request and reloads the API snapshot", async () => {
             id: 4,
             projectId: 1,
             name: "新規ネットワーク",
-            kind: "local",
+            iconKey: null,
             cidr: null,
             accent: "#6259d8",
             description: null,
@@ -2954,7 +2981,7 @@ it("sends a network create request and reloads the API snapshot", async () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(
-      screen.getByRole("button", { name: "＋ 新規ネットワーク" }),
+      screen.getByRole("button", { name: "新規ネットワーク" }),
     );
 
     await waitFor(() =>
@@ -3293,7 +3320,7 @@ it("blocks deleting a network with memberships before calling the API", async ()
         {
           id: "1",
           name: "プロジェクト2",
-          title: "あなたのラボ",
+          title: "うちのラボ",
           color: "#79c059",
           properties: {},
         },

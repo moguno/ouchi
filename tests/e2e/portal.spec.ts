@@ -113,13 +113,13 @@ test("portal title is persisted through the REST API", async ({ page }) => {
   await page.getByRole("tab", { name: "共通設定" }).click();
   await page
     .getByRole("textbox", { name: "ポータルタイトル" })
-    .fill("あなたのラボ");
+    .fill("うちのラボ");
   await page.getByRole("button", { name: "タイトルを保存" }).click();
   await page.getByRole("button", { name: "ポータルに戻る" }).click();
   await expect(
     page.getByRole("heading", {
       level: 2,
-      name: "あなたのラボ",
+      name: "うちのラボ",
     }),
   ).toBeVisible();
 });

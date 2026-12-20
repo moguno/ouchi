@@ -1,6 +1,8 @@
+# Image tags are pinned to a release version (not `latest`).
+# Bump them when preparing a new release.
 services:
   ouchi-portal:
-    image: ghcr.io/moguno/ouchi:latest
+    image: ghcr.io/moguno/ouchi:2.0.0-rc12
     container_name: ouchi-portal
     restart: unless-stopped
     ports:
@@ -13,7 +15,7 @@ services:
       - ouchi-data:/app/data
 
   ouchi-mcp:
-    image: ghcr.io/moguno/ouchi:latest
+    image: ghcr.io/moguno/ouchi:2.0.0-rc12
     container_name: ouchi-mcp
     restart: unless-stopped
     command: ["node", "mcp-dist/index.js"]
@@ -26,15 +28,15 @@ services:
     depends_on:
       - ouchi-portal
 
-  # pochi.local: the bundled simple monitor. Opt-in via the "pochi"
-  # profile — a plain `docker compose up -d` does not start it;
-  # use `docker compose --profile pochi up -d`. It polls the
-  # portal's monitoring targets and reports reachability and
-  # metrics back; the static page (how monitoring works + the SSH
-  # public key download) is published on :8091 by default.
+  # pochi.local: the bundled monitor / SSH agent. It starts by
+  # default with a plain `docker compose up -d`: it polls the
+  # portal's monitoring targets, connects to the registered
+  # devices over SSH (falling back to ping) and reports
+  # reachability and metrics back. The static page (how
+  # monitoring works + the SSH public key download) is published
+  # on :8091 by default. To not run it, remove this service.
   ouchi-pochi:
-    profiles: ["pochi"]
-    image: ghcr.io/moguno/ouchi-pochi:latest
+    image: ghcr.io/moguno/ouchi-pochi:2.0.0-rc12
     container_name: ouchi-pochi
     restart: unless-stopped
     environment:

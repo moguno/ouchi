@@ -58,6 +58,7 @@ const data: PortalDataV2 = {
   services: [
     {
       id: "s1",
+      deviceId: "d1",
       interfaceId: "i1",
       petname: "pgAdmin",
       properties: { 使い方: "参照専用" },

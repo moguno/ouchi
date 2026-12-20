@@ -212,10 +212,11 @@ export function validateRelationInput(
         });
         return undefined;
       }
-      const host = data.interfaces.find(
-        (iface) => iface.id === service.interfaceId,
-      );
-      return { kind: "service" as const, id: service.id, deviceId: host?.deviceId };
+      return {
+        kind: "service" as const,
+        id: service.id,
+        deviceId: service.deviceId,
+      };
     }
     const interfaceId = input[`${side}InterfaceId`];
     const iface = interfaceId
@@ -339,6 +340,7 @@ export function validateServiceInput(
     PortalService,
     | "petname"
     | "description"
+    | "deviceId"
     | "interfaceId"
     | "scheme"
     | "port"
@@ -363,11 +365,21 @@ export function validateServiceInput(
     });
   }
   if (
+    input.interfaceId !== null &&
     !data.interfaces.some((iface) => iface.id === input.interfaceId)
   ) {
     issues.push({
       path: "interfaceId",
       message: "配置先のインターフェースを選択してください",
+    });
+  }
+  if (
+    !input.deviceId ||
+    !data.devices.some((device) => device.id === input.deviceId)
+  ) {
+    issues.push({
+      path: "deviceId",
+      message: "所属デバイスを選択してください",
     });
   }
   if (!isScheme(input.scheme)) {

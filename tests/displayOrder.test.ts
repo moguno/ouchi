@@ -33,6 +33,7 @@ function service(
 ): PortalService {
   return {
     id,
+    deviceId: "1",
     interfaceId: "1",
     petname: petname ?? name,
     scheme: "http",

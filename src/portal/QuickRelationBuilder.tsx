@@ -354,22 +354,19 @@ export function QuickRelationBuilder({
     [],
   );
 
-  function deviceIdOf(endpoint: Endpoint): string {
+  function deviceIdOf(endpoint: Endpoint): string | null {
     if (!endpoint) {
-      return "";
+      return null;
     }
     if (endpoint.kind === "service") {
       const service = data.services.find(
         (candidate) => candidate.id === endpoint.id,
       );
-      return (
-        data.interfaces.find((iface) => iface.id === service?.interfaceId)
-          ?.deviceId ?? ""
-      );
+      return service?.deviceId ?? null;
     }
     return (
       data.interfaces.find((iface) => iface.id === endpoint.id)?.deviceId ??
-      ""
+      null
     );
   }
 
@@ -393,8 +390,8 @@ export function QuickRelationBuilder({
           const interfaces = data.interfaces.filter(
             (iface) => iface.deviceId === device.id,
           );
-          const services = data.services.filter((service) =>
-            interfaces.some((iface) => iface.id === service.interfaceId),
+          const services = data.services.filter(
+            (service) => service.deviceId === device.id,
           );
           if (interfaces.length === 0 && services.length === 0) {
             return null;

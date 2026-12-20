@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { PortalDataV2 } from "../src/portal/types";
 import {
+  DEFAULT_NETWORK_ICON,
   PORTAL_INTERFACE_KIND_LABELS,
-  PORTAL_NETWORK_KIND_ICONS,
-  PORTAL_NETWORK_KIND_LABELS,
 } from "../src/portal/types";
 import {
   buildDeviceConnectUrls,
@@ -156,6 +155,7 @@ const data: PortalDataV2 = {
   services: [
     {
       id: "30",
+      deviceId: "2",
       interfaceId: "12",
       petname: "おうちGit",
       description: "Gitサーバ",
@@ -168,6 +168,7 @@ const data: PortalDataV2 = {
     },
     {
       id: "31",
+      deviceId: "4",
       interfaceId: "14",
       petname: "Notion",
       scheme: "https",
@@ -564,6 +565,7 @@ describe("shared REST validation", () => {
         validateServiceInput(
           {
           petname: "health",
+          deviceId: "2",
           interfaceId: "12",
           scheme: "http",
           port: 8080,
@@ -580,6 +582,7 @@ describe("shared REST validation", () => {
       validateServiceInput(
         {
           petname: "health",
+          deviceId: "2",
           interfaceId: "12",
           scheme: "http",
           port: 8080,
@@ -596,6 +599,7 @@ describe("shared REST validation", () => {
       validateServiceInput(
         {
           petname: "health",
+          deviceId: "2",
           interfaceId: "12",
           scheme: "http",
           port: 8080,
@@ -612,6 +616,7 @@ describe("shared REST validation", () => {
       validateServiceInput(
         {
           petname: "health",
+          deviceId: "2",
           interfaceId: "12",
           scheme: "http",
           port: 8080,
@@ -628,6 +633,7 @@ describe("shared REST validation", () => {
       validateServiceInput(
         {
           petname: "health",
+          deviceId: "2",
           interfaceId: "12",
           scheme: "http",
           port: 8080,
@@ -1141,7 +1147,7 @@ describe("URL assembly", () => {
     expect(isHttpUrl("javascript:alert(1)")).toBe(false);
   });
 
-  it("labels interface and network kinds in Japanese", () => {
+  it("labels interface kinds in Japanese", () => {
     expect(PORTAL_INTERFACE_KIND_LABELS).toEqual({
       physical: "物理",
       logical: "論理",
@@ -1153,17 +1159,6 @@ describe("URL assembly", () => {
       vpn: "VPN",
       internet: "インターネット",
     });
-    expect(PORTAL_NETWORK_KIND_LABELS).toEqual({
-      local: "ローカル",
-      trunk: "幹線",
-      internet: "インターネット",
-      vpn: "VPN",
-    });
-    expect(PORTAL_NETWORK_KIND_ICONS).toEqual({
-      local: "mdi:lan-connect",
-      trunk: "mdi:transit-connection-variant",
-      internet: "mdi:web",
-      vpn: "mdi:shield-lock-outline",
-    });
+    expect(DEFAULT_NETWORK_ICON).toBe("mdi:lan-connect");
   });
 });

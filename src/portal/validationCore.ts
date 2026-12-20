@@ -10,7 +10,7 @@ import {
 } from "./types";
 import { isIconReference } from "./iconCatalog";
 
-export const DEFAULT_PORTAL_TITLE = "あなたのラボ";
+export const DEFAULT_PORTAL_TITLE = "うちのラボ";
 export const MAX_PORTAL_TITLE_LENGTH = 100;
 export const MAX_RELATION_LABEL_LENGTH = 100;
 export const MAX_PROPERTY_KEY_LENGTH = 128;

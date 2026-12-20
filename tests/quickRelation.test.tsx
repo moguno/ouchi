@@ -51,6 +51,7 @@ const data: PortalDataV2 = {
   services: [
     {
       id: "31",
+      deviceId: "2",
       interfaceId: "21",
       petname: "Web",
       scheme: "http",

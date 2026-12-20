@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeviceCard, StatusBubble } from "../src/portal/DeviceCard";
 import type {
   PortalDevice,
@@ -12,6 +12,7 @@ const device: PortalDevice = {
   name: "nanopi-r2s",
   petname: "門番",
   category: "physical",
+  managementInterfaceId: "i1",
 };
 
 const iface: PortalInterface = {
@@ -24,6 +25,7 @@ const iface: PortalInterface = {
 
 const sshService: PortalService = {
   id: "s1",
+  deviceId: "d1",
   interfaceId: "i1",
   petname: "SSH接続",
   description: "",
@@ -202,8 +204,104 @@ describe("StatusBubble", () => {
 
   it("shows the timeout label for a timed-out entry without a message", () => {
     render(<StatusBubble info={{ kind: "timeout" }} />);
+    const bubble = screen.getByRole("img", {
+      name: "ステータス不明（タイムアウト）",
+    });
+    expect(bubble).toHaveTextContent("ステータス不明");
     expect(
-      screen.getByRole("img", { name: "ステータス不明（タイムアウト）" }),
-    ).toHaveTextContent("ステータス不明");
+      bubble.querySelector(".ouchi-status-bubble-icon--timeout"),
+    ).toBeTruthy();
+  });
+
+  it("shows a triangle icon on warning and a circled cross on alert", () => {
+    const { rerender } = render(
+      <StatusBubble
+        info={{
+          kind: "warning",
+          alarms: [
+            { key: "Disk", level: "warning", message: "ディスク 88.0%" },
+          ],
+        }}
+      />,
+    );
+    let bubble = screen.getByRole("img", {
+      name: "警告ステータス：ディスク 88.0%",
+    });
+    expect(
+      bubble.querySelector(".ouchi-status-bubble-icon--warning"),
+    ).toBeTruthy();
+    expect(bubble).toHaveTextContent("ディスク 88.0%");
+
+    rerender(
+      <StatusBubble
+        info={{
+          kind: "alert",
+          alarms: [
+            { key: "Disk", level: "err", message: "ディスク 98.0%" },
+          ],
+        }}
+      />,
+    );
+    bubble = screen.getByRole("img", {
+      name: "異常ステータス：ディスク 98.0%",
+    });
+    expect(
+      bubble.querySelector(".ouchi-status-bubble-icon--alert"),
+    ).toBeTruthy();
+    expect(bubble).toHaveTextContent("ディスク 98.0%");
+  });
+
+  it("shows the icon alone on a colour-only alert bubble", () => {
+    render(<StatusBubble info={{ kind: "alert" }} />);
+    const bubble = screen.getByRole("img", { name: "異常ステータス" });
+    expect(bubble.className).toContain("ouchi-status-bubble--icon");
+    expect(
+      bubble.querySelector(".ouchi-status-bubble-icon--alert"),
+    ).toBeTruthy();
+    expect(bubble.textContent).toBe("");
+  });
+});
+
+describe("StatusBubble announcement", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows the announcement alone, truncated at 20 characters", () => {
+    const announcement = "明日22時に止めます。再開は明朝9時の予定です";
+    render(<StatusBubble announcement={announcement} />);
+    const bubble = screen.getByRole("img", {
+      name: `アナウンス：${announcement}`,
+    });
+    expect(bubble.className).toContain("ouchi-status-bubble--announcement");
+    expect(bubble).toHaveTextContent("明日22時に止めます。再開は明朝9時の予…");
+  });
+
+  it("alternates with the alarm bubble every three seconds", () => {
+    vi.useFakeTimers();
+    render(
+      <StatusBubble
+        announcement="明日22時に止めます"
+        info={{
+          kind: "warning",
+          alarms: [{ key: "Disk", level: "warning", message: "ディスク 88.0%" }],
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("img", { name: "アナウンス：明日22時に止めます" }),
+    ).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(
+      screen.getByRole("img", { name: "警告ステータス：ディスク 88.0%" }),
+    ).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(
+      screen.getByRole("img", { name: "アナウンス：明日22時に止めます" }),
+    ).toBeTruthy();
   });
 });

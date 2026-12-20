@@ -9,13 +9,9 @@ import type {
   PortalLineEndpointShape,
   PortalProperties,
   PortalInterfaceKind,
-  PortalNetworkKind,
   PortalServiceProtocol,
 } from "../src/portal/types";
-import {
-  PORTAL_INTERFACE_KINDS,
-  PORTAL_NETWORK_KINDS,
-} from "../src/portal/types";
+import { PORTAL_INTERFACE_KINDS } from "../src/portal/types";
 import { normalizeServiceIconReference } from "../src/portal/iconCatalog";
 import { buildMonitorUrl, buildServiceUrl } from "../src/portal/urls";
 import { normalizeProperties } from "../src/portal/validation";
@@ -34,7 +30,7 @@ export type NetworkRow = {
   id: number;
   project_id: number;
   name: string;
-  kind: string | null;
+  icon_key: string | null;
   cidr: string | null;
   accent: string;
   description: string | null;
@@ -61,6 +57,8 @@ export type DeviceRow = {
   admin_web_port: number | null;
   meter_enabled: number;
   description: string | null;
+  announcement: string | null;
+  icon_key: string | null;
   properties: string;
   plugin_properties: string | null;
   instruction_properties: string | null;
@@ -89,9 +87,11 @@ export type InterfaceRow = {
 export type ServiceRow = {
   id: number;
   project_id: number;
-  interface_id: number;
+  device_id: number;
+  interface_id: number | null;
   petname: string | null;
   description: string | null;
+  announcement: string | null;
   port: number;
   protocol: PortalApiService["protocol"];
   scheme: PortalApiService["scheme"];
@@ -105,6 +105,7 @@ export type ServiceRow = {
   icon_key: string | null;
   favicon_url: string | null;
   ip: string | null;
+  management_ip: string | null;
   monitor_enabled: number;
   properties: string;
   plugin_properties: string | null;
@@ -119,8 +120,8 @@ export type RelationRow = {
   relation_name: string;
   line_start: PortalLineEndpointShape;
   line_end: PortalLineEndpointShape;
-  from_device_id: number;
-  to_device_id: number;
+  from_device_id: number | null;
+  to_device_id: number | null;
   from_interface_id: number | null;
   to_interface_id: number | null;
   from_interface_name: string | null;
@@ -227,9 +228,7 @@ export function toApiNetwork(row: NetworkRow): PortalApiNetwork {
     id: asNumber(row.id),
     projectId: asNumber(row.project_id),
     name: row.name,
-    kind: PORTAL_NETWORK_KINDS.includes(row.kind as PortalNetworkKind)
-      ? (row.kind as PortalNetworkKind)
-      : "local",
+    iconKey: normalizeServiceIconReference(row.icon_key),
     cidr: row.cidr,
     accent: row.accent,
     description: row.description,
@@ -290,6 +289,8 @@ export function toApiDevice(
       row.admin_web_port === null ? null : asNumber(row.admin_web_port),
     meterEnabled: Boolean(row.meter_enabled),
     description: row.description,
+    announcement: row.announcement ?? null,
+    iconKey: normalizeServiceIconReference(row.icon_key),
     properties: parseProperties(row.properties),
     pluginProperties: parseProperties(row.plugin_properties),
     instructionProperties: parseProperties(row.instruction_properties),
@@ -320,13 +321,19 @@ export function toApiService(row: ServiceRow): PortalApiService {
     forwardPort:
       row.forward_port === null ? null : asNumber(row.forward_port),
     forwardIp: row.forward_ip,
+    deviceId: asNumber(row.device_id),
+    interfaceId:
+      row.interface_id === null ? null : asNumber(row.interface_id),
   };
   return {
     id: asNumber(row.id),
     projectId: asNumber(row.project_id),
-    interfaceId: asNumber(row.interface_id),
+    deviceId: asNumber(row.device_id),
+    interfaceId:
+      row.interface_id === null ? null : asNumber(row.interface_id),
     petname: row.petname ?? "",
     description: row.description,
+    announcement: row.announcement ?? null,
     properties: parseProperties(row.properties),
     pluginProperties: parseProperties(row.plugin_properties),
     instructionProperties: parseProperties(row.instruction_properties),
@@ -347,8 +354,14 @@ export function toApiService(row: ServiceRow): PortalApiService {
     iconKey: normalizeServiceIconReference(row.icon_key, row.favicon_url),
     monitorEnabled: Boolean(row.monitor_enabled),
     sortOrder: asNumber(row.sort_order),
-    url: buildServiceUrl(base, { ip: row.ip ?? "" }),
-    monitorUrl: buildMonitorUrl(base, { ip: row.ip ?? "" }),
+    url: buildServiceUrl(base, {
+      ip: row.ip ?? "",
+      managementIp: row.management_ip,
+    }),
+    monitorUrl: buildMonitorUrl(base, {
+      ip: row.ip ?? "",
+      managementIp: row.management_ip,
+    }),
   };
 }
 
@@ -362,8 +375,8 @@ export function toApiRelation(row: RelationRow): PortalApiRelation {
     projectId: asNumber(row.project_id),
     relationNameId: asNumber(row.relation_name_id),
     relationName: row.relation_name,
-    fromDeviceId: asNumber(row.from_device_id),
-    toDeviceId: asNumber(row.to_device_id),
+    fromDeviceId: asNumber(row.from_device_id!),
+    toDeviceId: asNumber(row.to_device_id!),
     fromInterfaceId: nullableNumber(row.from_interface_id),
     toInterfaceId: nullableNumber(row.to_interface_id),
     fromInterfaceName: row.from_interface_name,
@@ -400,8 +413,8 @@ export function toApiRelationName(row: RelationNameRow): PortalApiRelationName {
 export const RELATION_SELECT = `
   SELECT r.id, r.project_id, n.id AS relation_name_id, n.name AS relation_name,
          n.color, n.line_start, n.line_end,
-         COALESCE(fi.device_id, fsi.device_id) AS from_device_id,
-         COALESCE(ti.device_id, tsi.device_id) AS to_device_id,
+         COALESCE(fi.device_id, fs.device_id) AS from_device_id,
+         COALESCE(ti.device_id, ts.device_id) AS to_device_id,
          r.from_interface_id, r.to_interface_id,
          fi.name AS from_interface_name, ti.name AS to_interface_name,
          r.from_service_id, r.to_service_id,
@@ -414,8 +427,6 @@ export const RELATION_SELECT = `
   LEFT JOIN interfaces ti ON ti.id = r.to_interface_id
   LEFT JOIN services fs ON fs.id = r.from_service_id
   LEFT JOIN services ts ON ts.id = r.to_service_id
-  LEFT JOIN interfaces fsi ON fsi.id = fs.interface_id
-  LEFT JOIN interfaces tsi ON tsi.id = ts.interface_id
 `;
 
 export const RELATION_NAME_SELECT = `

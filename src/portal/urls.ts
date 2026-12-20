@@ -4,24 +4,46 @@ import type {
   PortalService,
 } from "./types";
 
-type ForwardFields = Pick<PortalService, "forwardPort" | "forwardIp">;
+type ForwardFields = Pick<PortalService, "forwardPort" | "forwardIp"> & {
+  /** Owner/restriction ids; string in the portal, number in
+   * the API. Absent on legacy callers. */
+  deviceId?: string | number | null;
+  interfaceId?: string | number | null;
+};
+
+/** The address inputs for service URL building: ip is the
+ * restricted interface's IP, managementIp the owning device's
+ * management interface IP. */
+export interface ServiceHostAddress {
+  ip: string;
+  managementIp?: string | null;
+}
 
 /**
- * The authority a service URL is built against: normally the
- * service interface's IP and the service port. When a forward
- * (port-forward) source is configured, its IP and forwardPort
- * replace both; a forward interface without an IP yields null
- * (no fallback to the direct address).
+ * The authority a service URL is built against, in order:
+ * an explicit serviceUrl (handled by the callers), then a
+ * forward (port-forward) source's IP and forwardPort, then
+ * the restricted interface's IP, then the owning device's
+ * management interface IP. A configured step without an IP
+ * yields null; it never falls through to a later step (a
+ * restricted interface without an IP does not fall back to
+ * the management address). Services carrying neither id
+ * (legacy callers) use the given ip as before.
  */
 function authority(
   service: ForwardFields & { port: number },
-  iface: Pick<PortalInterface, "ip">,
+  iface: ServiceHostAddress,
 ): { ip: string; port: number } | null {
   if (service.forwardPort != null) {
     const ip = service.forwardIp?.trim();
     return ip ? { ip, port: service.forwardPort } : null;
   }
-  const ip = iface.ip.trim();
+  const ip =
+    service.interfaceId != null
+      ? iface.ip.trim()
+      : service.deviceId != null
+        ? (iface.managementIp?.trim() ?? "")
+        : iface.ip.trim();
   return ip ? { ip, port: service.port } : null;
 }
 
@@ -43,8 +65,9 @@ export function buildServiceUrl(
     | "sshUsername"
     | "forwardPort"
     | "forwardIp"
-  >,
-  iface: Pick<PortalInterface, "ip">,
+  > &
+    Pick<ForwardFields, "deviceId" | "interfaceId">,
+  iface: ServiceHostAddress,
 ): string | null {
   if (service.scheme === "none" || service.scheme === "rdp") {
     return null;
@@ -77,9 +100,15 @@ export function buildServiceUrl(
 export function buildSftpUrl(
   service: Pick<
     PortalService,
-    "scheme" | "port" | "serviceUrl" | "sshUsername" | "forwardPort" | "forwardIp"
-  >,
-  iface: Pick<PortalInterface, "ip">,
+    | "scheme"
+    | "port"
+    | "serviceUrl"
+    | "sshUsername"
+    | "forwardPort"
+    | "forwardIp"
+  > &
+    Pick<ForwardFields, "deviceId" | "interfaceId">,
+  iface: ServiceHostAddress,
 ): string | null {
   if (service.scheme !== "ssh") {
     return null;
@@ -460,8 +489,9 @@ export function buildMonitorUrl(
     | "serviceUrl"
     | "forwardPort"
     | "forwardIp"
-  >,
-  iface: Pick<PortalInterface, "ip">,
+  > &
+    Pick<ForwardFields, "deviceId" | "interfaceId">,
+  iface: ServiceHostAddress,
 ): string | null {
   if (
     service.scheme === "none" ||

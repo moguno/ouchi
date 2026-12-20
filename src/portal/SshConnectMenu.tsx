@@ -17,6 +17,9 @@ interface SshConnectMenuButtonProps {
    * with this device/network selected, or (map header menu)
    * the quick relation builder. Picking it closes the menu. */
   onEdit?: () => void;
+  /** アナウンスを編集 item, right under the edit item
+   * (2026-12-20). Absent in demo / read-only mode. */
+  onEditAnnouncement?: () => void;
   /** Label of the edit item (device menu by default; the
    * network menu passes ネットワークを編集, the map header
    * menu 関係を追加). */
@@ -49,6 +52,7 @@ export function SshConnectMenuButton({
   sftpCommand,
   webUrl,
   onEdit,
+  onEditAnnouncement,
   editLabel = "デバイスを編集",
   triggerClassName,
   triggerLabel,
@@ -155,7 +159,19 @@ export function SshConnectMenuButton({
                 {editLabel}
               </button>
             )}
-            {onEdit &&
+            {onEditAnnouncement && (
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  onEditAnnouncement();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                アナウンスを編集
+              </button>
+            )}
+            {(onEdit || onEditAnnouncement) &&
               (sshUrl || sshCommand || sftpUrl || sftpCommand || webUrl) && (
                 <div className="ouchi-connect-menu-heading">保守</div>
               )}
@@ -245,9 +261,11 @@ export function DeviceConnectButton({
   targets,
   deviceName,
   onEdit,
+  onEditAnnouncement,
   menuAlign = "left",
 }: {
   onEdit?: () => void;
+  onEditAnnouncement?: () => void;
   menuAlign?: "left" | "right";
   targets: {
     sshUrl: string | null;
@@ -268,6 +286,7 @@ export function DeviceConnectButton({
       triggerClassName="ouchi-connect-trigger"
       triggerLabel={`${deviceName}のメニュー`}
       onEdit={onEdit}
+      onEditAnnouncement={onEditAnnouncement}
       webUrl={targets.webUrl}
     >
       <HamburgerIcon />

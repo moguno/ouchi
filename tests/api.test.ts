@@ -207,7 +207,7 @@ describe("REST API v1", () => {
 
       expect(data.version).toBe(2);
       expect(data.settings.domain).toBe("ouchi.local");
-      expect(data.settings.title).toBe("あなたのラボ");
+      expect(data.settings.title).toBe("うちのラボ");
       expect(data.projects?.map((project) => project.name)).toEqual([
         "デフォルト",
         "サンプル",
@@ -442,7 +442,7 @@ describe("REST API v1", () => {
         "CREATE TABLE IF NOT EXISTS device_networks (\n  id INTEGER PRIMARY KEY,\n  device_id INTEGER NOT NULL REFERENCES devices(id),\n  network_id INTEGER NOT NULL REFERENCES networks(id),\n  ip TEXT,\n  label TEXT,\n  UNIQUE (device_id, network_id)\n);\n",
       )
       .replace(
-        "  interface_id INTEGER NOT NULL REFERENCES interfaces(id),\n",
+        "  interface_id INTEGER REFERENCES interfaces(id),\n",
         "  device_network_id INTEGER NOT NULL REFERENCES device_networks(id),\n",
       )
       .replace(
@@ -544,7 +544,7 @@ describe("REST API v1", () => {
         "CREATE TABLE IF NOT EXISTS device_networks (\n  id INTEGER PRIMARY KEY,\n  device_id INTEGER NOT NULL REFERENCES devices(id),\n  network_id INTEGER NOT NULL REFERENCES networks(id),\n  ip TEXT,\n  label TEXT,\n  UNIQUE (device_id, network_id)\n);\n",
       )
       .replace(
-        "  interface_id INTEGER NOT NULL REFERENCES interfaces(id),\n",
+        "  interface_id INTEGER REFERENCES interfaces(id),\n",
         "  device_network_id INTEGER NOT NULL REFERENCES device_networks(id),\n",
       )
       .replace(
@@ -1049,7 +1049,7 @@ describe("REST API v1", () => {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/25");
+    expect(document.format).toBe("ouchi-ledger/27");
     expect(document.relations).toContainEqual(
       expect.objectContaining({
         relationName: expect.any(Number),
@@ -1135,7 +1135,7 @@ describe("REST API v1", () => {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/25");
+    expect(document.format).toBe("ouchi-ledger/27");
     for (const relation of document.relations) {
       expect(relation).not.toHaveProperty("port");
       expect(relation).not.toHaveProperty("protocol");
@@ -1308,7 +1308,7 @@ describe("REST API v1", () => {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        title: "あなたのラボ",
+        title: "うちのラボ",
         properties: { 運用: "メモ" },
       }),
     });
@@ -1319,7 +1319,7 @@ describe("REST API v1", () => {
     const titleOnly = await app.request("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "あなたのラボ" }),
+      body: JSON.stringify({ title: "うちのラボ" }),
     });
     expect((await json<PortalSettings>(titleOnly)).properties).toEqual({
       運用: "メモ",
@@ -1354,7 +1354,7 @@ describe("REST API v1", () => {
       settings: { properties: Record<string, string> };
       networks: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/25");
+    expect(document.format).toBe("ouchi-ledger/27");
     expect(document.settings.properties).toEqual({ 運用: "メモ" });
     expect(document.networks[0]).toEqual(
       expect.objectContaining({
@@ -1413,7 +1413,7 @@ describe("REST API v1", () => {
     }
   });
 
-  it("stores network kind, defaults to local, and round-trips it through ledger/25", async () => {
+  it("stores network iconKey, defaults to null, and round-trips it through ledger/27", async () => {
     const post = (body: unknown) =>
       app.request("/api/networks", {
         method: "POST",
@@ -1423,13 +1423,13 @@ describe("REST API v1", () => {
     const trunk = await json<PortalApiNetwork>(
       await post({
         name: "幹線LAN",
-        kind: "trunk",
+        iconKey: "iconify:mdi:transit-connection-variant",
         cidr: "192.168.98.0/24",
         accent: "#4ba755",
         description: null,
       }),
     );
-    expect(trunk.kind).toBe("trunk");
+    expect(trunk.iconKey).toBe("iconify:mdi:transit-connection-variant");
 
     const plain = await json<PortalApiNetwork>(
       await post({
@@ -1439,19 +1439,19 @@ describe("REST API v1", () => {
         description: null,
       }),
     );
-    expect(plain.kind).toBe("local");
+    expect(plain.iconKey).toBeNull();
 
-    // Unknown kind and explicit null are 400.
+    // Invalid iconKey and the retired kind are 400.
     expect(
-      (await post({ name: "不正LAN", kind: "wan", accent: "#4ba755" }))
+      (await post({ name: "不正LAN", iconKey: "wan", accent: "#4ba755" }))
         .status,
     ).toBe(400);
     expect(
-      (await post({ name: "不正LAN", kind: null, accent: "#4ba755" }))
+      (await post({ name: "不正LAN", kind: "trunk", accent: "#4ba755" }))
         .status,
     ).toBe(400);
 
-    // Update omitting kind keeps it; explicit null is 400.
+    // Update omitting iconKey keeps it; null and empty clear it.
     const kept = await app.request(`/api/networks/${trunk.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -1463,34 +1463,27 @@ describe("REST API v1", () => {
       }),
     });
     expect(kept.status).toBe(200);
-    expect((await json<PortalApiNetwork>(kept)).kind).toBe("trunk");
-    const nulled = await app.request(`/api/networks/${trunk.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: "幹線LAN",
-        kind: null,
-        cidr: "192.168.98.0/24",
-        accent: "#4ba755",
-        description: null,
-      }),
-    });
-    expect(nulled.status).toBe(400);
+    expect((await json<PortalApiNetwork>(kept)).iconKey).toBe(
+      "iconify:mdi:transit-connection-variant",
+    );
 
-    // Export: /25, kind only when not local.
+    // Export: /27, iconKey only when set, no kind key.
     const exported = await (
       await app.request("/api/export?project=1")
     ).text();
     const document = parseYaml(exported) as any;
-    expect(document.format).toBe("ouchi-ledger/25");
+    expect(document.format).toBe("ouchi-ledger/27");
     expect(
-      document.networks.find((n: any) => n.name === "幹線LAN").kind,
-    ).toBe("trunk");
+      document.networks.find((n: any) => n.name === "幹線LAN").iconKey,
+    ).toBe("iconify:mdi:transit-connection-variant");
     expect(
-      document.networks.find((n: any) => n.name === "既定LAN").kind,
+      document.networks.find((n: any) => n.name === "既定LAN").iconKey,
     ).toBeUndefined();
+    expect(
+      document.networks.every((n: any) => !("kind" in n)),
+    ).toBe(true);
 
-    // Re-import keeps the kind.
+    // Re-import keeps the iconKey.
     const imported = await app.request("/api/import", {
       method: "POST",
       headers: { "Content-Type": "application/yaml" },
@@ -1498,25 +1491,34 @@ describe("REST API v1", () => {
     });
     expect(imported.status).toBe(200);
     expect(
-      database.listNetworks().find((n) => n.name === "幹線LAN")?.kind,
-    ).toBe("trunk");
+      database.listNetworks().find((n) => n.name === "幹線LAN")?.iconKey,
+    ).toBe("iconify:mdi:transit-connection-variant");
 
-    // A /23 document (no kind keys) imports as local.
-    const legacy = exported
-      .replace("ouchi-ledger/25", "ouchi-ledger/23")
-      .replace(/^\s*kind:.*\n/gm, "");
+    // A /26 document converts kind to iconKey (local/absent = unset).
+    const legacyDoc = parseYaml(exported) as any;
+    legacyDoc.format = "ouchi-ledger/26";
+    for (const network of legacyDoc.networks) {
+      delete network.iconKey;
+    }
+    legacyDoc.networks.find((n: any) => n.name === "幹線LAN").kind = "vpn";
+    legacyDoc.networks.find((n: any) => n.name === "既定LAN").kind = "local";
     const legacyImported = await app.request("/api/import", {
       method: "POST",
       headers: { "Content-Type": "application/yaml" },
-      body: legacy,
+      body: stringifyYaml(legacyDoc),
     });
     expect(legacyImported.status).toBe(200);
     expect(
-      database.listNetworks().find((n) => n.name === "幹線LAN")?.kind,
-    ).toBe("local");
+      database.listNetworks().find((n) => n.name === "幹線LAN")?.iconKey,
+    ).toBe("iconify:mdi:shield-lock-outline");
+    expect(
+      database.listNetworks().find((n) => n.name === "既定LAN")?.iconKey,
+    ).toBeNull();
 
-    // Import rejects an unknown kind.
+    // Import rejects an unknown kind in a /26 document and a
+    // kind key in a /27 document.
     const bad = parseYaml(exported) as any;
+    bad.format = "ouchi-ledger/26";
     bad.networks[0].kind = "wan";
     const badImported = await app.request("/api/import", {
       method: "POST",
@@ -1524,6 +1526,31 @@ describe("REST API v1", () => {
       body: stringifyYaml(bad),
     });
     expect(badImported.status).toBe(400);
+    const bad27 = parseYaml(exported) as any;
+    bad27.networks[0].kind = "trunk";
+    const bad27Imported = await app.request("/api/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/yaml" },
+      body: stringifyYaml(bad27),
+    });
+    expect(bad27Imported.status).toBe(400);
+
+    // Null clears, empty clears after setting again.
+    const trunkNow = database
+      .listNetworks()
+      .find((n) => n.name === "幹線LAN")!;
+    const cleared = await app.request(`/api/networks/${trunkNow.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "幹線LAN",
+        iconKey: null,
+        cidr: "192.168.98.0/24",
+        accent: "#4ba755",
+        description: null,
+      }),
+    });
+    expect((await json<PortalApiNetwork>(cleared)).iconKey).toBeNull();
   });
 
   it("stores network DHCP ranges, preserves them on partial updates, and round-trips them through YAML", async () => {
@@ -1620,7 +1647,7 @@ describe("REST API v1", () => {
   it("reads and persists settings.title through the API", async () => {
     expect(await json(await app.request("/api/settings"))).toEqual({
       domain: "ouchi.local",
-      title: "あなたのラボ",
+      title: "うちのラボ",
       properties: {},
       pluginProperties: {}, instructionProperties: {},
       statusTimeoutSeconds: 300,
@@ -1686,12 +1713,12 @@ describe("REST API v1", () => {
       await app.request("/api/projects"),
     );
     expect(projects).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
+      { id: 1, name: "デフォルト", title: "うちのラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
     ]);
 
     const data = await json<PortalApiData>(await app.request("/api/portal"));
     expect(data.projects).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
+      { id: 1, name: "デフォルト", title: "うちのラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
     ]);
     for (const entity of [
       ...data.networks,
@@ -1720,7 +1747,7 @@ describe("REST API v1", () => {
     expect(project).toEqual({
       id: 2,
       name: "L2実験",
-      title: "あなたのラボ",
+      title: "うちのラボ",
       color: "#59c0b4",
       properties: {},
       pluginProperties: {}, instructionProperties: {},
@@ -2113,7 +2140,7 @@ describe("REST API v1", () => {
       project: string;
       devices: Array<{ hostname: string; project?: string }>;
     };
-    expect(defaultDocument.format).toBe("ouchi-ledger/25");
+    expect(defaultDocument.format).toBe("ouchi-ledger/27");
     expect(defaultDocument.project).toBe("デフォルト");
     expect(
       defaultDocument.devices.some((item) => item.hostname === "ups-1"),
@@ -2166,7 +2193,7 @@ describe("REST API v1", () => {
       await app.request("/api/portal"),
     );
     expect(legacyData.projects).toEqual([
-      { id: 1, name: "デフォルト", title: "あなたのラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
+      { id: 1, name: "デフォルト", title: "うちのラボ", color: "#c0a359", properties: {}, pluginProperties: {}, instructionProperties: {} },
       expect.objectContaining({ name: "電源系統" }),
     ]);
     expect(
@@ -3056,7 +3083,7 @@ describe("REST API v1", () => {
       deviceKeys: unknown[];
     };
 
-    expect(document.format).toBe("ouchi-ledger/25");
+    expect(document.format).toBe("ouchi-ledger/27");
     expect(document.relationNames).toHaveLength(2);
     expect(document.relationNames[0]).toEqual(
       expect.objectContaining({
@@ -3067,7 +3094,7 @@ describe("REST API v1", () => {
     expect(Number.isNaN(Date.parse(document.exportedAt))).toBe(false);
     expect(document.settings).toEqual({
       domain: "ouchi.local",
-      title: "あなたのラボ",
+      title: "うちのラボ",
       color: "#c0a359",
       properties: {},
     });
@@ -3108,7 +3135,8 @@ describe("REST API v1", () => {
       SET id = id + 100, from_interface_id = from_interface_id + 100,
           to_interface_id = to_interface_id + 100;
       UPDATE services
-      SET id = id + 100, interface_id = interface_id + 100;
+      SET id = id + 100, device_id = device_id + 100,
+          interface_id = interface_id + 100;
       COMMIT;
       PRAGMA foreign_keys = ON;
     `);
@@ -4211,14 +4239,14 @@ describe("REST API v1", () => {
       expect(response.status).toBe(400);
     }
 
-    // Export: ouchi-ledger/25, no sortOrder key, array order is
+    // Export: ouchi-ledger/27, no sortOrder key, array order is
     // the display order.
     const exported = await (await app.request("/api/export?project=1")).text();
     const document = parseYaml(exported) as {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/25");
+    expect(document.format).toBe("ouchi-ledger/27");
     for (const relation of document.relations) {
       expect(relation).not.toHaveProperty("sortOrder");
     }
@@ -4458,7 +4486,7 @@ describe("REST API v1", () => {
         await app.request("/api/export?project=1")
       ).text();
       const document = parseYaml(exported) as any;
-      expect(document.format).toBe("ouchi-ledger/25");
+      expect(document.format).toBe("ouchi-ledger/27");
       const exportedInner = document.devices.find(
         (device: any) => device.hostname === "ledger-inner",
       );
@@ -4487,7 +4515,7 @@ describe("REST API v1", () => {
 
       // A /21 document (no jumpDevice keys) imports with null.
       const legacy = exported
-        .replace("ouchi-ledger/25", "ouchi-ledger/21")
+        .replace("ouchi-ledger/27", "ouchi-ledger/21")
         .replace(/^\s*jumpDevice:.*\n/gm, "");
       const legacyImported = await app.request("/api/import", {
         method: "POST",
@@ -4760,7 +4788,7 @@ describe("REST API v1", () => {
         await app.request("/api/export?project=1")
       ).text();
       const document = parseYaml(exported) as any;
-      expect(document.format).toBe("ouchi-ledger/25");
+      expect(document.format).toBe("ouchi-ledger/27");
       const exportedService = document.services.find(
         (service: any) => service.petname === "vm-web",
       );
@@ -5034,7 +5062,7 @@ describe("REST API v1", () => {
         await app.request("/api/export?project=1")
       ).text();
       const document = parseYaml(exported) as any;
-      expect(document.format).toBe("ouchi-ledger/25");
+      expect(document.format).toBe("ouchi-ledger/27");
       const exportedDevice = document.devices.find(
         (device: any) => device.hostname === "admin-fwd-ledger-inner",
       );

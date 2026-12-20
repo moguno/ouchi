@@ -110,7 +110,7 @@ export function ServiceEntityDialog({
     editing?.monitorEnabled ?? false,
   );
   const [interfaceId, setInterfaceId] = useState(
-    editing?.interfaceId ?? data.interfaces[0]?.id ?? "",
+    editing ? (editing.interfaceId ?? "") : (data.interfaces[0]?.id ?? ""),
   );
   const initialKind: LinkKind = editing
     ? kindOfScheme(editing.scheme)
@@ -189,9 +189,10 @@ export function ServiceEntityDialog({
     forwardIp: forwardIface?.ip || null,
     petname,
   };
-  const servicePreview = selectedIface
-    ? buildServiceUrl(candidate, selectedIface)
-    : "";
+  const servicePreview = buildServiceUrl(
+    candidate,
+    selectedIface ?? { ip: "" },
+  );
   const rdpPreview =
     kind === "rdp" && selectedIface
       ? buildRdpFile(candidate, selectedIface)
@@ -205,7 +206,8 @@ export function ServiceEntityDialog({
     const input = {
       petname,
       description,
-      interfaceId,
+      deviceId: selectedIface?.deviceId ?? editing?.deviceId ?? "",
+      interfaceId: interfaceId || null,
       scheme,
       port: Number(port),
       protocol,
@@ -227,7 +229,7 @@ export function ServiceEntityDialog({
       setFormIssues(issues);
       // Base fields are validated first; anything else from this
       // validator (link kind onward, icon) lives on the launcher tab.
-      const basePaths = new Set(["petname", "interfaceId"]);
+      const basePaths = new Set(["petname", "interfaceId", "deviceId"]);
       setActiveTab(
         issues.some((issue) => basePaths.has(issue.path))
           ? "base"
@@ -251,13 +253,15 @@ export function ServiceEntityDialog({
       id: editing?.id ?? generateId("service"),
       petname: petname.trim(),
       description: description.trim() || undefined,
+      announcement: editing?.announcement ?? null,
       properties: normalizeProperties(
         propertiesFromDrafts(propertyDrafts),
       ),
       instructionProperties: normalizeProperties(
         propertiesFromDrafts(instructionDrafts),
       ),
-      interfaceId,
+      deviceId: selectedIface?.deviceId ?? editing?.deviceId ?? "",
+      interfaceId: interfaceId || null,
       scheme,
       port: Number(port),
       protocol,
@@ -382,9 +386,9 @@ export function ServiceEntityDialog({
           }
           aria-invalid={Boolean(errors.interfaceId)}
           onChange={(event) => setInterfaceId(event.target.value)}
-          required
           value={interfaceId}
         >
+          <option value="">（なし）</option>
           {data.devices.map((device) => (
             <optgroup key={device.id} label={device.petname || device.name}>
               {data.interfaces

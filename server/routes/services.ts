@@ -62,15 +62,57 @@ export function registerServicesRoutes(
       return issues;
     }
     const value = input as PortalServiceInput;
-    if (!database.getInterface(value.interfaceId)) {
+    const existing = existingId
+      ? database.getService(existingId)
+      : undefined;
+    // Device-subordinate services (2026-12-20): deviceId is
+    // the required owner, interfaceId an optional restriction
+    // to one interface of that device. The pair is judged on
+    // the merged final state: omitted keys keep the stored
+    // values, interfaceId alone derives the device, and
+    // interfaceId null alone only lifts the restriction. A
+    // final state without a device (create with neither key,
+    // or an explicit deviceId null) is a 400; SaaS services
+    // belong to a pseudo-device.
+    const projectId = value.projectId ?? existing?.projectId ?? 1;
+    const interfaceId = Object.hasOwn(value, "interfaceId")
+      ? (value.interfaceId ?? null)
+      : (existing?.interfaceId ?? null);
+    const iface =
+      interfaceId === null
+        ? undefined
+        : database.getInterface(interfaceId);
+    if (interfaceId !== null && (!iface || iface.projectId !== projectId)) {
       issues.push({
         path: "interfaceId",
         message: "インターフェースが見つかりません",
       });
     }
-    const existing = existingId
-      ? database.getService(existingId)
-      : undefined;
+    const deviceId = Object.hasOwn(value, "deviceId")
+      ? (value.deviceId ?? null)
+      : Object.hasOwn(value, "interfaceId") && interfaceId !== null
+        ? (iface?.deviceId ?? null)
+        : (existing?.deviceId ?? null);
+    if (deviceId === null) {
+      issues.push({
+        path: "deviceId",
+        message: "所属デバイスは必須です",
+      });
+    } else {
+      const device = database.getDevice(deviceId);
+      if (!device || device.projectId !== projectId) {
+        issues.push({
+          path: "deviceId",
+          message: "デバイスが見つかりません",
+        });
+      }
+    }
+    if (iface && deviceId !== null && iface.deviceId !== deviceId) {
+      issues.push({
+        path: "interfaceId",
+        message: "インターフェースがデバイスに属していません",
+      });
+    }
     if (existingId && !existing) {
       issues.push({ path: "id", message: "サービスが見つかりません" });
     }
@@ -107,8 +149,6 @@ export function registerServicesRoutes(
     }
     if (forwardInterfaceId !== null) {
       const forward = database.getInterface(forwardInterfaceId);
-      const projectId =
-        value.projectId ?? existing?.projectId ?? 1;
       if (!forward || forward.projectId !== projectId) {
         issues.push({
           path: "forwardInterfaceId",

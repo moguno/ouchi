@@ -42,7 +42,9 @@ import {
   fetchActiveMacs,
   fetchReports,
   fetchStatus,
+  updateDevice,
   updateProject,
+  updateService,
   type PluginViewData,
 } from "./apiClient";
 import { uniqueName } from "./manage3/Manage3Pane";
@@ -76,6 +78,8 @@ import {
   type QuickRelationLoadRequest,
 } from "./QuickRelationBuilder";
 import { MapMenuButton } from "./SshConnectMenu";
+import { AnnouncementDialog } from "./AnnouncementDialog";
+import { toDeviceInput, toServiceInput } from "./portalInputs";
 
 // Each view has its own hash URL ("#/status", "#/board", …) so a
 // view can be bookmarked or linked; the active project rides along
@@ -95,8 +99,8 @@ const NAV_VIEWS: readonly PortalNavView[] = [
 const MANAGE_TABS: readonly ManageTab[] = [
   "networks",
   "devices",
-  "services",
   "relations",
+  "relationNames",
   "settings",
   "plugins",
   "utility",
@@ -124,8 +128,15 @@ function parseViewHash(
     // tab: "#/manage?project=2&tab=monitoring" (2026-12-06).
     const tabParam = params.get("tab");
     if (name === "manage" && tabParam) {
-      // The old monitoring tab merged into common settings.
-      const normalized = tabParam === "monitoring" ? "settings" : tabParam;
+      // The old monitoring tab merged into common settings;
+      // the old services tab merged into the devices tab
+      // (services are subordinate to devices).
+      const normalized =
+        tabParam === "monitoring"
+          ? "settings"
+          : tabParam === "services"
+            ? "devices"
+            : tabParam;
       if ((MANAGE_TABS as readonly string[]).includes(normalized)) {
         tab = normalized as ManageTab;
       }
@@ -582,6 +593,10 @@ export function OuchiPortal({
   const [canvasElement, setCanvasElement] =
     useState<HTMLDivElement | null>(null);
   const [demoServiceNoticeOpen, setDemoServiceNoticeOpen] = useState(false);
+  const [announcementTarget, setAnnouncementTarget] = useState<{
+    kind: "device" | "service";
+    id: string;
+  } | null>(null);
   const {
     connectorHandlers,
     connectorTooltip,
@@ -647,12 +662,12 @@ export function OuchiPortal({
   }
 
   // The service hamburger menu's サービスを編集: management screen,
-  // services tab, the service selected.
+  // devices tab, the service selected in the service tier.
   function openManageService(serviceId: string) {
     setManageSelection({ kind: "service", id: serviceId });
     applyView("manage");
-    setManageTab("services");
-    pushViewHash("manage", activeProject?.id, "services");
+    setManageTab("devices");
+    pushViewHash("manage", activeProject?.id, "devices");
   }
 
   // The network hamburger menu's ネットワークを編集: management
@@ -663,6 +678,68 @@ export function OuchiPortal({
     setManageTab("networks");
     pushViewHash("manage", activeProject?.id, "networks");
   }
+
+  // The announcement editor (2026-12-20): opened from the
+  // device/service hamburger menus, never in demo / read-only.
+  async function handleSaveAnnouncement(value: string) {
+    if (!announcementTarget || isReadOnly) {
+      return;
+    }
+    const announcement = value.trim() || null;
+    try {
+      if (announcementTarget.kind === "device") {
+        const device = scopedData.devices.find(
+          (item) => item.id === announcementTarget.id,
+        );
+        if (!device) return;
+        await updateDevice(apiBaseUrl, device.id, {
+          ...toDeviceInput(device),
+          announcement,
+        });
+      } else {
+        const service = scopedData.services.find(
+          (item) => item.id === announcementTarget.id,
+        );
+        if (!service) return;
+        await updateService(apiBaseUrl, service.id, {
+          ...toServiceInput(service),
+          announcement,
+        });
+      }
+      setAnnouncementTarget(null);
+      await reload();
+    } catch (cause) {
+      setMessage(
+        cause instanceof Error
+          ? cause.message
+          : "アナウンスの保存に失敗しました",
+      );
+    }
+  }
+
+  const announcementDialog = announcementTarget && (
+    <AnnouncementDialog
+      initialValue={
+        (announcementTarget.kind === "device"
+          ? scopedData.devices.find(
+              (item) => item.id === announcementTarget.id,
+            )?.announcement
+          : scopedData.services.find(
+              (item) => item.id === announcementTarget.id,
+            )?.announcement) ?? ""
+      }
+      onClose={() => setAnnouncementTarget(null)}
+      onSave={handleSaveAnnouncement}
+    />
+  );
+  const onEditDeviceAnnouncement = isReadOnly
+    ? undefined
+    : (deviceId: string) =>
+        setAnnouncementTarget({ kind: "device", id: deviceId });
+  const onEditServiceAnnouncement = isReadOnly
+    ? undefined
+    : (serviceId: string) =>
+        setAnnouncementTarget({ kind: "service", id: serviceId });
 
   function openManageInterface(interfaceId: string) {
     setManageSelection({ kind: "interface", id: interfaceId });
@@ -823,13 +900,20 @@ export function OuchiPortal({
       if (!relation) {
         return "";
       }
-      const from =
-        portalData.devices.find(
-          (device) => device.id === relation.fromDeviceId,
-        )?.name ?? relation.fromDeviceId;
-      const to =
-        portalData.devices.find((device) => device.id === relation.toDeviceId)
-          ?.name ?? relation.toDeviceId;
+      const endpointName = (
+        deviceId: string | null,
+        serviceId: string | null,
+      ) =>
+        portalData.devices.find((device) => device.id === deviceId)
+          ?.name ??
+        portalData.services.find((service) => service.id === serviceId)
+          ?.petname ??
+        "";
+      const from = endpointName(
+        relation.fromDeviceId,
+        relation.fromServiceId,
+      );
+      const to = endpointName(relation.toDeviceId, relation.toServiceId);
       return `${from} → ${to}（${relation.relationName}）`;
     }
     if (kind === "relationName") {
@@ -861,8 +945,8 @@ export function OuchiPortal({
       const ifaces = portalData.interfaces.filter(
         (iface) => iface.deviceId === id,
       );
-      const services = portalData.services.filter((service) =>
-        ifaces.some((iface) => iface.id === service.interfaceId),
+      const services = portalData.services.filter(
+        (service) => service.deviceId === id,
       );
       const relations = relationsTouching(
         new Set(ifaces.map((iface) => iface.id)),
@@ -1056,6 +1140,7 @@ export function OuchiPortal({
   const projectOverlays = (
     <>
       <PluginActionDialogHost />
+      {announcementDialog}
       {projectDialog && (
         <ProjectDialog
           editing={projectDialog.editing}
@@ -1103,6 +1188,7 @@ export function OuchiPortal({
             data={scopedData}
             display={displayContext}
             onEditDevice={openManageDevice}
+            onEditDeviceAnnouncement={onEditDeviceAnnouncement}
             status={statusResponse}
           />
         </div>
@@ -1189,6 +1275,7 @@ export function OuchiPortal({
             demoMode={isReadOnly}
             onDemoServiceClick={() => setDemoServiceNoticeOpen(true)}
             onEditService={canOpenManage ? openManageService : undefined}
+            onEditServiceAnnouncement={onEditServiceAnnouncement}
           />
         </div>
         </section>
@@ -1432,8 +1519,10 @@ export function OuchiPortal({
             iconBaseUrl={apiBaseUrl}
             onDemoServiceClick={() => setDemoServiceNoticeOpen(true)}
             onEditDevice={canOpenManage ? openManageDevice : undefined}
+            onEditDeviceAnnouncement={onEditDeviceAnnouncement}
             onEditNetwork={!isReadOnly ? openManageNetwork : undefined}
             onEditService={canOpenManage ? openManageService : undefined}
+            onEditServiceAnnouncement={onEditServiceAnnouncement}
             onSelect={toggleSelection}
             onSelectService={selectService}
             selectedDeviceId={selectedDeviceId}

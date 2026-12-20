@@ -1,14 +1,8 @@
-import type {
-  PortalInterfaceKind,
-  PortalNetworkKind,
-  ValidationIssue,
-} from "./types";
-import {
-  PORTAL_INTERFACE_KINDS,
-  PORTAL_NETWORK_KINDS,
-} from "./types";
+import type { PortalInterfaceKind, ValidationIssue } from "./types";
+import { PORTAL_INTERFACE_KINDS } from "./types";
 import {
   isDeviceCategory,
+  isIconKey,
   isNonEmptyString,
   isPort,
   isProtocol,
@@ -78,6 +72,34 @@ export function validateProjectPayload(input: unknown): ValidationIssue[] {
   return issues;
 }
 
+function announcementIssue(input: Record<string, unknown>): ValidationIssue | null {
+  if (input.announcement === undefined || input.announcement === null) {
+    return null;
+  }
+  if (typeof input.announcement !== "string") {
+    return { path: "announcement", message: "アナウンスが不正です" };
+  }
+  if (input.announcement.length > 100) {
+    return {
+      path: "announcement",
+      message: "アナウンスは100文字以内で入力してください",
+    };
+  }
+  return null;
+}
+
+function iconKeyIssue(input: Record<string, unknown>): ValidationIssue | null {
+  if (
+    input.iconKey !== undefined &&
+    input.iconKey !== null &&
+    !(typeof input.iconKey === "string" && input.iconKey.trim() === "") &&
+    !isIconKey(input.iconKey)
+  ) {
+    return { path: "iconKey", message: "アイコンが不正です" };
+  }
+  return null;
+}
+
 export function validateNetworkPayload(input: unknown): ValidationIssue[] {
   if (!isRecord(input)) {
     return [{ path: "root", message: "ネットワークの形式が不正です" }];
@@ -87,11 +109,12 @@ export function validateNetworkPayload(input: unknown): ValidationIssue[] {
   if (!isNonEmptyString(input.name)) {
     issues.push({ path: "name", message: "ネットワーク名は必須です" });
   }
-  if (
-    input.kind !== undefined &&
-    !PORTAL_NETWORK_KINDS.includes(input.kind as PortalNetworkKind)
-  ) {
-    issues.push({ path: "kind", message: "ネットワーク種別が不正です" });
+  if (Object.hasOwn(input, "kind")) {
+    issues.push({ path: "kind", message: "ネットワーク種別は廃止されました" });
+  }
+  const networkIconIssue = iconKeyIssue(input);
+  if (networkIconIssue) {
+    issues.push(networkIconIssue);
   }
   if (
     input.cidr !== undefined &&
@@ -288,6 +311,14 @@ export function validateDevicePayload(input: unknown): ValidationIssue[] {
   }
   if (input.description !== undefined && !isNullableString(input.description)) {
     issues.push({ path: "description", message: "説明が不正です" });
+  }
+  const deviceAnnouncementIssue = announcementIssue(input);
+  if (deviceAnnouncementIssue) {
+    issues.push(deviceAnnouncementIssue);
+  }
+  const deviceIconIssue = iconKeyIssue(input);
+  if (deviceIconIssue) {
+    issues.push(deviceIconIssue);
   }
   if (input.category === "service" && input.meterEnabled === true) {
     issues.push({
@@ -541,7 +572,29 @@ export function validateServicePayload(input: unknown): ValidationIssue[] {
   }
   const issues: ValidationIssue[] = [];
   issues.push(...projectIdIssue(input));
-  if (!isPositiveInteger(input.interfaceId)) {
+  // Device-subordinate services: deviceId is required, so an
+  // explicit null is rejected here; omission is judged on
+  // the merged state in the route (derived from interfaceId
+  // on create, kept on update). interfaceId may be omitted
+  // or null; when present each must be a positive integer.
+  if (
+    input.deviceId === null ||
+    (input.deviceId !== undefined &&
+      !isPositiveInteger(input.deviceId))
+  ) {
+    issues.push({
+      path: "deviceId",
+      message:
+        input.deviceId === null
+          ? "所属デバイスは必須です"
+          : "デバイスIDが不正です",
+    });
+  }
+  if (
+    input.interfaceId !== undefined &&
+    input.interfaceId !== null &&
+    !isPositiveInteger(input.interfaceId)
+  ) {
     issues.push({
       path: "interfaceId",
       message: "インターフェースIDが不正です",
@@ -554,6 +607,10 @@ export function validateServicePayload(input: unknown): ValidationIssue[] {
     if (input[field] !== undefined && !isNullableString(input[field])) {
       issues.push({ path: field, message: `${field}が不正です` });
     }
+  }
+  const serviceAnnouncementIssue = announcementIssue(input);
+  if (serviceAnnouncementIssue) {
+    issues.push(serviceAnnouncementIssue);
   }
   for (const field of ["topPath", "monitorPath", "serviceUrl"] as const) {
     if (input[field] !== undefined && !isNullableString(input[field])) {

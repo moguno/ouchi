@@ -211,6 +211,8 @@ export function DeviceEntityDialog({
       // Edited in the 3-pane management screen only; carried
       // through so a dialog save does not clear them.
       jumpDeviceId: editing?.jumpDeviceId ?? null,
+      announcement: editing?.announcement ?? null,
+      iconKey: editing?.iconKey ?? null,
       adminForwardInterfaceId: editing?.adminForwardInterfaceId ?? null,
       adminForwardPort: editing?.adminForwardPort ?? null,
       sshPort: sshPort.trim() === "" ? null : Number(sshPort),

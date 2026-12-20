@@ -1,8 +1,11 @@
-// 3-pane management screen (2026-12-11): left tabs, middle
-// hierarchy column, right property editor. Principle: pick in
-// the middle, edit on the right; add and delete live in the
-// middle. Edits save immediately; validation errors revert
-// the editor and show the reason above the panes.
+// 3-pane management screen: tabs on top, then a fixed
+// 3-pane row (left list / middle / right property editor)
+// for every entity tab, so the editor's left edge never
+// moves. Only the devices tab uses the middle pane, split
+// into interfaces (top) and services (bottom); services are
+// subordinate to devices. Other tabs leave the
+// middle pane blank. Edits save immediately; validation
+// errors revert the editor and show the reason above.
 
 import "../styles/manage-3pane.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -43,8 +46,8 @@ import type {
   PortalNetworkInput,
 } from "../types";
 import type { ManageSelection, ManageTab } from "../managementTypes";
-import { DeviceCategoryIcon } from "../DeviceCard";
-import { NetworkKindIcon, ServiceIcon } from "../icons";
+import { DeviceIcon } from "../DeviceCard";
+import { NetworkIcon, ServiceIcon } from "../icons";
 import { PropertyGrid, type PropertyRow } from "./PropertyGrid";
 import { UtilityTab, type LedgerImportFile } from "../UtilityTab";
 import { PluginsTab } from "../PluginsTab";
@@ -255,8 +258,8 @@ function RelationNameIcon() {
 const TABS: { id: Tab; label: string }[] = [
   { id: "networks", label: "ネットワーク" },
   { id: "devices", label: "デバイス" },
-  { id: "services", label: "サービス" },
   { id: "relations", label: "関係" },
+  { id: "relationNames", label: "関係名" },
   { id: "plugins", label: "プラグイン" },
   { id: "settings", label: "共通設定" },
   { id: "utility", label: "ユーティリティ" },
@@ -307,24 +310,25 @@ export function Manage3Pane({
     onTabChange?.(next);
   };
   const [selection, setSelection] = useState<Selection>();
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  // Selection handed in from outside (IPAM): apply it whenever a
-  // new object arrives, expanding the owning device for an
-  // interface. Internal picking afterwards is untouched; data
-  // changes alone never re-apply it.
+  // The device whose interfaces and services fill the middle
+  // pane. Picking a device, interface, or service moves it
+  // to that selection's owning device.
+  const [contextDeviceId, setContextDeviceId] = useState<string>();
+  // Selection handed in from outside (IPAM, edit menus): apply
+  // it whenever a new object arrives. Internal picking
+  // afterwards is untouched; data changes alone never
+  // re-apply it.
   const dataRef = useRef(data);
   dataRef.current = data;
   useEffect(() => {
     if (!externalSelection) return;
     setSelection({ kind: externalSelection.kind, id: externalSelection.id });
-    if (externalSelection.kind === "interface") {
-      const iface = dataRef.current.interfaces.find(
-        (item) => item.id === externalSelection.id,
-      );
-      if (iface) {
-        setExpanded((prev) => ({ ...prev, [iface.deviceId]: true }));
-      }
-    }
+    const owner = ownerDeviceId(
+      dataRef.current,
+      externalSelection.kind,
+      externalSelection.id,
+    );
+    if (owner) setContextDeviceId(owner);
   }, [externalSelection]);
   const [confirmDelete, setConfirmDelete] = useState<{
     kind: SelectionKind;
@@ -480,8 +484,11 @@ export function Manage3Pane({
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
         .map((n) => n.id);
     }
-    if (group === "services") {
+    if (group.startsWith("services:")) {
+      // One reorderable list per owning device.
+      const owner = group.slice("services:".length);
       return [...data.services]
+        .filter((service) => service.deviceId === owner)
         .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
         .map((s) => s.id);
     }
@@ -525,13 +532,29 @@ export function Manage3Pane({
               });
             }
           }
-        } else if (group === "services") {
+        } else if (group.startsWith("services:")) {
+          // Reordering inside one owner's list keeps that
+          // list's existing sortOrder values (just permuted),
+          // so other owners' services keep their places in
+          // the global order.
+          const values = orderedIds
+            .map(
+              (id) =>
+                data.services.find((s) => s.id === id)?.sortOrder ?? 0,
+            )
+            .sort((a, b) => a - b);
+          const distinct = values.every(
+            (value, index) => index === 0 || value > values[index - 1],
+          );
           for (const [index, id] of orderedIds.entries()) {
             const service = data.services.find((s) => s.id === id);
-            if (service && service.sortOrder !== (index + 1) * 10) {
+            const sortOrder = distinct
+              ? values[index]
+              : (values[0] ?? 0) + (index + 1) * 10;
+            if (service && service.sortOrder !== sortOrder) {
               await updateService(apiBaseUrl, id, {
                 ...toServiceInput(service),
-                sortOrder: (index + 1) * 10,
+                sortOrder,
               });
             }
           }
@@ -585,10 +608,9 @@ export function Manage3Pane({
                   const service = data.services.find(
                     (s) => s.id === selection.id,
                   );
-                  const iface = data.interfaces.find(
-                    (i) => i.id === service?.interfaceId,
-                  );
-                  return iface ? `services:${iface.deviceId}` : undefined;
+                  return service
+                    ? `services:${service.deviceId}`
+                    : undefined;
                 })()
               : undefined;
     if (!group) return;
@@ -599,7 +621,20 @@ export function Manage3Pane({
   function select(kind: SelectionKind, id: string) {
     setSelection({ kind, id });
     setConfirmDelete(undefined);
+    const owner = ownerDeviceId(data, kind, id);
+    if (owner) setContextDeviceId(owner);
   }
+
+  // The middle pane follows the selection's owner when it has
+  // one (so moving a service to another device moves the
+  // pane with it); otherwise the last picked device stays.
+  const effectiveContextDeviceId =
+    (selection
+      ? ownerDeviceId(data, selection.kind, selection.id)
+      : undefined) ?? contextDeviceId;
+  const contextDevice = devices.find(
+    (device) => device.id === effectiveContextDeviceId,
+  );
 
   async function addDevice() {
     const hostname = uniqueName(
@@ -614,9 +649,7 @@ export function Manage3Pane({
         meterEnabled: false,
       }),
     )) as { id: number };
-    // Open the new device's tree so the interface-add button
-    // is right there for the next step.
-    setExpanded((prev) => ({ ...prev, [String(created.id)]: true }));
+    setContextDeviceId(String(created.id));
     select("device", String(created.id));
     setFocus({ key: "hostname", nonce: Date.now() });
   }
@@ -636,51 +669,29 @@ export function Manage3Pane({
         networkId: null,
       }),
     )) as { id: number };
-    setExpanded((prev) => ({ ...prev, [device.id]: true }));
+    setContextDeviceId(device.id);
     select("interface", String(created.id));
     setFocus({ key: "name", nonce: Date.now() });
   }
 
   async function addService() {
-    const parent = parentDeviceForService();
-    const iface = parent ? interfacesOf(parent.id)[0] : undefined;
-    if (!parent || !iface) {
-      setError(
-        "サービスを追加するには、インターフェースのあるデバイスを選んでください",
-      );
-      return;
-    }
+    // A new service belongs to the selected device, with
+    // no interface restriction. The button is disabled
+    // without a selected device.
+    if (!contextDevice) return;
     const created = (await mutate(() =>
       createService(apiBaseUrl, {
         projectId: activeProjectId ?? undefined,
-        interfaceId: Number(iface.id),
+        deviceId: Number(contextDevice.id),
+        interfaceId: null,
         petname: "新規サービス",
         port: 80,
         protocol: "tcp",
         scheme: "http",
       }),
     )) as { id: number };
-    setExpanded((prev) => ({ ...prev, [parent.id]: true }));
     select("service", String(created.id));
     setFocus({ key: "petname", nonce: Date.now() });
-  }
-
-  function parentDeviceForService(): PortalDevice | undefined {
-    if (selection?.kind === "device") {
-      return devices.find((d) => d.id === selection.id);
-    }
-    if (selection?.kind === "service") {
-      const service = data.services.find((s) => s.id === selection.id);
-      const iface = data.interfaces.find(
-        (i) => i.id === service?.interfaceId,
-      );
-      return devices.find((d) => d.id === iface?.deviceId);
-    }
-    if (selection?.kind === "interface") {
-      const iface = data.interfaces.find((i) => i.id === selection.id);
-      return devices.find((d) => d.id === iface?.deviceId);
-    }
-    return devices.find((d) => interfacesOf(d.id).length > 0);
   }
 
   async function addNetwork() {
@@ -699,14 +710,14 @@ export function Manage3Pane({
     setFocus({ key: "name", nonce: Date.now() });
   }
 
-  async function addRelation(relationNameId: string) {
+  async function addRelation() {
     const endpoints = endpointList(ctx);
-    const relationName = data.relationNames.find(
-      (name) => name.id === relationNameId,
-    )?.name;
+    const relationName = [...data.relationNames].sort(
+      (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
+    )[0]?.name;
     if (!relationName || endpoints.length < 2) {
       setError(
-        "関係を追加するには、2つ以上の端点（インターフェース／サービス）が必要です",
+        "関係を追加するには、関係名と2つ以上の端点（インターフェース／サービス）が必要です",
       );
       return;
     }
@@ -728,10 +739,6 @@ export function Manage3Pane({
         toServiceId: to.serviceId,
       }),
     )) as { id: number };
-    setExpanded((prev) => ({
-      ...prev,
-      [`rn:${relationNameId}`]: true,
-    }));
     select("relation", String(created.id));
   }
 
@@ -749,9 +756,6 @@ export function Manage3Pane({
         lineEnd: "arrow",
       }),
     )) as { id: number };
-    // Same as a new device: open the tree so the relation-add
-    // button is visible right away.
-    setExpanded((prev) => ({ ...prev, [`rn:${created.id}`]: true }));
     select("relationName", String(created.id));
     setFocus({ key: "name", nonce: Date.now() });
   }
@@ -904,8 +908,8 @@ export function Manage3Pane({
     const parts: string[] = [];
     if (kind === "device") {
       const ifaces = data.interfaces.filter((i) => i.deviceId === id);
-      const services = data.services.filter((sv) =>
-        ifaces.some((i) => i.id === sv.interfaceId),
+      const services = data.services.filter(
+        (sv) => sv.deviceId === id,
       );
       const relations = relationsTouching(
         new Set(ifaces.map((i) => i.id)),
@@ -942,15 +946,14 @@ export function Manage3Pane({
     };
   }
 
-  function middleRow(
+  function listRow(
     kind: SelectionKind,
     id: string,
     label: string,
     sublabel?: string,
-    indent = false,
-    expander?: { open: boolean; onToggle: () => void },
     dragGroup?: string,
     icon?: React.ReactNode,
+    isContext = false,
   ) {
     const key = `${kind}:${id}`;
     const isSelected =
@@ -965,9 +968,11 @@ export function Manage3Pane({
         : "";
     return (
       <div
-        className={`ouchi-m3-item${indent ? " is-indent" : ""}${
+        className={`ouchi-m3-item${
           isSelected ? " is-selected" : ""
-        }${isDragging ? " is-dragging" : ""}${dropClass}`}
+        }${isContext && !isSelected ? " is-context" : ""}${
+          isDragging ? " is-dragging" : ""
+        }${dropClass}`}
         draggable={!!dragGroup && !savingDisabled}
         key={key}
         onDragEnd={() => {
@@ -1014,19 +1019,6 @@ export function Manage3Pane({
             : undefined
         }
       >
-        {expander ? (
-          <button
-            aria-expanded={expander.open}
-            aria-label={expander.open ? "折りたたむ" : "展開する"}
-            className="ouchi-m3-expander"
-            onClick={expander.onToggle}
-            type="button"
-          >
-            {expander.open ? "▼" : "▶"}
-          </button>
-        ) : (
-          <span className="ouchi-m3-expander-spacer" />
-        )}
         <button
           className="ouchi-m3-item-label"
           onClick={() => select(kind, id)}
@@ -1034,7 +1026,7 @@ export function Manage3Pane({
           type="button"
         >
           {icon}
-          <span>{label}</span>
+          <span className="ouchi-m3-item-name">{label}</span>
           {sublabel && <small>{sublabel}</small>}
         </button>
         <button
@@ -1050,59 +1042,228 @@ export function Manage3Pane({
     );
   }
 
-  function deviceTree() {
-    return devices.map((device) => {
-      const open = !!expanded[device.id];
-      const children = interfacesOf(device.id).map((iface) =>
-        middleRow(
-          "interface",
-          iface.id,
-          iface.name,
-          iface.ip || undefined,
-          true,
-          undefined,
-          undefined,
-          <InterfaceIcon key="icon" kind={iface.kind ?? "physical"} />,
-        ),
-      );
+  function paneHeader(
+    title: string,
+    add?: { label: string; ariaLabel: string; onAdd: () => void; disabled?: boolean },
+  ) {
+    return (
+      <div className="ouchi-m3-pane-header">
+        <span>{title}</span>
+        {add && (
+          <button
+            aria-label={add.ariaLabel}
+            className="ouchi-m3-add"
+            disabled={savingDisabled || add.disabled}
+            onClick={add.onAdd}
+            type="button"
+          >
+            {add.label}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+
+
+  function serviceRow(service: PortalDataV2["services"][number]) {
+    return listRow(
+      "service",
+      service.id,
+      service.petname,
+      undefined,
+      `services:${service.deviceId}`,
+      <ServiceIcon
+        iconKey={service.iconKey ?? null}
+        key="icon"
+        size={26}
+      />,
+    );
+  }
+
+  const sortedServices = [...data.services].sort(
+    (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
+  );
+  function leftList() {
+    if (tab === "networks") {
       return (
-        <div key={device.id}>
-          {middleRow(
-            "device",
-            device.id,
-            device.petname || device.name,
-            device.petname ? device.name : undefined,
-            false,
-            {
-              open,
-              onToggle: () =>
-                setExpanded((prev) => ({
-                  ...prev,
-                  [device.id]: !prev[device.id],
-                })),
-            },
-            "devices",
-            <DeviceCategoryIcon
-              category={device.category}
-              key="icon"
-            />,
-          )}
-          {open && (
-            <>
-              {children}
-              <button
-                className="ouchi-m3-add is-indent"
-                disabled={savingDisabled}
-                onClick={() => void addInterface(device)}
-                type="button"
-              >
-                ＋ インターフェースを追加
-              </button>
-            </>
-          )}
-        </div>
+        <>
+          {paneHeader("ネットワーク", {
+            label: "＋新規",
+            ariaLabel: "新規ネットワーク",
+            onAdd: () => void addNetwork(),
+          })}
+          <div className="ouchi-m3-list">
+            {data.networks.length === 0 && (
+              <p className="ouchi-m3-empty">
+                ネットワークを追加してください。
+              </p>
+            )}
+            {[...data.networks]
+              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+              .map((network) =>
+                listRow(
+                  "network",
+                  network.id,
+                  network.name,
+                  network.cidr,
+                  "networks",
+                  <NetworkIcon key="icon" iconKey={network.iconKey} />,
+                ),
+              )}
+          </div>
+        </>
       );
-    });
+    }
+    if (tab === "devices") {
+      return (
+        <>
+          {paneHeader("デバイス", {
+            label: "＋新規",
+            ariaLabel: "新規デバイス",
+            onAdd: () => void addDevice(),
+          })}
+          <div className="ouchi-m3-list">
+            {data.devices.length === 0 && (
+              <p className="ouchi-m3-empty">
+                デバイスを追加してください。
+              </p>
+            )}
+            {devices.map((device) =>
+              listRow(
+                "device",
+                device.id,
+                device.petname || device.name,
+                undefined,
+                "devices",
+                <DeviceIcon
+                  category={device.category}
+                  iconKey={device.iconKey}
+                  key="icon"
+                  size={26}
+                />,
+                device.id === effectiveContextDeviceId,
+              ),
+            )}
+          </div>
+        </>
+      );
+    }
+    if (tab === "relations") {
+      return (
+        <>
+          {paneHeader("関係", {
+            label: "＋新規",
+            ariaLabel: "新規関係",
+            onAdd: () => void addRelation(),
+          })}
+          <div className="ouchi-m3-list">
+            {data.relations.length === 0 && (
+              <p className="ouchi-m3-empty">関係を追加してください。</p>
+            )}
+            {data.relations.map((relation) =>
+              listRow(
+                "relation",
+                relation.id,
+                `${endpointLabel(relation.fromInterfaceId, relation.fromServiceId)} → ${endpointLabel(relation.toInterfaceId, relation.toServiceId)}`,
+                relation.relationName,
+                undefined,
+                <RelationNameIcon key="icon" />,
+              ),
+            )}
+          </div>
+        </>
+      );
+    }
+    if (tab === "relationNames") {
+      return (
+        <>
+          {paneHeader("関係名", {
+            label: "＋新規",
+            ariaLabel: "新規関係名",
+            onAdd: () => void addRelationName(),
+          })}
+          <div className="ouchi-m3-list">
+            {data.relationNames.length === 0 && (
+              <p className="ouchi-m3-empty">
+                関係名を追加してください。
+              </p>
+            )}
+            {[...data.relationNames]
+              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+              .map((relationName) =>
+                listRow(
+                  "relationName",
+                  relationName.id,
+                  relationName.name,
+                  `使用 ${relationName.relationCount}件`,
+                  "relationNames",
+                  <RelationNameIcon key="icon" />,
+                ),
+              )}
+          </div>
+        </>
+      );
+    }
+    return null;
+  }
+
+  function middlePane() {
+    if (tab !== "devices") {
+      // Fixed 3 panes: tabs other than devices leave the
+      // middle pane blank so the editor never shifts.
+      return <div className="ouchi-m3-middle is-blank" />;
+    }
+    const ownInterfaces = contextDevice
+      ? interfacesOf(contextDevice.id)
+      : [];
+    const ownServices = contextDevice
+      ? sortedServices.filter(
+          (service) => service.deviceId === contextDevice.id,
+        )
+      : [];
+    return (
+      <div className="ouchi-m3-middle" onKeyDown={onMiddleKeyDown}>
+        <div className="ouchi-m3-tier">
+          {paneHeader("インターフェース", {
+            label: "＋追加",
+            ariaLabel: "インターフェースを追加",
+            onAdd: () => {
+              if (contextDevice) void addInterface(contextDevice);
+            },
+            disabled: !contextDevice,
+          })}
+          <div className="ouchi-m3-list">
+            {ownInterfaces.map((iface) => {
+              const isManagement =
+                contextDevice?.managementInterfaceId === iface.id;
+              return listRow(
+                "interface",
+                iface.id,
+                isManagement ? `${iface.name}（管理）` : iface.name,
+                undefined,
+                undefined,
+                <InterfaceIcon
+                  key="icon"
+                  kind={iface.kind ?? "physical"}
+                />,
+              );
+            })}
+          </div>
+        </div>
+        <div className="ouchi-m3-tier">
+          {paneHeader("サービス", {
+            label: "＋追加",
+            ariaLabel: "新規サービス",
+            onAdd: () => void addService(),
+            disabled: !contextDevice,
+          })}
+          <div className="ouchi-m3-list">
+            {ownServices.map((service) => serviceRow(service))}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -1112,25 +1273,24 @@ export function Manage3Pane({
           {error}
         </div>
       )}
+      <nav aria-label="管理タブ" className="ouchi-m3-tabs">
+        {TABS.map((entry) => (
+          <button
+            aria-selected={tab === entry.id}
+            className={tab === entry.id ? "is-active" : ""}
+            key={entry.id}
+            onClick={() => {
+              setTab(entry.id);
+              setConfirmDelete(undefined);
+            }}
+            role="tab"
+            type="button"
+          >
+            {entry.label}
+          </button>
+        ))}
+      </nav>
       <div className="ouchi-m3-panes">
-        <nav aria-label="管理タブ" className="ouchi-m3-tabs">
-          {TABS.map((entry) => (
-            <button
-              aria-selected={tab === entry.id}
-              className={tab === entry.id ? "is-active" : ""}
-              key={entry.id}
-              onClick={() => {
-                setTab(entry.id);
-                setConfirmDelete(undefined);
-              }}
-              role="tab"
-              type="button"
-            >
-              {entry.label}
-            </button>
-          ))}
-        </nav>
-
         {tab === "plugins" ? (
           <div className="ouchi-m3-own">
             <div className="ouchi-m3-grid-title">プラグイン</div>
@@ -1155,184 +1315,20 @@ export function Manage3Pane({
           </div>
         ) : (
           <>
-        <div
-          aria-disabled={tab === "settings" || undefined}
-          className={`ouchi-m3-middle${
-            tab === "settings" ? " is-disabled" : ""
-          }`}
-          onKeyDown={onMiddleKeyDown}
-        >
-          {tab !== "settings" && (
-          <div className="ouchi-m3-middle-header">
-            {tab === "devices" && (
-              <button
-                className="ouchi-m3-add"
-                disabled={savingDisabled}
-                onClick={() => void addDevice()}
-                type="button"
-              >
-                ＋ 新規デバイス
-              </button>
-            )}
-            {tab === "services" && (
-              <button
-                className="ouchi-m3-add"
-                disabled={savingDisabled}
-                onClick={() => void addService()}
-                type="button"
-              >
-                ＋ 新規サービス
-              </button>
-            )}
-            {tab === "networks" && (
-              <button
-                className="ouchi-m3-add"
-                disabled={savingDisabled}
-                onClick={() => void addNetwork()}
-                type="button"
-              >
-                ＋ 新規ネットワーク
-              </button>
-            )}
-            {tab === "relations" && (
-              <button
-                className="ouchi-m3-add"
-                disabled={savingDisabled}
-                onClick={() => void addRelationName()}
-                type="button"
-              >
-                ＋ 新規関係名
-              </button>
-            )}
-          </div>
-          )}
-          <div className="ouchi-m3-list">
-            {tab === "networks" && data.networks.length === 0 && (
-              <p className="ouchi-m3-empty">
-                ネットワークを追加してください。
-              </p>
-            )}
-            {tab === "devices" && data.devices.length === 0 && (
-              <p className="ouchi-m3-empty">
-                デバイスを追加してください。
-              </p>
-            )}
-            {tab === "services" && data.services.length === 0 && (
-              <p className="ouchi-m3-empty">
-                サービスを追加してください。
-              </p>
-            )}
-            {tab === "relations" && data.relationNames.length === 0 && (
-              <p className="ouchi-m3-empty">
-                関係名を追加してください。
-              </p>
-            )}
-            {tab === "devices" && deviceTree()}
-            {tab === "services" &&
-              [...data.services]
-                .sort(
-                  (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
-                )
-                .map((service) =>
-                  middleRow(
-                    "service",
-                    service.id,
-                    service.petname,
-                    `${service.scheme} :${service.port}`,
-                    false,
-                    undefined,
-                    "services",
-                    <ServiceIcon
-                      iconKey={service.iconKey ?? null}
-                      key="icon"
-                      size={26}
-                    />,
-                  ),
-                )}
-            {tab === "networks" &&
-              [...data.networks]
-                .sort(
-                  (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
-                )
-                .map((network) =>
-                  middleRow(
-                    "network",
-                    network.id,
-                    network.name,
-                    network.cidr,
-                    false,
-                    undefined,
-                    "networks",
-                    <NetworkKindIcon key="icon" kind={network.kind} />,
-                  ),
-                )}
-            {tab === "relations" &&
-              [...data.relationNames]
-                .sort(
-                  (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
-                )
-                .map((relationName) => {
-                  const open = !!expanded[`rn:${relationName.id}`];
-                  const children = data.relations.filter(
-                    (r) => r.relationNameId === relationName.id,
-                  );
-                  return (
-                    <div key={relationName.id}>
-                      {middleRow(
-                        "relationName",
-                        relationName.id,
-                        relationName.name,
-                        `${children.length} 件`,
-                        false,
-                        {
-                          open,
-                          onToggle: () =>
-                            setExpanded((prev) => ({
-                              ...prev,
-                              [`rn:${relationName.id}`]: !prev[
-                                `rn:${relationName.id}`
-                              ],
-                            })),
-                        },
-                        "relationNames",
-                        <RelationNameIcon key="icon" />,
-                      )}
-                      {open && (
-                        <>
-                          {children.map((relation) =>
-                            middleRow(
-                              "relation",
-                              relation.id,
-                              `${endpointLabel(relation.fromInterfaceId, relation.fromServiceId)} → ${endpointLabel(relation.toInterfaceId, relation.toServiceId)}`,
-                              undefined,
-                              true,
-                            ),
-                          )}
-                          <button
-                            className="ouchi-m3-add is-indent"
-                            disabled={savingDisabled}
-                            onClick={() =>
-                              void addRelation(relationName.id)
-                            }
-                            type="button"
-                          >
-                            ＋ 関係を追加
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-          </div>
-        </div>
-
-        <PropertyGrid
-          disabled={savingDisabled}
-          focusKey={focus?.key}
-          focusNonce={focus?.nonce}
-          rows={grid.rows}
-          title={grid.title}
-        />
+            <div
+              className={`ouchi-m3-left${tab === "settings" ? " is-blank" : ""}`}
+              onKeyDown={onMiddleKeyDown}
+            >
+              {leftList()}
+            </div>
+            {middlePane()}
+            <PropertyGrid
+              disabled={savingDisabled}
+              focusKey={focus?.key}
+              focusNonce={focus?.nonce}
+              rows={grid.rows}
+              title={grid.title}
+            />
           </>
         )}
       </div>
@@ -1398,12 +1394,30 @@ export function Manage3Pane({
   }
 }
 
+/** The device a selection belongs to, for the middle pane:
+ * a device itself, an interface's device, or a service's
+ * owning device (undefined for the other kinds). */
+function ownerDeviceId(
+  data: PortalDataV2,
+  kind: SelectionKind,
+  id: string,
+): string | undefined {
+  if (kind === "device") return id;
+  if (kind === "interface") {
+    return data.interfaces.find((iface) => iface.id === id)?.deviceId;
+  }
+  if (kind === "service") {
+    return data.services.find((service) => service.id === id)?.deviceId;
+  }
+  return undefined;
+}
+
 function toNetworkInput(
   network: PortalDataV2["networks"][number],
 ): PortalNetworkInput {
   return {
     name: network.name,
-    kind: network.kind ?? "local",
+    iconKey: network.iconKey ?? null,
     cidr: network.cidr ?? null,
     accent: network.accent,
     description: network.description ?? null,

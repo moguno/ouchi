@@ -264,7 +264,15 @@ export class PortalDatabase {
       this.database.exec("PRAGMA journal_mode = WAL");
       this.database.exec("PRAGMA synchronous = NORMAL");
     }
-    applySchemaAndMigrations(this.database, options);
+    try {
+      applySchemaAndMigrations(this.database, options);
+    } catch (error) {
+      // A failed migration (e.g. 059 refusing orphan rows)
+      // must not leave the file locked or a half-applied
+      // transaction behind; closing rolls it back.
+      this.database.close();
+      throw error;
+    }
   }
 
   close() {
@@ -308,7 +316,7 @@ export class PortalDatabase {
       )
       .run(
         input.name.trim(),
-        input.title?.trim() || "あなたのラボ",
+        input.title?.trim() || "うちのラボ",
         input.color?.trim() || projectColorFromName(input.name),
         serializeProperties(input.properties ?? {}),
         instructionPropertiesForSave(input) ?? serializeProperties({}),
@@ -439,7 +447,7 @@ export class PortalDatabase {
     return (
       this.database
         .prepare(
-          `SELECT id, project_id, name, kind, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
+          `SELECT id, project_id, name, icon_key, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
            FROM networks ORDER BY sort_order, name, id`,
         )
         .all() as NetworkRow[]
@@ -449,7 +457,7 @@ export class PortalDatabase {
   getNetwork(id: number): PortalApiNetwork | undefined {
     const row = this.database
       .prepare(
-        `SELECT id, project_id, name, kind, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
+        `SELECT id, project_id, name, icon_key, cidr, accent, description, properties, plugin_properties, instruction_properties, dhcp_ranges, sort_order
          FROM networks WHERE id = ?`,
       )
       .get(id) as NetworkRow | undefined;
@@ -467,7 +475,7 @@ export class PortalDatabase {
     );
     const result = this.database
       .prepare(
-        `INSERT INTO networks (project_id, name, kind, cidr, accent, description, properties, instruction_properties, dhcp_ranges, sort_order)
+        `INSERT INTO networks (project_id, name, icon_key, cidr, accent, description, properties, instruction_properties, dhcp_ranges, sort_order)
          VALUES (?, ?, ?, ?, ?, ?,
                  ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10 FROM networks)))`,
@@ -475,7 +483,7 @@ export class PortalDatabase {
       .run(
         input.projectId ?? 1,
         input.name.trim(),
-        input.kind ?? "local",
+        normalizeServiceIconReference(input.iconKey),
         nullableText(input.cidr),
         input.accent.trim(),
         nullableText(input.description),
@@ -496,7 +504,7 @@ export class PortalDatabase {
       .prepare(
         `UPDATE networks
          SET project_id = COALESCE(?, project_id),
-             name = ?, kind = COALESCE(?, kind), cidr = ?, accent = ?, description = ?,
+             name = ?, icon_key = ?, cidr = ?, accent = ?, description = ?,
              properties = COALESCE(?, properties),
              instruction_properties = COALESCE(?, instruction_properties),
              dhcp_ranges = COALESCE(?, dhcp_ranges),
@@ -506,7 +514,9 @@ export class PortalDatabase {
       .run(
         Object.hasOwn(input, "projectId") ? (input.projectId ?? null) : null,
         input.name.trim(),
-        Object.hasOwn(input, "kind") ? (input.kind ?? null) : null,
+        Object.hasOwn(input, "iconKey")
+          ? normalizeServiceIconReference(input.iconKey)
+          : currentNetwork.iconKey,
         nullableText(input.cidr),
         input.accent.trim(),
         nullableText(input.description),
@@ -624,7 +634,7 @@ export class PortalDatabase {
       .prepare(
         `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
                 ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
-                meter_enabled, description, properties, plugin_properties, instruction_properties, sort_order,
+                meter_enabled, description, announcement, icon_key, properties, plugin_properties, instruction_properties, sort_order,
                 management_interface_id, jump_device_id,
                 admin_forward_interface_id, admin_forward_port
          FROM devices
@@ -666,10 +676,10 @@ export class PortalDatabase {
         `INSERT INTO devices
           (project_id, hostname, petname, category, ssh_user, ssh_port,
            ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
-           meter_enabled, description, properties, instruction_properties, sort_order,
+           meter_enabled, description, announcement, icon_key, properties, instruction_properties, sort_order,
            management_interface_id, jump_device_id,
            admin_forward_interface_id, admin_forward_port)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
                               FROM devices WHERE project_id = ?)),
                  ?, ?, ?, ?)`,
@@ -689,6 +699,8 @@ export class PortalDatabase {
         input.adminWebPort ?? null,
         input.meterEnabled ? 1 : 0,
         nullableText(input.description),
+        nullableText(input.announcement),
+        normalizeServiceIconReference(input.iconKey),
         serializeProperties(input.properties),
         instructionPropertiesForSave(input) ?? serializeProperties({}),
         input.sortOrder ?? null,
@@ -716,7 +728,7 @@ export class PortalDatabase {
              hostname = ?, petname = ?, category = ?, ssh_user = ?,
              ssh_port = ?, ssh_enabled = ?, sftp_enabled = ?, monitor_enabled = ?, admin_web_enabled = ?,
              admin_web_scheme = ?, admin_web_port = ?,
-             meter_enabled = ?, description = ?,
+             meter_enabled = ?, description = ?, announcement = ?, icon_key = ?,
              properties = COALESCE(?, properties),
              instruction_properties = COALESCE(?, instruction_properties),
              sort_order = COALESCE(?, sort_order),
@@ -741,6 +753,16 @@ export class PortalDatabase {
         input.adminWebPort ?? null,
         input.meterEnabled ? 1 : 0,
         nullableText(input.description),
+        // Absent key keeps the stored announcement; explicit
+        // null or "" clears it.
+        Object.hasOwn(input, "announcement")
+          ? nullableText(input.announcement)
+          : currentDevice.announcement,
+        // Absent key keeps the stored icon; explicit null or
+        // "" clears it (same shape as the network icon).
+        Object.hasOwn(input, "iconKey")
+          ? normalizeServiceIconReference(input.iconKey)
+          : currentDevice.iconKey,
         Object.hasOwn(input, "properties")
           ? serializeProperties(assertUserSaveAllowed(currentDevice, input.properties, (input as { pluginProperties?: unknown }).pluginProperties))
           : null,
@@ -783,9 +805,8 @@ export class PortalDatabase {
     const serviceRow = this.database
       .prepare(
         `SELECT COUNT(*) AS count
-         FROM services s
-         JOIN interfaces i ON i.id = s.interface_id
-         WHERE i.device_id = ?`,
+         FROM services
+         WHERE device_id = ?`,
       )
       .get(id) as { count: number };
     const relationRow = this.database
@@ -798,14 +819,10 @@ export class PortalDatabase {
            SELECT id FROM interfaces WHERE device_id = ?
          )
          OR from_service_id IN (
-           SELECT s.id FROM services s
-           JOIN interfaces i ON i.id = s.interface_id
-           WHERE i.device_id = ?
+           SELECT id FROM services WHERE device_id = ?
          )
          OR to_service_id IN (
-           SELECT s.id FROM services s
-           JOIN interfaces i ON i.id = s.interface_id
-           WHERE i.device_id = ?
+           SELECT id FROM services WHERE device_id = ?
          )`,
       )
       .get(id, id, id, id) as { count: number };
@@ -901,6 +918,16 @@ export class PortalDatabase {
     if (!currentInterface) {
       return undefined;
     }
+    // Moving an interface to another device re-parents the
+    // services restricted to it, keeping the invariant that
+    // a restricted interface belongs to the owning device.
+    if (input.deviceId !== currentInterface.deviceId) {
+      this.database
+        .prepare(
+          "UPDATE services SET device_id = ? WHERE interface_id = ?",
+        )
+        .run(input.deviceId, id);
+    }
     this.database
       .prepare(
         `UPDATE interfaces
@@ -987,15 +1014,17 @@ export class PortalDatabase {
     return (
       this.database
         .prepare(
-          `SELECT s.id, s.project_id, s.interface_id, s.petname,
-                  s.description, s.port, s.protocol, s.scheme, s.top_path,
+          `SELECT s.id, s.project_id, s.device_id, s.interface_id, s.petname,
+                  s.description, s.announcement, s.port, s.protocol, s.scheme, s.top_path,
                   s.monitor_path, s.service_url, s.ssh_username, s.icon_key, s.favicon_url,
                   s.forward_interface_id, s.forward_port,
                   s.properties, s.plugin_properties, s.instruction_properties, s.sort_order, s.monitor_enabled,
-                  i.ip, fi.ip AS forward_ip
+                  i.ip, fi.ip AS forward_ip, mi.ip AS management_ip
            FROM services s
-           JOIN interfaces i ON i.id = s.interface_id
+           LEFT JOIN interfaces i ON i.id = s.interface_id
            LEFT JOIN interfaces fi ON fi.id = s.forward_interface_id
+           LEFT JOIN devices d ON d.id = s.device_id
+           LEFT JOIN interfaces mi ON mi.id = d.management_interface_id
            ORDER BY s.sort_order, s.petname, s.id`,
         )
         .all() as ServiceRow[]
@@ -1015,22 +1044,33 @@ export class PortalDatabase {
       input.properties ?? {},
       (input as { pluginProperties?: unknown }).pluginProperties,
     );
+    // interfaceId alone derives the owning device; an
+    // explicit deviceId is taken as given and the route has
+    // already checked the pair invariant (a missing device
+    // is a 400 there, and device_id is NOT NULL).
+    const deviceId = Object.hasOwn(input, "deviceId")
+      ? (input.deviceId ?? null)
+      : input.interfaceId != null
+        ? (this.getInterface(input.interfaceId)?.deviceId ?? null)
+        : null;
     const result = this.database
       .prepare(
         `INSERT INTO services
-          (project_id, interface_id, petname, description, port, protocol,
+          (project_id, device_id, interface_id, petname, description, announcement, port, protocol,
            scheme, top_path, monitor_path, service_url, ssh_username, icon_key,
            favicon_url, monitor_enabled, properties, instruction_properties, sort_order,
            forward_interface_id, forward_port)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
                               FROM services WHERE project_id = ?)), ?, ?)`,
       )
       .run(
         input.projectId ?? 1,
-        input.interfaceId,
+        deviceId,
+        input.interfaceId ?? null,
         input.petname.trim(),
         nullableText(input.description),
+        nullableText(input.announcement),
         input.port,
         input.protocol,
         input.scheme,
@@ -1059,12 +1099,25 @@ export class PortalDatabase {
     if (!currentService) {
       return undefined;
     }
+    // Omitted keys keep the stored pair; interfaceId alone
+    // re-derives the device, and interfaceId null alone only
+    // lifts the restriction. There is no detach: an explicit
+    // deviceId null is rejected by the route.
+    const nextInterfaceId = Object.hasOwn(input, "interfaceId")
+      ? (input.interfaceId ?? null)
+      : currentService.interfaceId;
+    const nextDeviceId = Object.hasOwn(input, "deviceId")
+      ? (input.deviceId ?? null)
+      : Object.hasOwn(input, "interfaceId") &&
+          nextInterfaceId !== null
+        ? (this.getInterface(nextInterfaceId)?.deviceId ?? null)
+        : currentService.deviceId;
     this.database
       .prepare(
         `UPDATE services
          SET project_id = COALESCE(?, project_id),
-             interface_id = ?, petname = ?,
-             description = ?, port = ?, protocol = ?, scheme = ?,
+             device_id = ?, interface_id = ?, petname = ?,
+             description = ?, announcement = ?, port = ?, protocol = ?, scheme = ?,
              top_path = ?, monitor_path = ?, service_url = ?, ssh_username = ?, icon_key = ?,
              favicon_url = ?,
              monitor_enabled = COALESCE(?, monitor_enabled),
@@ -1077,9 +1130,13 @@ export class PortalDatabase {
       )
       .run(
         Object.hasOwn(input, "projectId") ? (input.projectId ?? null) : null,
-        input.interfaceId,
+        nextDeviceId,
+        nextInterfaceId,
         input.petname.trim(),
         nullableText(input.description),
+        Object.hasOwn(input, "announcement")
+          ? nullableText(input.announcement)
+          : currentService.announcement,
         input.port,
         input.protocol,
         input.scheme,
@@ -1554,7 +1611,7 @@ export class PortalDatabase {
     const project = this.firstProject();
     return {
       domain: row?.domain ?? "ouchi.local",
-      title: project?.title ?? "あなたのラボ",
+      title: project?.title ?? "うちのラボ",
       properties: project?.properties ?? {},
       pluginProperties: project?.pluginProperties ?? {},
       instructionProperties: project?.instructionProperties ?? {},

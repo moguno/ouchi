@@ -5,7 +5,7 @@
 -- current values move to the first project. settings keeps only the
 -- domain, which stays a deployment-wide value.
 -- The server checks PRAGMA table_info(projects) before applying this migration.
-ALTER TABLE projects ADD COLUMN title TEXT NOT NULL DEFAULT 'あなたのラボ';
+ALTER TABLE projects ADD COLUMN title TEXT NOT NULL DEFAULT 'うちのラボ';
 ALTER TABLE projects ADD COLUMN properties TEXT NOT NULL DEFAULT '{}';
 -- On a fresh install the settings row does not exist yet when the
 -- migrations run (the seed comes later), so fall back to the column
@@ -13,7 +13,7 @@ ALTER TABLE projects ADD COLUMN properties TEXT NOT NULL DEFAULT '{}';
 UPDATE projects
 SET title = COALESCE(
       (SELECT title FROM settings WHERE id = 1),
-      'あなたのラボ'
+      'うちのラボ'
     ),
     properties = COALESCE(
       (SELECT properties FROM settings WHERE id = 1),

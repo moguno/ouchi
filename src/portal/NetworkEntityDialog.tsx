@@ -140,6 +140,7 @@ export function NetworkEntityDialog({
       name: name.trim(),
       cidr: cidr.trim() || undefined,
       accent: accent.trim(),
+      iconKey: editing?.iconKey ?? null,
       description: editing?.description,
       properties: normalizeProperties(
         propertiesFromDrafts(propertyDrafts),

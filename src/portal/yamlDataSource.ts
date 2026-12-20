@@ -6,8 +6,6 @@ import {
   type PortalInterface,
   type PortalLineEndpointShape,
   type PortalNetwork,
-  type PortalNetworkKind,
-  PORTAL_NETWORK_KINDS,
   type PortalProperties,
   type PortalRelation,
   type PortalRelationName,
@@ -16,7 +14,10 @@ import {
   type PortalServiceScheme,
   type ValidationIssue,
 } from "./types";
-import { normalizeServiceIconReference } from "./iconCatalog";
+import {
+  normalizeServiceIconReference,
+  tryNormalizeIconReference,
+} from "./iconCatalog";
 import { projectColorFromName } from "./colorValue";
 import { buildMonitorUrl, buildServiceUrl } from "./urls";
 import {
@@ -53,6 +54,8 @@ import {
   upgradeV22Document,
   upgradeV23Document,
   upgradeV24Document,
+  upgradeV25Document,
+  upgradeV26Document,
   upgradeV2Document,
   upgradeV3Document,
   upgradeV4Document,
@@ -95,7 +98,9 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     );
   }
 
-  const root = upgradeV24Document(
+  const root = upgradeV26Document(
+    upgradeV25Document(
+    upgradeV24Document(
     upgradeV23Document(
     upgradeV22Document(
     upgradeV21Document(
@@ -124,6 +129,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
           ),
         ),
       ),
+    ),
+    ),
     ),
     ),
     ),
@@ -170,11 +177,26 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       id: `network-${index + 1}`,
       projectId: "project-1",
       name,
-      kind: PORTAL_NETWORK_KINDS.includes(
-        network.kind as PortalNetworkKind,
-      )
-        ? (network.kind as PortalNetworkKind)
-        : "local",
+      iconKey: (() => {
+        if (Object.hasOwn(network, "kind")) {
+          issues.push({
+            path: `networks[${index}].kind`,
+            message: "ネットワーク種別は廃止されました",
+          });
+        }
+        if (
+          network.iconKey !== undefined &&
+          network.iconKey !== null &&
+          !(typeof network.iconKey === "string" && network.iconKey.trim() === "") &&
+          !tryNormalizeIconReference(network.iconKey)
+        ) {
+          issues.push({
+            path: `networks[${index}].iconKey`,
+            message: "アイコンが不正です",
+          });
+        }
+        return normalizeServiceIconReference(network.iconKey);
+      })(),
       cidr: nullableText(network.cidr),
       accent: normalizeAccent(network.accent),
       description: nullableText(network.description ?? network.note),
@@ -244,6 +266,21 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       category: text(device.category) as PortalDeviceCategory,
       meterEnabled: device.meterEnabled === true,
       description: nullableText(device.description ?? device.note),
+      announcement: nullableText(device.announcement) ?? null,
+      iconKey: (() => {
+        if (
+          device.iconKey !== undefined &&
+          device.iconKey !== null &&
+          !(typeof device.iconKey === "string" && device.iconKey.trim() === "") &&
+          !tryNormalizeIconReference(device.iconKey)
+        ) {
+          issues.push({
+            path: `${path}.iconKey`,
+            message: "アイコンが不正です",
+          });
+        }
+        return normalizeServiceIconReference(device.iconKey);
+      })(),
     };
     const sshUser = nullableText(device.sshUser);
     const sshPort = nullableNumber(device.sshPort);
@@ -362,6 +399,16 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     }
   });
 
+  const deviceByDocId = new Map<number, PortalDevice>();
+  devices.forEach((device, index) => {
+    const docId = nullableNumber(
+      (devicesRaw[index] as Record<string, unknown> | undefined)?.id,
+    );
+    if (docId !== undefined && !deviceByDocId.has(docId)) {
+      deviceByDocId.set(docId, device);
+    }
+  });
+
   // Admin-web forward source (ledger/25) and the management
   // interface reference interfaces by document id; resolve
   // them now that every interface exists.
@@ -428,21 +475,21 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
 
   const serviceByDocId = new Map<
     number,
-    { id: string; deviceId: string }
+    { id: string; deviceId: string | null }
   >();
   servicesRaw.forEach((item, index) => {
     if (!isRecord(item)) {
       return;
     }
     const docId = nullableNumber(item.id);
-    const hostInterface =
-      typeof item.interface === "number"
-        ? interfaceByDocId.get(item.interface)
+    const ownerDevice =
+      typeof item.device === "number"
+        ? deviceByDocId.get(item.device)
         : undefined;
-    if (docId !== undefined && hostInterface && !serviceByDocId.has(docId)) {
+    if (docId !== undefined && !serviceByDocId.has(docId)) {
       serviceByDocId.set(docId, {
         id: `service-${index + 1}`,
-        deviceId: hostInterface.deviceId,
+        deviceId: ownerDevice?.id ?? null,
       });
     }
   });
@@ -479,7 +526,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     const resolveEndpoint = (
       value: typeof from,
       side: "from" | "to",
-    ): { deviceId: string; interfaceId: string | null; serviceId: string | null } => {
+    ): { deviceId: string | null; interfaceId: string | null; serviceId: string | null } => {
       if ("service" in value) {
         const service = serviceByDocId.get(value.service);
         if (!service) {
@@ -487,7 +534,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
             path: `${path}.${side}.service`,
             message: `サービスID ${value.service} が存在しません`,
           });
-          return { deviceId: "", interfaceId: null, serviceId: null };
+          return { deviceId: null, interfaceId: null, serviceId: null };
         }
         return {
           deviceId: service.deviceId,
@@ -503,7 +550,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
         });
       }
       return {
-        deviceId: iface?.deviceId ?? "",
+        deviceId: iface?.deviceId ?? null,
         interfaceId: iface?.id ?? null,
         serviceId: null,
       };
@@ -570,17 +617,51 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       interfaceDocId !== undefined
         ? interfaceByDocId.get(interfaceDocId)
         : undefined;
-    if (interfaceDocId === undefined) {
+    // Device-subordinate service (ledger/27): the device
+    // key is required; a missing device is an error, never
+    // derived here. Pre-/27 documents reach here through
+    // the upgrade step, which derives the device from the
+    // required interface.
+    const deviceDocId = nullableNumber(service.device);
+    const ownerDevice =
+      deviceDocId !== undefined
+        ? deviceByDocId.get(deviceDocId)
+        : undefined;
+    if (deviceDocId === undefined) {
       issues.push({
-        path: `${path}.interface`,
-        message: "interfaceのIDは必須です",
+        path: `${path}.device`,
+        message: "deviceのIDは必須です",
       });
-    } else if (!iface) {
+    } else if (!ownerDevice) {
+      issues.push({
+        path: `${path}.device`,
+        message: `デバイスID ${deviceDocId} が存在しません`,
+      });
+    }
+    if (interfaceDocId !== undefined && !iface) {
       issues.push({
         path: `${path}.interface`,
         message: `インターフェースID ${interfaceDocId} が存在しません`,
       });
+    } else if (
+      iface &&
+      ownerDevice &&
+      iface.deviceId !== ownerDevice.id
+    ) {
+      issues.push({
+        path: `${path}.interface`,
+        message: `インターフェースID ${interfaceDocId} はデバイスID ${deviceDocId} に属していません`,
+      });
     }
+    const resolvedDeviceId = ownerDevice?.id ?? "";
+    const managementIface = resolvedDeviceId
+      ? interfaces.find(
+          (candidate) =>
+            candidate.id ===
+            devices.find((device) => device.id === resolvedDeviceId)
+              ?.managementInterfaceId,
+        )
+      : undefined;
     if (service.properties !== undefined) {
       issues.push(
         ...validatePropertiesPayload(
@@ -593,9 +674,11 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     const portalService: PortalService = {
       id: `service-${index + 1}`,
       projectId: "project-1",
-      interfaceId: iface?.id ?? "",
+      deviceId: resolvedDeviceId,
+      interfaceId: iface?.id ?? null,
       petname: text(service.petname),
       description: nullableText(service.description),
+      announcement: nullableText(service.announcement) ?? null,
       properties: normalizeProperties(service.properties),
       pluginProperties: pluginPropertiesOf(service.pluginProperties),
       instructionProperties: pluginPropertiesOf(service.instructionProperties),
@@ -629,10 +712,15 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       url: null,
       monitorUrl: null,
     };
-    if (iface) {
-      portalService.url = buildServiceUrl(portalService, iface);
-      portalService.monitorUrl = buildMonitorUrl(portalService, iface);
-    }
+    const hostAddress = {
+      ip: iface?.ip ?? "",
+      managementIp: managementIface?.ip || null,
+    };
+    portalService.url = buildServiceUrl(portalService, hostAddress);
+    portalService.monitorUrl = buildMonitorUrl(
+      portalService,
+      hostAddress,
+    );
     return portalService;
   });
 
@@ -649,7 +737,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     services,
     settings: {
       domain: text(settings.domain),
-      title: text(settings.title) || "あなたのラボ",
+      title: text(settings.title) || "うちのラボ",
       properties: normalizeProperties(settings.properties),
       pluginProperties: pluginPropertiesOf(settings.pluginProperties),
       instructionProperties: pluginPropertiesOf(settings.instructionProperties),
@@ -658,7 +746,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       {
         id: "project-1",
         name: projectName,
-        title: text(settings.title) || "あなたのラボ",
+        title: text(settings.title) || "うちのラボ",
         color: text(settings.color) || projectColorFromName(projectName),
         properties: normalizeProperties(settings.properties),
         pluginProperties: pluginPropertiesOf(settings.pluginProperties),

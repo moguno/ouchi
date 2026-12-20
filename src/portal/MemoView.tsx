@@ -56,7 +56,10 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
   const deviceById = new Map(data.devices.map((d) => [d.id, d]));
   const interfaceById = new Map(data.interfaces.map((i) => [i.id, i]));
   const networkById = new Map(data.networks.map((n) => [n.id, n]));
-  const deviceTitle = (id: string) => {
+  const deviceTitle = (id: string | null) => {
+    if (id === null) {
+      return "";
+    }
     const device = deviceById.get(id);
     return device ? device.petname || device.name : id;
   };
@@ -175,8 +178,11 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
     if (!inScope(service.projectId)) {
       continue;
     }
-    const iface = interfaceById.get(service.interfaceId);
-    const device = iface ? deviceById.get(iface.deviceId) : undefined;
+    const iface =
+      service.interfaceId === null
+        ? undefined
+        : interfaceById.get(service.interfaceId);
+    const device = deviceById.get(service.deviceId);
     entries.push({
       kind: "service",
       id: service.id,
@@ -200,7 +206,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
       continue;
     }
     const side = (
-      deviceId: string,
+      deviceId: string | null,
       interfaceId: string | null,
       serviceId: string | null,
       label?: string,
@@ -212,7 +218,7 @@ function buildEntries(data: PortalDataV2): MemoEntry[] {
         const serviceLabel = service
           ? service.petname
           : "";
-        return `${deviceTitle(deviceId)} / サービス: ${serviceLabel}${label ? `（${label}）` : ""}`;
+        return `${deviceId === null ? "" : `${deviceTitle(deviceId)} / `}サービス: ${serviceLabel}${label ? `（${label}）` : ""}`;
       }
       const ifaceName = interfaceId
         ? interfaceById.get(interfaceId)?.name

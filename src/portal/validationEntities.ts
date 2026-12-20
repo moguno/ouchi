@@ -61,6 +61,9 @@ export function validateNetwork(
       issues.push({ path: `${path}.cidr`, message: "CIDRの形式が不正です" });
     }
   }
+  if (!isIconKey(input.iconKey)) {
+    issues.push({ path: `${path}.iconKey`, message: "アイコンが不正です" });
+  }
   const accentIssue = accentColorIssue(input.accent, `${path}.accent`);
   if (accentIssue) {
     issues.push(accentIssue);
@@ -105,6 +108,9 @@ export function validateDevice(
       path: `${path}.category`,
       message: "デバイスカテゴリーが不正です",
     });
+  }
+  if (!isIconKey(input.iconKey)) {
+    issues.push({ path: `${path}.iconKey`, message: "アイコンが不正です" });
   }
   if (input.ssh !== undefined) {
     if (!isRecord(input.ssh) || !isNonEmptyString(input.ssh.user)) {
@@ -332,10 +338,20 @@ export function validateService(
   if (!isNonEmptyString(input.id)) {
     issues.push({ path: `${path}.id`, message: "IDは必須です" });
   }
-  if (!isNonEmptyString(input.interfaceId)) {
+  if (
+    input.interfaceId !== null &&
+    input.interfaceId !== undefined &&
+    !isNonEmptyString(input.interfaceId)
+  ) {
     issues.push({
       path: `${path}.interfaceId`,
-      message: "配置先インターフェースは必須です",
+      message: "配置先インターフェースが不正です",
+    });
+  }
+  if (!isNonEmptyString(input.deviceId)) {
+    issues.push({
+      path: `${path}.deviceId`,
+      message: "所属デバイスが不正です",
     });
   }
   if (!isNonEmptyString(input.petname)) {
@@ -708,7 +724,7 @@ export function validatePortalData(
           return { isInterface: false };
         }
         return {
-          deviceId: interfaceById.get(service.interfaceId)?.deviceId,
+          deviceId: service.deviceId,
           isInterface: false,
         };
       }
@@ -738,10 +754,30 @@ export function validatePortalData(
   }
 
   for (const service of data.services) {
-    if (!interfaceById.has(service.interfaceId)) {
+    if (
+      service.interfaceId !== null &&
+      !interfaceById.has(service.interfaceId)
+    ) {
       issues.push({
         path: `services.${service.id}.interfaceId`,
         message: `配置先インターフェース「${service.interfaceId}」が存在しません`,
+      });
+    }
+    if (
+      service.interfaceId !== null &&
+      interfaceById.has(service.interfaceId) &&
+      interfaceById.get(service.interfaceId)?.deviceId !==
+        service.deviceId
+    ) {
+      issues.push({
+        path: `services.${service.id}.interfaceId`,
+        message: `配置先インターフェース「${service.interfaceId}」は所属デバイスのものではありません`,
+      });
+    }
+    if (!deviceById.has(service.deviceId)) {
+      issues.push({
+        path: `services.${service.id}.deviceId`,
+        message: `所属デバイス「${service.deviceId}」が存在しません`,
       });
     }
   }

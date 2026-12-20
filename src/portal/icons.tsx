@@ -2,10 +2,9 @@ import { useEffect, useState } from "react";
 import { iconifyIconUrl, parseIconReference } from "./iconCatalog";
 import { GenericServiceMark } from "./genericIcons";
 import {
-  PORTAL_NETWORK_KIND_ICONS,
+  DEFAULT_NETWORK_ICON,
   type PortalGenericIconKey,
   type PortalIconReference,
-  type PortalNetworkKind,
 } from "./types";
 
 interface IconProps {
@@ -37,17 +36,23 @@ function SvgBase({
   );
 }
 
-/** Network kind icon, derived from the kind (never stored). */
-export function NetworkKindIcon({
-  kind,
+/** Network icon: the stored iconKey, or the default when unset. */
+export function NetworkIcon({
+  iconKey,
   size = 26,
   className,
 }: {
-  kind?: PortalNetworkKind;
+  iconKey?: PortalIconReference | null;
   size?: number;
   className?: string;
 }) {
-  const src = iconifyIconUrl(PORTAL_NETWORK_KIND_ICONS[kind ?? "local"]);
+  const parsed = parseIconReference(iconKey ?? null);
+  const src =
+    parsed.kind === "url"
+      ? parsed.id
+      : iconifyIconUrl(
+          parsed.kind === "iconify" ? parsed.id : DEFAULT_NETWORK_ICON,
+        );
   if (!src) return null;
   return (
     <img

@@ -62,36 +62,14 @@ export type PortalIconKind = "url" | "iconify" | "unset";
  */
 export type PortalIconReference = `url:${string}` | `iconify:${string}`;
 
-/** What sort of network this is (migration 051). The icon is
- * derived from the kind and never stored. */
-export type PortalNetworkKind = "local" | "trunk" | "internet" | "vpn";
-
-export const PORTAL_NETWORK_KINDS: PortalNetworkKind[] = [
-  "local",
-  "trunk",
-  "internet",
-  "vpn",
-];
-
-export const PORTAL_NETWORK_KIND_LABELS: Record<PortalNetworkKind, string> = {
-  local: "ローカル",
-  trunk: "幹線",
-  internet: "インターネット",
-  vpn: "VPN",
-};
-
-export const PORTAL_NETWORK_KIND_ICONS: Record<PortalNetworkKind, string> = {
-  local: "mdi:lan-connect",
-  trunk: "mdi:transit-connection-variant",
-  internet: "mdi:web",
-  vpn: "mdi:shield-lock-outline",
-};
+/** Default network icon when iconKey is unset (null). */
+export const DEFAULT_NETWORK_ICON = "mdi:lan-connect";
 
 export interface PortalNetwork {
   projectId?: string;
   id: string;
   name: string;
-  kind?: PortalNetworkKind;
+  iconKey?: PortalIconReference | null;
   cidr?: string;
   accent: string;
   description?: string;
@@ -124,6 +102,12 @@ export interface PortalDevice {
   category: PortalDeviceCategory;
   meterEnabled?: boolean;
   description?: string;
+  /** Human announcement (ledger/26): one line shown as a
+   * speech bubble. Absent/null = none. */
+  announcement?: string | null;
+  /** Optional device icon (ledger/27); null/absent = the
+   * category default derived on the display side. */
+  iconKey?: PortalIconReference | null;
   ssh?: PortalSshInfo;
   /** Connect-menu switches (absent = SSH/SFTP on, admin web off). */
   sshEnabled?: boolean;
@@ -226,8 +210,8 @@ export interface PortalRelation {
   id: string;
   relationNameId: string;
   relationName: string;
-  fromDeviceId: string;
-  toDeviceId: string;
+  fromDeviceId: string | null;
+  toDeviceId: string | null;
   fromInterfaceId: string | null;
   toInterfaceId: string | null;
   fromServiceId: string | null;
@@ -246,9 +230,15 @@ export interface PortalRelation {
 export interface PortalService {
   projectId?: string;
   id: string;
-  interfaceId: string;
+  /** Owning device; every service belongs to a device
+   * (SaaS services belong to a pseudo-device). */
+  deviceId: string;
+  /** Optional interface restriction within the owning device;
+   * null = not restricted to one interface. */
+  interfaceId: string | null;
   petname: string;
   description?: string;
+  announcement?: string | null;
   properties?: PortalProperties;
   pluginProperties?: PortalProperties;
   instructionProperties?: PortalProperties;
@@ -367,7 +357,7 @@ export interface PortalApiNetwork {
   id: number;
   projectId: number;
   name: string;
-  kind: PortalNetworkKind;
+  iconKey: PortalIconReference | null;
   cidr: string | null;
   accent: string;
   description: string | null;
@@ -427,6 +417,10 @@ export interface PortalApiDevice {
   adminForwardPort: number | null;
   meterEnabled: boolean;
   description: string | null;
+  /** Human announcement (ledger/26), null = none. */
+  announcement: string | null;
+  /** Optional device icon (ledger/27); null = category default. */
+  iconKey: PortalIconReference | null;
   sortOrder: number;
   /** Information-retrieval interface: the device interface whose
    * IP address an external checker pulls this device's metrics
@@ -478,9 +472,11 @@ export interface PortalApiRelation {
 export interface PortalApiService {
   id: number;
   projectId: number;
-  interfaceId: number;
+  deviceId: number;
+  interfaceId: number | null;
   petname: string;
   description: string | null;
+  announcement: string | null;
   properties: PortalProperties;
   pluginProperties: PortalProperties;
   instructionProperties: PortalProperties;
@@ -530,7 +526,7 @@ export interface PortalProjectInput {
 export interface PortalNetworkInput {
   projectId?: number;
   name: string;
-  kind?: PortalNetworkKind;
+  iconKey?: PortalIconReference | null;
   cidr?: string | null;
   accent: string;
   description?: string | null;
@@ -559,6 +555,12 @@ export interface PortalDeviceInput {
   adminForwardPort?: number | null;
   meterEnabled: boolean;
   description?: string | null;
+  /** Announcement: omitted keeps the stored value on update;
+   * explicit null or "" clears it. At most 100 characters. */
+  announcement?: string | null;
+  /** Device icon: omitted keeps the stored value on update;
+   * explicit null or "" clears it. */
+  iconKey?: PortalIconReference | null;
   sortOrder?: number;
   managementInterfaceId?: number | null;
   jumpDeviceId?: number | null;
@@ -602,9 +604,18 @@ export interface PortalRelationNameInput {
 
 export interface PortalServiceInput {
   projectId?: number;
-  interfaceId: number;
+  /** Owning device (required). Omitted on create derives
+   * from interfaceId, and is a 400 without either; omitted
+   * on update = keep (or derived when interfaceId alone is
+   * given); explicit null is a 400. */
+  deviceId?: number | null;
+  /** Optional interface restriction within deviceId. Omitted
+   * on update = keep; explicit null lifts the restriction
+   * and keeps the device. */
+  interfaceId?: number | null;
   petname: string;
   description?: string | null;
+  announcement?: string | null;
   properties?: PortalProperties;
   instructionProperties?: PortalProperties;
   port: number;

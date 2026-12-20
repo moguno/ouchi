@@ -15,12 +15,9 @@ import {
   PORTAL_INTERFACE_KIND_LABELS,
   PORTAL_INTERFACE_KINDS,
   type PortalInterfaceKind,
-  PORTAL_NETWORK_KIND_ICONS,
-  PORTAL_NETWORK_KIND_LABELS,
-  PORTAL_NETWORK_KINDS,
+  DEFAULT_NETWORK_ICON,
   type PortalNetwork,
   type PortalNetworkInput,
-  type PortalNetworkKind,
   type PortalProperties,
   type PortalRelation,
   type PortalRelationInput,
@@ -266,6 +263,27 @@ export function deviceRows(
       device.description ?? "",
       (value) => save({ description: value || null }),
     ),
+    stringRow(
+      "announcement",
+      "アナウンス",
+      "全般",
+      "カードに吹き出しで出す一言（100文字まで）。空で消去します。",
+      device.announcement ?? "",
+      (value) => save({ announcement: value || null }),
+    ),
+    {
+      key: "iconKey",
+      label: "アイコン",
+      category: "全般",
+      description: "デバイスのアイコン。空欄はデフォルト。",
+      editor: "icon",
+      value: device.iconKey ?? "",
+      defaultDeviceCategory: device.category,
+      commit: (value) =>
+        save({
+          iconKey: (value || null) as PortalDevice["iconKey"],
+        }),
+    },
     booleanRow(
       "monitorEnabled",
       "監視",
@@ -541,6 +559,14 @@ export function serviceRows(
       service.description ?? "",
       (value) => save({ description: value || null }),
     ),
+    stringRow(
+      "announcement",
+      "アナウンス",
+      "全般",
+      "タイルに吹き出しで出す一言（100文字まで）。空で消去します。",
+      service.announcement ?? "",
+      (value) => save({ announcement: value || null }),
+    ),
     {
       key: "iconKey",
       label: "アイコン",
@@ -555,16 +581,52 @@ export function serviceRows(
         }),
     },
     selectRow(
+      "deviceId",
+      "所属デバイス",
+      "全般",
+      "サービスが従属するデバイス。SaaSは疑似デバイス配下に置きます。",
+      service.deviceId,
+      [
+        ...ctx.data.devices.map((device) => ({
+          value: device.id,
+          label: device.petname || device.name,
+        })),
+      ],
+      // Moving to another device drops a restriction that
+      // pointed at the old device's interface.
+      (value) =>
+        save({
+          deviceId: Number(value),
+          interfaceId:
+            service.interfaceId &&
+            ctx.data.interfaces.some(
+              (iface) =>
+                iface.id === service.interfaceId &&
+                iface.deviceId === value,
+            )
+              ? Number(service.interfaceId)
+              : null,
+        }),
+    ),
+    selectRow(
       "interfaceId",
       "インターフェース",
       "全般",
-      "サービスがぶら下がるインターフェース。",
-      service.interfaceId,
-      ctx.data.interfaces.map((iface) => ({
-        value: iface.id,
-        label: `${deviceName(iface.deviceId)} / ${iface.name}`,
-      })),
-      (value) => save({ interfaceId: Number(value) }),
+      "特定インターフェースへの限定指定。なしは全インターフェースです。",
+      service.interfaceId ?? "",
+      [
+        { value: "", label: "すべて" },
+        ...ctx.data.interfaces
+          .filter((iface) => iface.deviceId === service.deviceId)
+          .map((iface) => ({
+            value: iface.id,
+            label: iface.ip
+              ? `${iface.name} (${iface.ip})`
+              : iface.name,
+          })),
+      ],
+      (value) =>
+        save({ interfaceId: value ? Number(value) : null }),
     ),
     selectRow(
       "scheme",
@@ -722,19 +784,17 @@ export function networkRows(
       (value) => save({ name: value }),
     ),
     {
-      key: "kind",
-      label: "種別",
+      key: "iconKey",
+      label: "アイコン",
       category: "全般",
-      description: "ネットワークの種別。アイコンに反映されます。",
-      editor: "select",
-      value: network.kind ?? "local",
-      options: PORTAL_NETWORK_KINDS.map((kind) => ({
-        value: kind,
-        label: PORTAL_NETWORK_KIND_LABELS[kind],
-        icon: PORTAL_NETWORK_KIND_ICONS[kind],
-      })),
+      description: "ネットワークのアイコン。空欄はデフォルト。",
+      editor: "icon",
+      value: network.iconKey ?? "",
+      defaultIconKey: `iconify:${DEFAULT_NETWORK_ICON}`,
       commit: (value) =>
-        save({ kind: value as PortalNetworkKind }),
+        save({
+          iconKey: (value || null) as PortalNetwork["iconKey"],
+        }),
     },
     stringRow(
       "cidr",
@@ -940,15 +1000,10 @@ export function endpointList(
       iface.ip ? ` (${iface.ip})` : ""
     }`,
   }));
-  const services = ctx.data.services.map((service) => {
-    const iface = ctx.data.interfaces.find(
-      (i) => i.id === service.interfaceId,
-    );
-    return {
-      value: `service:${service.id}`,
-      label: `${service.petname}（${iface ? deviceName(iface.deviceId) : "?"}）`,
-    };
-  });
+  const services = ctx.data.services.map((service) => ({
+    value: `service:${service.id}`,
+    label: `${service.petname}（${deviceName(service.deviceId)}）`,
+  }));
   return [...interfaces, ...services];
 }
 

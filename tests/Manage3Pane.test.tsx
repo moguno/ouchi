@@ -1,6 +1,8 @@
-// 3-pane management screen (2026-12-11): pick in the
-// middle, edit on the right, add/delete in the middle,
-// immediate save with revert on validation errors.
+// 3-pane management screen: tabs on top, fixed left list /
+// middle / right property editor. Only the devices tab uses
+// the middle pane (interfaces over services); other tabs
+// leave it blank.
+// Immediate save with revert on validation errors.
 
 import {
   createEvent,
@@ -93,6 +95,7 @@ const data: PortalDataV2 = {
   services: [
     {
       id: "1",
+      deviceId: "1",
       interfaceId: "1",
       petname: "Gitea",
       scheme: "http",
@@ -100,6 +103,19 @@ const data: PortalDataV2 = {
       protocol: "tcp",
       topPath: "/",
       monitorPath: "/",
+      iconKey: null,
+    },
+    {
+      id: "2",
+      deviceId: "2",
+      interfaceId: null,
+      petname: "Notion",
+      scheme: "https",
+      port: 443,
+      protocol: "tcp",
+      topPath: "/",
+      monitorPath: "/",
+      serviceUrl: "https://www.notion.so/",
       iconKey: null,
     },
   ],
@@ -141,23 +157,34 @@ beforeEach(() => {
 });
 
 describe("Manage3Pane", () => {
-  it("applies an external interface selection and expands its device", async () => {
+  it("applies an external interface selection with its device in the middle pane", async () => {
     renderPane(vi.fn().mockResolvedValue(undefined), {
       externalSelection: { kind: "interface", id: "2" },
     });
-    // sandbox is expanded without a click, eth0 selected: the
-    // right pane shows the interface properties.
-    expect(await screen.findByText("192.168.0.32")).toBeTruthy();
+    // sandbox fills the middle pane without a click, eth0
+    // selected: the right pane shows the interface properties.
+    expect(
+      (await screen.findByLabelText("IPアドレス")) as HTMLInputElement,
+    ).toBeTruthy();
+    expect(
+      (screen.getByLabelText("IPアドレス") as HTMLInputElement).value,
+    ).toBe("192.168.0.32");
     const name = screen.getByLabelText("名前") as HTMLInputElement;
     expect(name.value).toBe("eth0");
   });
 
-  it("expands a device to its interfaces and edits properties on the right", async () => {
+  it("shows a device's interfaces and services in the middle pane and edits on the right", async () => {
     const reload = renderPane();
-    fireEvent.click(screen.getAllByLabelText("展開する")[0]);
-    expect(screen.getByText("192.168.0.19")).toBeTruthy();
-
     fireEvent.click(screen.getByText("NanoPi-R2S"));
+    // Middle pane: interfaces over the selected device's
+    // services only; another device's service stays hidden.
+    expect(screen.getByText("eth0（管理）")).toBeTruthy();
+    // No grey sublabels in the device list or middle pane.
+    expect(screen.queryByText("eth0限定・:3000")).toBeNull();
+    expect(screen.queryByText("192.168.0.19")).toBeNull();
+    expect(screen.queryByText("— 所属なし —")).toBeNull();
+    expect(screen.queryByText("Notion")).toBeNull();
+
     const hostname = screen.getByLabelText("ホスト名") as HTMLInputElement;
     expect(hostname.value).toBe("nanopi-r2s");
     // The pochi category renders the instruction key typed.
@@ -184,10 +211,11 @@ describe("Manage3Pane", () => {
     fireEvent.click(screen.getByRole("tab", { name: "ネットワーク" }));
     fireEvent.click(screen.getByText("おうちLAN"));
     expect(screen.queryByLabelText("表示順")).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "サービス" }));
+    fireEvent.click(screen.getByRole("tab", { name: "デバイス" }));
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
     fireEvent.click(screen.getByText("Gitea"));
     expect(screen.queryByLabelText("表示順")).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "関係" }));
+    fireEvent.click(screen.getByRole("tab", { name: "関係名" }));
     fireEvent.click(screen.getByText("接続"));
     expect(screen.queryByLabelText("表示順")).toBeNull();
   });
@@ -212,30 +240,48 @@ describe("Manage3Pane", () => {
     expect(hostname.value).toBe("nanopi-r2s");
   });
 
-  it("puts the new button above the list on every tab", () => {
+  it("puts the new button in the pane header above the list on every tab", () => {
     renderPane();
     const cases: Array<[string, string]> = [
-      ["デバイス", "＋ 新規デバイス"],
-      ["ネットワーク", "＋ 新規ネットワーク"],
-      ["サービス", "＋ 新規サービス"],
-      ["関係", "＋ 新規関係名"],
+      ["デバイス", "新規デバイス"],
+      ["ネットワーク", "新規ネットワーク"],
+      ["関係", "新規関係"],
+      ["関係名", "新規関係名"],
     ];
     for (const [tabLabel, buttonLabel] of cases) {
       fireEvent.click(screen.getByRole("tab", { name: tabLabel }));
-      const button = screen.getByText(buttonLabel);
-      const list = document.querySelector(".ouchi-m3-list");
+      const button = screen.getByRole("button", { name: buttonLabel });
+      const list = document.querySelector(".ouchi-m3-left .ouchi-m3-list");
       expect(list).not.toBeNull();
       expect(
         button.compareDocumentPosition(list as Node) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     }
+    // No service tab: services live in the devices tab's
+    // middle pane.
+    expect(screen.queryByRole("tab", { name: "サービス" })).toBeNull();
+  });
+
+  it("leaves the middle pane blank outside the devices tab", () => {
+    renderPane();
+    for (const tabLabel of ["ネットワーク", "関係", "関係名", "共通設定"]) {
+      fireEvent.click(screen.getByRole("tab", { name: tabLabel }));
+      expect(
+        document.querySelector(".ouchi-m3-middle.is-blank"),
+      ).not.toBeNull();
+      expect(screen.queryByText("インターフェース")).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("tab", { name: "デバイス" }));
+    expect(document.querySelector(".ouchi-m3-middle.is-blank")).toBeNull();
+    expect(screen.getByText("インターフェース")).toBeTruthy();
+    expect(screen.getByText("サービス")).toBeTruthy();
   });
 
   it("creates a device with defaults, selects it, and focuses Hostname", async () => {
     renderPane();
     api.createDevice.mockResolvedValue({ id: 3 });
-    fireEvent.click(screen.getByText("＋ 新規デバイス"));
+    fireEvent.click(screen.getByRole("button", { name: "新規デバイス" }));
     await waitFor(() => expect(api.createDevice).toHaveBeenCalled());
     expect(api.createDevice.mock.calls[0][1]).toMatchObject({
       hostname: "新しいデバイス",
@@ -247,7 +293,7 @@ describe("Manage3Pane", () => {
   it("deletes through the confirm message box", async () => {
     renderPane();
     api.deleteService.mockResolvedValue({});
-    fireEvent.click(screen.getByRole("tab", { name: "サービス" }));
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
     fireEvent.click(screen.getByLabelText("Giteaを削除"));
     fireEvent.click(screen.getByText("削除する"));
     await waitFor(() =>
@@ -257,8 +303,8 @@ describe("Manage3Pane", () => {
 
   it("shows interface properties with a network dropdown", () => {
     renderPane();
-    fireEvent.click(screen.getAllByLabelText("展開する")[0]);
-    fireEvent.click(screen.getByText("eth0"));
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    fireEvent.click(screen.getByText("eth0（管理）"));
     expect(
       (screen.getByLabelText("IPアドレス") as HTMLInputElement).value,
     ).toBe("192.168.0.19");
@@ -282,13 +328,11 @@ describe("Manage3Pane", () => {
     );
   });
 
-  it("nests relations under their relation name and adds under it", async () => {
+  it("adds a relation from the relations tab with the first relation name", async () => {
     renderPane();
     api.createRelation.mockResolvedValue({ id: 9 });
     fireEvent.click(screen.getByRole("tab", { name: "関係" }));
-    // The relation name is the parent row; expand it.
-    fireEvent.click(screen.getByLabelText("展開する"));
-    fireEvent.click(screen.getByText("＋ 関係を追加"));
+    fireEvent.click(screen.getByRole("button", { name: "新規関係" }));
     await waitFor(() => expect(api.createRelation).toHaveBeenCalled());
     expect(api.createRelation.mock.calls[0][1]).toMatchObject({
       relationName: "接続",
@@ -349,7 +393,7 @@ describe("Manage3Pane", () => {
   it("edits the service icon from the property grid", async () => {
     api.updateService.mockResolvedValue(undefined);
     renderPane();
-    fireEvent.click(screen.getByRole("tab", { name: "サービス" }));
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
     fireEvent.click(screen.getByText("Gitea"));
     fireEvent.click(screen.getByRole("button", { name: "Icon" }));
     const iconInput = await screen.findByPlaceholderText(/mdi:server/);
@@ -401,8 +445,8 @@ describe("Manage3Pane", () => {
       ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "OK" }));
-    fireEvent.click(screen.getAllByLabelText("展開する")[0]);
-    fireEvent.click(screen.getByLabelText("eth0を削除"));
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    fireEvent.click(screen.getByLabelText("eth0（管理）を削除"));
     expect(
       screen.getByText("サービス 1 が紐づくため削除できません"),
     ).toBeTruthy();
@@ -494,7 +538,7 @@ describe("Manage3Pane", () => {
   it("edits a relation name on the right", async () => {
     renderPane();
     api.updateRelationName.mockResolvedValue({});
-    fireEvent.click(screen.getByRole("tab", { name: "関係" }));
+    fireEvent.click(screen.getByRole("tab", { name: "関係名" }));
     fireEvent.click(screen.getByText("接続"));
     const name = screen.getByLabelText("名前") as HTMLInputElement;
     expect(name.value).toBe("接続");
@@ -507,6 +551,63 @@ describe("Manage3Pane", () => {
     expect(api.updateRelationName.mock.calls[0][2]).toMatchObject({
       name: "リンク",
       color: "#6259d8",
+    });
+  });
+
+  it("creates a new service under the selected device", async () => {
+    renderPane();
+    // Without a selected device the button is disabled:
+    // there is no orphan creation path.
+    expect(
+      (screen.getByRole("button", { name: "新規サービス" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    api.createService.mockResolvedValue({ id: 3 });
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    fireEvent.click(screen.getByRole("button", { name: "新規サービス" }));
+    await waitFor(() => expect(api.createService).toHaveBeenCalled());
+    expect(api.createService.mock.calls[0][1]).toMatchObject({
+      deviceId: 1,
+      interfaceId: null,
+      petname: "新規サービス",
+    });
+  });
+
+  it("edits a service's owning device and interface restriction on the right", async () => {
+    renderPane();
+    api.updateService.mockResolvedValue({});
+    fireEvent.click(screen.getByText("NanoPi-R2S"));
+    fireEvent.click(screen.getByText("Gitea"));
+    const device = screen.getByLabelText("所属デバイス") as HTMLSelectElement;
+    expect(device.value).toBe("1");
+    // No "none" choice: a service always belongs to a device.
+    expect([...device.options].map((option) => option.value)).toEqual([
+      "1",
+      "2",
+    ]);
+    const restriction = screen.getByLabelText(
+      "インターフェース",
+    ) as HTMLSelectElement;
+    expect(restriction.value).toBe("1");
+    // Only the owning device's interfaces are offered.
+    expect(
+      [...restriction.options].map((option) => option.value),
+    ).toEqual(["", "1"]);
+    // Clearing the restriction keeps the device.
+    fireEvent.change(restriction, { target: { value: "" } });
+    await waitFor(() => expect(api.updateService).toHaveBeenCalled());
+    expect(api.updateService.mock.calls[0][2]).toMatchObject({
+      deviceId: 1,
+      interfaceId: null,
+    });
+    // Moving to another device drops the old restriction.
+    fireEvent.change(device, { target: { value: "2" } });
+    await waitFor(() =>
+      expect(api.updateService).toHaveBeenCalledTimes(2),
+    );
+    expect(api.updateService.mock.calls[1][2]).toMatchObject({
+      deviceId: 2,
+      interfaceId: null,
     });
   });
 });

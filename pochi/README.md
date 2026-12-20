@@ -19,11 +19,13 @@
 
 ## 動かし方
 
-pochi は ouchi 本体の compose に含まれています。通常の起動では立ち上がらないので、見回りを使いたいときだけ profile を指定して起動します。
+pochi は ouchi 本体の compose に含まれていて、通常の起動で最初から一緒に立ち上がります。SSH エージェントとして、台帳に登録した機器へ SSH 接続（届かなければ ping）して見回ります。
 
 ```sh
-docker compose --profile pochi up -d
+docker compose up -d
 ```
+
+pochi を動かしたくない場合は、`compose.yaml` から `ouchi-pochi` サービスを削除してください。コンテナは動かしたまま見回りだけ止めたい場合は、ouchi の管理画面「プラグイン」タブで pochi の登録を解除してください。
 
 起動すると、案内ページが `http://<ホスト>:8091` で開けるようになります。このページは3つのタブに分かれています。
 
