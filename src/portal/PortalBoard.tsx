@@ -29,6 +29,12 @@ import {
   type RelationDisplayModes,
 } from "./relationDisplay";
 import type { PortalRelationName } from "./types";
+import {
+  JUMP_RELATION_COLOR,
+  JUMP_RELATION_MODE_KEY,
+  JUMP_RELATION_NAME,
+  jumpSystemRelations,
+} from "./systemRelations";
 import { NetworkMenuButton } from "./SshConnectMenu";
 import { isServicePressableOnInterface } from "./serviceReachability";
 
@@ -36,14 +42,19 @@ export function RelationFilterBar({
   modes,
   onCycle,
   relationNames,
+  showJumpRelation = false,
 }: {
   modes?: RelationDisplayModes;
   onCycle: (relationName: string) => void;
   relationNames: PortalRelationName[];
+  /** Show the system relation 「踏み台」 chip (square mark)
+   * after the user relation names. */
+  showJumpRelation?: boolean;
 }) {
-  if (relationNames.length === 0) {
+  if (relationNames.length === 0 && !showJumpRelation) {
     return null;
   }
+  const jumpMode = relationDisplayMode(modes, JUMP_RELATION_MODE_KEY);
   return (
     <div aria-label="関係フィルター" className="ouchi-relation-filter" role="group">
       {relationNames.map((relationName) => {
@@ -67,6 +78,23 @@ export function RelationFilterBar({
           </button>
         );
       })}
+      {showJumpRelation && (
+        <button
+          aria-label={`関係フィルター ${JUMP_RELATION_NAME}（${RELATION_DISPLAY_MODE_LABELS[jumpMode]}）`}
+          className={`ouchi-relation-filter-chip ouchi-relation-filter-chip--${jumpMode}`}
+          onClick={() => onCycle(JUMP_RELATION_MODE_KEY)}
+          style={
+            {
+              "--ouchi-relation-color": JUMP_RELATION_COLOR,
+            } as CSSProperties
+          }
+          title={`${JUMP_RELATION_NAME}: ${RELATION_DISPLAY_MODE_LABELS[jumpMode]}（クリックで切り替え）`}
+          type="button"
+        >
+          <span className="ouchi-relation-filter-dot ouchi-relation-filter-dot--system" />
+          {JUMP_RELATION_NAME}
+        </button>
+      )}
     </div>
   );
 }
@@ -77,11 +105,21 @@ function visibleData(
 ): PortalDataV2 {
   return {
     ...data,
-    relations: data.relations.filter(
-      (relation) =>
-        relationDisplayMode(relationModes, relation.relationName) !==
-        "hidden",
-    ),
+    relations: [
+      ...data.relations.filter(
+        (relation) =>
+          relationDisplayMode(relationModes, relation.relationName) !==
+          "hidden",
+      ),
+      // The derived system relation joins the relation list
+      // here so the counterpart card highlights on selection
+      // like a user relation's. It goes last, so a user
+      // relation's color wins when both relate the same pair.
+      ...(relationDisplayMode(relationModes, JUMP_RELATION_MODE_KEY) !==
+      "hidden"
+        ? jumpSystemRelations(data)
+        : []),
+    ],
   };
 }
 

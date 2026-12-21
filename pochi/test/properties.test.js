@@ -5,6 +5,7 @@ import {
   buildPropertySchema,
   hiddenSpecItemNames,
   resolveThresholds,
+  resolveSshTimeoutMs,
   thresholdSeedEntries,
   thresholdSeedDiff,
 } from "../src/properties.js";
@@ -128,9 +129,15 @@ test("buildPropertySchema: projects は表示3値、devices はファイル指�
       "threshold.disks.err",
       "threshold.temp.warning",
       "threshold.temp.err",
+      "ssh.timeout",
     ],
   );
-  for (const declaration of schema.devices.slice(2)) {
+  // SSH タイムアウトはデバイス単位の number、既定20秒
+  const sshTimeout = schema.devices.at(-1);
+  assert.equal(sshTimeout.type, "number");
+  assert.equal(sshTimeout.default, 20);
+  assert.equal(sshTimeout.displayName, "SSHタイムアウト（秒）");
+  for (const declaration of schema.devices.slice(2, -1)) {
     assert.equal(declaration.type, "number");
     assert.equal(declaration.default, declaration.name.endsWith(".warning") ? 85 : 95);
   }
@@ -259,4 +266,46 @@ test("hiddenSpecItemNames: 指示層がプラグイン層に優先する", () =>
     instructionProperties: { "pochi.display.os": "normal" },
   };
   assert.deepEqual([...hiddenSpecItemNames(project)], []);
+});
+
+test("resolveSshTimeoutMs: 指示層の値を使い、指示層がプラグイン層に優先する", () => {
+  assert.equal(
+    resolveSshTimeoutMs({
+      instructionProperties: { "pochi.ssh.timeout": "45" },
+      pluginProperties: { "pochi.ssh.timeout": "30" },
+    }),
+    45000,
+  );
+  // プラグイン層だけでも読める
+  assert.equal(
+    resolveSshTimeoutMs({ pluginProperties: { "pochi.ssh.timeout": "5" } }),
+    5000,
+  );
+  // 小数もミリ秒へ換算する
+  assert.equal(
+    resolveSshTimeoutMs({ instructionProperties: { "pochi.ssh.timeout": "2.5" } }),
+    2500,
+  );
+  // 範囲の端は有効
+  assert.equal(
+    resolveSshTimeoutMs({ instructionProperties: { "pochi.ssh.timeout": "1" } }),
+    1000,
+  );
+  assert.equal(
+    resolveSshTimeoutMs({ instructionProperties: { "pochi.ssh.timeout": "300" } }),
+    300000,
+  );
+});
+
+test("resolveSshTimeoutMs: 未設定・不正値・範囲外は既定20秒に倒す", () => {
+  assert.equal(resolveSshTimeoutMs({}), 20000);
+  assert.equal(resolveSshTimeoutMs(null), 20000);
+  assert.equal(resolveSshTimeoutMs(undefined), 20000);
+  for (const value of ["abc", "", "0", "-5", "301", "10000"]) {
+    assert.equal(
+      resolveSshTimeoutMs({ instructionProperties: { "pochi.ssh.timeout": value } }),
+      20000,
+      `value=${value}`,
+    );
+  }
 });

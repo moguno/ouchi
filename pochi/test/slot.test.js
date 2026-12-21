@@ -105,6 +105,15 @@ const JOIN = {
       ...thresholdDeclarations("Swap", "swap", "%"),
       ...thresholdDeclarations("Disks", "disks", "%"),
       ...thresholdDeclarations("Temp", "temp", "℃"),
+      // SSH タイムアウトもデバイス単位（既定20秒）
+      {
+        name: "ssh.timeout",
+        displayName: "SSHタイムアウト（秒）",
+        type: "number",
+        default: 20,
+        description:
+          "SSH 接続と収集のタイムアウト。踏み台経由も同じ値を使う。未設定・不正値・1〜300秒の範囲外は20秒",
+      },
     ],
   },
 };
@@ -269,7 +278,6 @@ test("createPochi: connect を受けるとクライアントのベース URL が
       concurrency: 5,
       dataDir: "data",
       sshUser: "ouchi",
-      sshTimeoutMs: 15000,
       webPort: 0,
       slotSettingsPort: 8091,
     },
@@ -383,7 +391,6 @@ test("createPochi: アクション実行でSSHユーザー名と公開鍵と監�
       concurrency: 5,
       dataDir: "data",
       sshUser: "ouchi",
-      sshTimeoutMs: 15000,
       webPort: 0,
       slotSettingsPort: 8091,
     },

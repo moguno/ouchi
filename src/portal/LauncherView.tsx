@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import "./styles/launcher-view.css";
 import { ServiceIcon } from "./icons";
-import { sortNetworksForDisplay } from "./networkOrder";
 import { deviceName, serviceName } from "./portalPresentation";
 import { buildRdpFile, buildSftpUrl, downloadRdpFile } from "./urls";
 import { SshConnectMenuButton } from "./SshConnectMenu";
@@ -21,24 +20,18 @@ interface LauncherViewProps {
   onEditServiceAnnouncement?: (serviceId: string) => void;
 }
 
-interface LauncherGroup {
-  key: string;
-  name?: string;
-  accent?: string;
-  services: PortalService[];
-}
-
 /**
  * The launcher: the services that can actually be opened or
  * connected to — web (http/https) and SSH links, plus RDP services
- * whose tile downloads an .rdp file — grouped by network. Only
+ * whose tile downloads an .rdp file — as one flat list in
+ * device order (device sortOrder, then service sortOrder). Only
  * pressable services appear (2026-12-20): a service restricted
  * to a non-management interface has no pressable path and is
  * left out, as is an unrestricted service whose device has no
  * management interface (an explicit URL or forward source
  * still counts). These are
  * the maintenance access paths, so SSH/RDP belong here too.
- * Networks without such a service do not appear. Each tile shows
+ * Each tile shows
  * the service name, the owning device and the URL or target.
  */
 export function LauncherView({
@@ -78,54 +71,39 @@ export function LauncherView({
     const iface = hostIfaceFor(service);
     return iface ? buildRdpFile(service, iface) : null;
   };
-  const groups = useMemo<LauncherGroup[]>(() => {
-    const clickable = data.services.filter((service) => {
-      const device = data.devices.find(
-        (item) => item.id === service.deviceId,
-      );
-      if (!isServicePressable(service, device)) {
+  const services = useMemo<PortalService[]>(() => {
+    const deviceOrder = new Map(
+      data.devices.map((device) => [device.id, device.sortOrder ?? 0]),
+    );
+    return data.services
+      .filter((service) => {
+        const device = data.devices.find(
+          (item) => item.id === service.deviceId,
+        );
+        if (!isServicePressable(service, device)) {
+          return false;
+        }
+        if (
+          service.scheme === "http" ||
+          service.scheme === "https" ||
+          service.scheme === "ssh"
+        ) {
+          return Boolean(service.url);
+        }
+        if (service.scheme === "rdp") {
+          return rdpFileFor(service) !== null;
+        }
         return false;
-      }
-      if (
-        service.scheme === "http" ||
-        service.scheme === "https" ||
-        service.scheme === "ssh"
-      ) {
-        return Boolean(service.url);
-      }
-      if (service.scheme === "rdp") {
-        return rdpFileFor(service) !== null;
-      }
-      return false;
-    });
-    const byNetwork = new Map<string, PortalService[]>();
-    const noNetwork: PortalService[] = [];
-    for (const service of clickable) {
-      const networkId = hostIfaceFor(service)?.networkId ?? undefined;
-      if (networkId) {
-        const list = byNetwork.get(networkId) ?? [];
-        list.push(service);
-        byNetwork.set(networkId, list);
-      } else {
-        noNetwork.push(service);
-      }
-    }
-    const result: LauncherGroup[] = [];
-    for (const network of sortNetworksForDisplay(data.networks)) {
-      const services = byNetwork.get(network.id);
-      if (services && services.length > 0) {
-        result.push({
-          key: network.id,
-          name: network.name,
-          accent: network.accent,
-          services,
-        });
-      }
-    }
-    if (noNetwork.length > 0) {
-      result.push({ key: "__none__", services: noNetwork });
-    }
-    return result;
+      })
+      .sort((a, b) => {
+        const byDevice =
+          (deviceOrder.get(a.deviceId) ?? 0) -
+          (deviceOrder.get(b.deviceId) ?? 0);
+        if (byDevice !== 0) {
+          return byDevice;
+        }
+        return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      });
   }, [data]);
 
   const deviceNameFor = (service: PortalService): string => {
@@ -135,8 +113,6 @@ export function LauncherView({
     return device ? deviceName(device) : "";
   };
 
-  const total = groups.reduce((sum, group) => sum + group.services.length, 0);
-
   return (
     <div className="ouchi-launcher-view">
       <header className="ouchi-launcher-header">
@@ -144,141 +120,124 @@ export function LauncherView({
       </header>
 
       <div className="ouchi-launcher-body">
-        {total === 0 ? (
+        {services.length === 0 ? (
           <p className="ouchi-launcher-empty">
             クリックで開けるサービスはまだ登録されていません。
           </p>
         ) : (
-          groups.map((group) => (
-            <section className="ouchi-launcher-group" key={group.key}>
-              {group.name && (
-                <h2 className="ouchi-launcher-group-title">
-                  <span
-                    aria-hidden="true"
-                    className="ouchi-launcher-group-bar"
-                    style={{ background: group.accent }}
-                  />
-                  {group.name}
-                  <span className="ouchi-launcher-group-count">
-                    {group.services.length} 件
+          <div className="ouchi-launcher-grid">
+            {services.map((service) => {
+              const name = serviceName(service);
+              const url = service.url ?? "";
+              const iface = hostIfaceFor(service);
+              const rdpFile = rdpFileFor(service);
+              const rdpTarget =
+                service.forwardPort != null &&
+                service.forwardIp?.trim()
+                  ? `${service.forwardIp.trim()}:${service.forwardPort}`
+                  : `${iface?.ip}:${service.port}`;
+              const targetLabel = rdpFile
+                ? `${service.sshUsername ? `${service.sshUsername}@` : ""}${rdpTarget}`
+                : url;
+              const content = (
+                <>
+                  <span className="ouchi-launcher-icon">
+                    <ServiceIcon
+                      allowRemoteAssets={allowRemoteIcons}
+                      iconKey={service.iconKey}
+                      serviceUrl={url}
+                      size={42}
+                    />
                   </span>
-                </h2>
-              )}
-              <div className="ouchi-launcher-grid">
-                {group.services.map((service) => {
-                  const name = serviceName(service);
-                  const url = service.url ?? "";
-                  const iface = hostIfaceFor(service);
-                  const rdpFile = rdpFileFor(service);
-                  const rdpTarget =
-                    service.forwardPort != null &&
-                    service.forwardIp?.trim()
-                      ? `${service.forwardIp.trim()}:${service.forwardPort}`
-                      : `${iface?.ip}:${service.port}`;
-                  const targetLabel = rdpFile
-                    ? `${service.sshUsername ? `${service.sshUsername}@` : ""}${rdpTarget}`
-                    : url;
-                  const content = (
-                    <>
-                      <span className="ouchi-launcher-icon">
-                        <ServiceIcon
-                          allowRemoteAssets={allowRemoteIcons}
-                          iconKey={service.iconKey}
-                          serviceUrl={url}
-                          size={42}
-                        />
-                      </span>
-                      <span className="ouchi-launcher-name">{name}</span>
-                      <span className="ouchi-launcher-device">
-                        {deviceNameFor(service)}
-                      </span>
-                      <span className="ouchi-launcher-url">{targetLabel}</span>
-                    </>
-                  );
-                  // SSH tiles open the SSH/SFTP chooser; SFTP
-                  // shares the same connection.
-                  const sftpUrl =
-                    service.scheme === "ssh" && iface
-                      ? buildSftpUrl(service, iface)
-                      : null;
-                  let tileNode;
-                  if (demoMode) {
-                    tileNode = (
-                      <button
-                        className="ouchi-launcher-tile"
-                        onClick={onDemoServiceClick}
-                        type="button"
-                      >
-                        {content}
-                      </button>
-                    );
-                  } else if (rdpFile) {
-                    tileNode = (
-                      <button
-                        className="ouchi-launcher-tile"
-                        onClick={() => downloadRdpFile(rdpFile)}
-                        type="button"
-                      >
-                        {content}
-                      </button>
-                    );
-                  } else if (service.scheme === "ssh" && sftpUrl) {
-                    tileNode = (
-                      <SshConnectMenuButton
-                        menuAlign="left"
-                        sftpUrl={sftpUrl}
-                        sshUrl={url}
-                        triggerClassName="ouchi-launcher-tile"
-                      >
-                        {content}
-                      </SshConnectMenuButton>
-                    );
-                  } else {
-                    tileNode = (
-                      <a
-                        className="ouchi-launcher-tile"
-                        href={url}
-                        rel="noreferrer"
-                        target="_blank"
-                      >
-                        {content}
-                      </a>
-                    );
-                  }
-                  return (
-                    <span
-                      className="ouchi-launcher-tile-wrap"
-                      key={service.id}
-                    >
-                      {tileNode}
-                      <StatusBubble
-                        announcement={service.announcement}
-                        small
-                      />
-                      <PluginActionMenuButton
-                        label={`${name}のメニュー`}
-                        onEdit={
-                          onEditService
-                            ? () => onEditService(service.id)
-                            : undefined
-                        }
-                        onEditAnnouncement={
-                          onEditServiceAnnouncement
-                            ? () => onEditServiceAnnouncement(service.id)
-                            : undefined
-                        }
-                        target={{
-                          type: "service",
-                          serviceId: Number(service.id),
-                        }}
-                        triggerVariant="hamburger"
-                      />
-                    </span>
-                  );
-                })}
-              </div>
-            </section>
-          ))
+                  <span className="ouchi-launcher-name">{name}</span>
+                  <span className="ouchi-launcher-device">
+                    {deviceNameFor(service)}
+                  </span>
+                  <span className="ouchi-launcher-url">{targetLabel}</span>
+                </>
+              );
+              // SSH tiles open the SSH/SFTP chooser; SFTP
+              // shares the same connection.
+              const sftpUrl =
+                service.scheme === "ssh" && iface
+                  ? buildSftpUrl(service, iface)
+                  : null;
+              let tileNode;
+              if (demoMode) {
+                tileNode = (
+                  <button
+                    className="ouchi-launcher-tile"
+                    onClick={onDemoServiceClick}
+                    type="button"
+                  >
+                    {content}
+                  </button>
+                );
+              } else if (rdpFile) {
+                tileNode = (
+                  <button
+                    className="ouchi-launcher-tile"
+                    onClick={() => downloadRdpFile(rdpFile)}
+                    type="button"
+                  >
+                    {content}
+                  </button>
+                );
+              } else if (service.scheme === "ssh" && sftpUrl) {
+                tileNode = (
+                  <SshConnectMenuButton
+                    menuAlign="left"
+                    sftpUrl={sftpUrl}
+                    sshUrl={url}
+                    triggerClassName="ouchi-launcher-tile"
+                  >
+                    {content}
+                  </SshConnectMenuButton>
+                );
+              } else {
+                tileNode = (
+                  <a
+                    className="ouchi-launcher-tile"
+                    href={url}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    {content}
+                  </a>
+                );
+              }
+              return (
+                <span
+                  className="ouchi-launcher-tile-wrap"
+                  key={service.id}
+                >
+                  {tileNode}
+                  <StatusBubble
+                    announcement={service.announcement}
+                    small
+                  />
+                  <PluginActionMenuButton
+                    label={`${name}のメニュー`}
+                    onEdit={
+                      onEditService
+                        ? () => onEditService(service.id)
+                        : undefined
+                    }
+                    onEditAnnouncement={
+                      onEditServiceAnnouncement
+                        ? () => onEditServiceAnnouncement(service.id)
+                        : undefined
+                    }
+                    target={{
+                      type: "service",
+                      serviceId: Number(service.id),
+                    }}
+                    triggerVariant="hamburger"
+                  />
+                </span>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

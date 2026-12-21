@@ -53,6 +53,39 @@ describe("PortalConnectorLayer endpoint labels", () => {
     expect(screen.queryByText("PD")).not.toBeInTheDocument();
   });
 
+  it("gives system relation tooltips the square-cornered class", () => {
+    render(
+      <PortalConnectorLayer
+        connectors={[connector({ system: true, tooltip: "踏み台" })]}
+        handlers={handlers}
+        tooltip={{ id: "r1-0-0", text: "踏み台", x: 10, y: 10, system: true }}
+      />,
+    );
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip).toHaveClass("ouchi-relation-tooltip--system");
+    expect(
+      tooltip.querySelector(".ouchi-relation-chip-mark--system"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps user relation tooltips rounded", () => {
+    render(
+      <PortalConnectorLayer
+        connectors={[connector({})]}
+        handlers={handlers}
+        tooltip={{ id: "r1-0-0", text: "PoE", x: 10, y: 10 }}
+      />,
+    );
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip).not.toHaveClass("ouchi-relation-tooltip--system");
+    expect(
+      tooltip.querySelector(".ouchi-relation-chip-mark"),
+    ).toBeInTheDocument();
+    expect(
+      tooltip.querySelector(".ouchi-relation-chip-mark--system"),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows endpoint labels while the connector's device is selected", () => {
     render(
       <PortalConnectorLayer
@@ -62,5 +95,61 @@ describe("PortalConnectorLayer endpoint labels", () => {
     );
     expect(screen.getByText("PSE")).toBeInTheDocument();
     expect(screen.getByText("PD")).toBeInTheDocument();
+  });
+
+  it("shows the relation name at the line midpoint in always mode", () => {
+    const { container } = render(
+      <PortalConnectorLayer
+        connectors={[connector({ always: true, nameLabel: "PoE" })]}
+        handlers={handlers}
+      />,
+    );
+    const label = container.querySelector(".ouchi-relation-name-label");
+    expect(label).toHaveTextContent("PoE");
+    expect(label).not.toHaveClass("ouchi-relation-name-label--system");
+    expect(label).toHaveStyle({ left: "50px", top: "0px" });
+  });
+
+  it("shows the relation name at the midpoint while selected", () => {
+    const { container } = render(
+      <PortalConnectorLayer
+        connectors={[connector({ selected: true, nameLabel: "PoE" })]}
+        handlers={handlers}
+      />,
+    );
+    expect(
+      container.querySelector(".ouchi-relation-name-label"),
+    ).toHaveTextContent("PoE");
+  });
+
+  it("hides the relation name label when neither always nor selected", () => {
+    const { container } = render(
+      <PortalConnectorLayer
+        connectors={[connector({ nameLabel: "PoE" })]}
+        handlers={handlers}
+      />,
+    );
+    expect(
+      container.querySelector(".ouchi-relation-name-label"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("gives the system relation name label the square-cornered class", () => {
+    const { container } = render(
+      <PortalConnectorLayer
+        connectors={[
+          connector({
+            always: true,
+            system: true,
+            tooltip: "踏み台",
+            nameLabel: "踏み台",
+          }),
+        ]}
+        handlers={handlers}
+      />,
+    );
+    const label = container.querySelector(".ouchi-relation-name-label");
+    expect(label).toHaveTextContent("踏み台");
+    expect(label).toHaveClass("ouchi-relation-name-label--system");
   });
 });

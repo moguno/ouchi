@@ -46,6 +46,18 @@ export function AnnouncementDialog({
           {value.length} / 100
         </div>
         <div className="ouchi-manage-form-actions">
+          <button
+            className="ouchi-manage-danger"
+            disabled={!initialValue || saving}
+            onClick={() => {
+              setSaving(true);
+              void onSave("").finally(() => setSaving(false));
+            }}
+            style={{ marginRight: "auto" }}
+            type="button"
+          >
+            消す
+          </button>
           <button onClick={onClose} type="button">
             キャンセル
           </button>

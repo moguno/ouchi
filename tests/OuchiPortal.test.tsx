@@ -522,14 +522,12 @@ it("opens management from a relative YAML demo source", async () => {
     expect(
       screen.getByRole("heading", { name: "ランチャー" }),
     ).toBeVisible();
-    // Grouped by network; the OCI network has no clickable service
-    // and stays hidden.
-    expect(screen.getByRole("heading", { name: /おうちLAN/ })).toBeVisible();
+    // Flat list in device order; no network group headings.
     expect(
-      screen.getByRole("heading", { name: /インターネット/ }),
-    ).toBeVisible();
+      screen.queryByRole("heading", { name: /おうちLAN/ }),
+    ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("heading", { name: /OCIネットワーク/ }),
+      screen.queryByRole("heading", { name: /インターネット/ }),
     ).not.toBeInTheDocument();
     const tile = screen.getByRole("link", { name: /おうちGit/ });
     expect(tile).toHaveAttribute("href", "http://192.168.0.19:3000/");
@@ -996,11 +994,18 @@ it("keeps demo editing disabled but allows export", async () => {
     expect(
       container.querySelector('[data-device-id] .ouchi-relation-endpoint-label'),
     ).toBeNull();
+    // The selected relation's name sits at the line's midpoint.
+    expect(
+      container.querySelector(".ouchi-relation-name-label"),
+    ).toHaveTextContent("バックアップ先");
 
     fireEvent.click(container.querySelector(".ouchi-canvas") as HTMLElement);
     expect(
       container.querySelectorAll(".ouchi-relation-endpoint-label"),
     ).toHaveLength(0);
+    expect(
+      container.querySelector(".ouchi-relation-name-label"),
+    ).not.toBeInTheDocument();
   });
 
   it("cycles relation display modes on the portal filter and persists them locally", async () => {

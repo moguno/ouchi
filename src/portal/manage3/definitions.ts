@@ -1008,15 +1008,26 @@ export function endpointList(
 }
 
 
-/** Common settings: portal title and the monitoring status
- * timeout, formerly the settings and monitoring tabs. */
+/** Common settings: project name, portal title and the
+ * monitoring status timeout, formerly the settings and
+ * monitoring tabs. */
 export function settingsRows(
+  projectName: string,
+  saveProjectName: (name: string) => Promise<void>,
   title: string,
   statusTimeoutSeconds: number,
   saveTitle: (title: string) => Promise<void>,
   saveStatusTimeout: (seconds: number) => Promise<void>,
 ): PropertyRow[] {
   return [
+    stringRow(
+      "projectName",
+      "プロジェクト名",
+      "全般",
+      "プロジェクトの名前。",
+      projectName,
+      (value) => saveProjectName(value.trim()),
+    ),
     stringRow(
       "title",
       "タイトル",

@@ -66,7 +66,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ouchi-relation-connector.is-preview,
-  .ouchi-relation-endpoint-label.is-preview {
+  .ouchi-relation-endpoint-label.is-preview,
+  .ouchi-relation-name-label.is-preview {
     animation: none;
     opacity: 0.9;
   }
@@ -80,21 +81,56 @@
   pointer-events: none;
 }
 
-.ouchi-relation-tooltip {
+/* The hover tooltip and the relation name label at the line's
+   midpoint share the same white chip with a relation-colored
+   border and mark; only their placement differs. */
+.ouchi-relation-tooltip,
+.ouchi-relation-name-label {
   position: absolute;
   z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   max-width: min(360px, calc(100% - 24px));
-  padding: 7px 10px;
-  color: #fff;
-  background: rgba(32, 37, 44, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
-  box-shadow: 0 8px 22px rgba(31, 48, 62, 0.22);
+  padding: 5px 10px;
+  color: #20252c;
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid var(--ouchi-relation-color, #8a97a5);
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(31, 48, 62, 0.18);
   font-size: 11px;
   font-weight: 650;
   line-height: 1.35;
+  white-space: nowrap;
   pointer-events: none;
+}
+
+.ouchi-relation-chip-mark {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ouchi-relation-color, #8a97a5);
+}
+
+.ouchi-relation-chip-mark--system {
+  border-radius: 0;
+}
+
+.ouchi-relation-tooltip {
   transform: translateY(-100%);
+}
+
+.ouchi-relation-name-label {
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+/* System relations (「踏み台」) get a square-cornered tooltip and
+   name label; user relations keep the rounded ones. */
+.ouchi-relation-tooltip--system,
+.ouchi-relation-name-label--system {
+  border-radius: 0;
 }
 
 .ouchi-relation-endpoint-label {
@@ -115,7 +151,8 @@
 
 /* The preview's unsaved chips (relation name and endpoint labels)
    blink together with the preview line. */
-.ouchi-relation-endpoint-label.is-preview {
+.ouchi-relation-endpoint-label.is-preview,
+.ouchi-relation-name-label.is-preview {
   animation: ouchi-relation-preview-blink 900ms ease-in-out infinite
     alternate;
 }

@@ -813,6 +813,16 @@ export function Manage3Pane({
         title: "共通設定",
         rows: [
           ...settingsRows(
+            project?.name ?? "",
+            async (name) => {
+              if (!project) return;
+              await mutate(() =>
+                updateProject(apiBaseUrl, project.id, {
+                  name,
+                  title: project.title,
+                }),
+              );
+            },
             portalTitle,
             data.settings?.statusTimeoutSeconds ?? 300,
             async (title) => {

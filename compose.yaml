@@ -2,7 +2,7 @@
 # Bump them when preparing a new release.
 services:
   ouchi-portal:
-    image: ghcr.io/moguno/ouchi:2.0.0-rc12
+    image: ghcr.io/moguno/ouchi:2.0.0-rc13
     container_name: ouchi-portal
     restart: unless-stopped
     ports:
@@ -15,7 +15,7 @@ services:
       - ouchi-data:/app/data
 
   ouchi-mcp:
-    image: ghcr.io/moguno/ouchi:2.0.0-rc12
+    image: ghcr.io/moguno/ouchi:2.0.0-rc13
     container_name: ouchi-mcp
     restart: unless-stopped
     command: ["node", "mcp-dist/index.js"]
@@ -36,7 +36,7 @@ services:
   # monitoring works + the SSH public key download) is published
   # on :8091 by default. To not run it, remove this service.
   ouchi-pochi:
-    image: ghcr.io/moguno/ouchi-pochi:2.0.0-rc12
+    image: ghcr.io/moguno/ouchi-pochi:2.0.0-rc13
     container_name: ouchi-pochi
     restart: unless-stopped
     environment:

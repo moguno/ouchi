@@ -17,7 +17,7 @@ interface SshConnectMenuButtonProps {
    * with this device/network selected, or (map header menu)
    * the quick relation builder. Picking it closes the menu. */
   onEdit?: () => void;
-  /** アナウンスを編集 item, right under the edit item
+  /** アナウンスを設定 item, right under the edit item
    * (2026-12-20). Absent in demo / read-only mode. */
   onEditAnnouncement?: () => void;
   /** Label of the edit item (device menu by default; the
@@ -168,7 +168,7 @@ export function SshConnectMenuButton({
                 role="menuitem"
                 type="button"
               >
-                アナウンスを編集
+                アナウンスを設定
               </button>
             )}
             {(onEdit || onEditAnnouncement) &&

@@ -26,6 +26,12 @@
 // 現行値は各デバイスのプラグイン層へ種として書き込み、利用者の
 // 指示層編集が上書きする。種書き込みは値が変わったキーだけに
 // 限り、指示層には触らない。
+//
+// SSH タイムアウトもデバイス単位（2026-12-21）: devices 向けに
+// ssh.timeout の number（秒）を宣言し、値は指示層に置かれる。
+// 未設定・不正値・範囲外はスキーマ default（20秒）に倒す
+// （閾値と同じく、読めない値で収集は落とさない）。環境変数
+// POCHI_SSH_TIMEOUT_MS による全体指定は廃止した。
 import { SETTING_ITEMS, validateThreshold } from "./settings.js";
 import { effectiveRegistryValue } from "./files.js";
 
@@ -54,6 +60,14 @@ const THRESHOLD_UNITS = { percent: "%", temp: "℃" };
 
 /** 警報しきい値を持つ項目の定義（CPU / Memory / Swap / Disks / Temp）。 */
 const THRESHOLD_ITEMS = SETTING_ITEMS.filter((item) => item.threshold);
+
+/** SSH タイムアウトの既定値（秒）と許容範囲。 */
+export const SSH_TIMEOUT_DEFAULT_SECONDS = 20;
+export const SSH_TIMEOUT_MIN_SECONDS = 1;
+export const SSH_TIMEOUT_MAX_SECONDS = 300;
+
+/** デバイスのレジストリで SSH タイムアウトを読むキー。 */
+export const SSH_TIMEOUT_REGISTRY_KEY = "pochi.ssh.timeout";
 
 /** デバイスのレジストリでしきい値を読むキー（指示層・プラグイン層共通）。 */
 export function thresholdRegistryKey(itemName, level) {
@@ -126,7 +140,8 @@ function thresholdDeclarations() {
 /**
  * join で送る propertySchema 全体。projects 向けが表示3値、
  * devices 向けがファイル指定（log.files / file.files）と
- * 警報しきい値（threshold.*）、networks 向けがネットワーク
+ * 警報しきい値（threshold.*）と SSH タイムアウト
+ * （ssh.timeout、既定20秒）、networks 向けがネットワーク
  * 巡回の有効化（discovery、既定オフ。2026-12-17）。
  * join は全量置き換えなので、毎回この完全な形を送る。
  */
@@ -158,6 +173,16 @@ export function buildPropertySchema() {
         description: "ファイルとして宣言するファイル（全文）",
       },
       ...thresholdDeclarations(),
+      {
+        name: "ssh.timeout",
+        displayName: "SSHタイムアウト（秒）",
+        type: "number",
+        default: SSH_TIMEOUT_DEFAULT_SECONDS,
+        description:
+          "SSH 接続と収集のタイムアウト。踏み台経由も同じ値を使う。" +
+          `未設定・不正値・${SSH_TIMEOUT_MIN_SECONDS}〜${SSH_TIMEOUT_MAX_SECONDS}秒の範囲外は` +
+          `${SSH_TIMEOUT_DEFAULT_SECONDS}秒`,
+      },
     ],
   };
 }
@@ -188,6 +213,26 @@ function parseRegistryNumber(value) {
   if (!text) return null;
   const parsed = Number(text);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * デバイス1件分の SSH タイムアウト（ミリ秒）を解決する。
+ * 有効値はレジストリの2層解決（指示層＞プラグイン層）で読み、
+ * 未設定・数値でない値・範囲外（1〜300秒）は既定20秒に倒す
+ * （閾値と同じ作法。丸めはしない）。entity が無い（取得失敗）
+ * 周期も既定で収集する。
+ */
+export function resolveSshTimeoutMs(entity) {
+  const raw = effectiveRegistryValue(entity, SSH_TIMEOUT_REGISTRY_KEY);
+  const seconds = raw === undefined ? null : parseRegistryNumber(raw);
+  if (
+    seconds === null ||
+    seconds < SSH_TIMEOUT_MIN_SECONDS ||
+    seconds > SSH_TIMEOUT_MAX_SECONDS
+  ) {
+    return SSH_TIMEOUT_DEFAULT_SECONDS * 1000;
+  }
+  return Math.round(seconds * 1000);
 }
 
 /**

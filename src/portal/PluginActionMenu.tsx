@@ -313,7 +313,7 @@ export function PluginActionMenuButton({
    * actions) and carries a サービスを編集 item that opens the target
    * in the management screen, mirroring the device menu. */
   onEdit?: () => void;
-  /** アナウンスを編集 item under サービスを編集 (2026-12-20). */
+  /** アナウンスを設定 item under サービスを編集 (2026-12-20). */
   onEditAnnouncement?: () => void;
 }) {
   const plugins = useSyncExternalStore(
@@ -455,7 +455,7 @@ export function PluginActionMenuButton({
                 role="menuitem"
                 type="button"
               >
-                アナウンスを編集
+                アナウンスを設定
               </button>
             )}
             {(onEdit || onEditAnnouncement) && groups.length > 0 && (

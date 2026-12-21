@@ -11,7 +11,6 @@ const CONFIG = {
   concurrency: 5,
   dataDir: "data",
   sshUser: "ouchi",
-  sshTimeoutMs: 15000,
   webPort: 0,
 };
 
@@ -1346,4 +1345,79 @@ test("createPochi: 巡回の失敗（ouchi 到達不可）でも監視は止ま�
   // 次周期も通常どおり回る
   await pochi.runCycle();
   assert.equal(client.statusReports.length, 2);
+});
+
+test("createPochi: SSH タイムアウトはデバイスの指示層 ssh.timeout を使い、コールバック取得にも同じ値が伝わる", async () => {
+  const entity = {
+    instructionProperties: {
+      "pochi.ssh.timeout": "45",
+      "pochi.file.files": "/var/log/messages",
+    },
+    pluginProperties: {},
+  };
+  const client = fakeClient({ registryEntity: entity });
+  const collectCalls = [];
+  const fileCalls = [];
+  const pochi = createPochi(CONFIG, {
+    client,
+    ping: async () => ({ kind: "result", lossPercent: 0 }),
+    keypair: null,
+    sshCollect: async (_ip, _osIcons, _enabled, _sshPort, _sshUser, _jumpRoute, sshTimeoutMs) => {
+      collectCalls.push(sshTimeoutMs);
+      return buildReportFromValues({
+        memTotalBytes: 17179869184,
+        memAvailableBytes: 8589934592,
+      });
+    },
+    sshFilesCollect: async (_ip, requests, _sshPort, _sshUser, _jumpRoute, sshTimeoutMs) => {
+      fileCalls.push(sshTimeoutMs);
+      return requests.map((request) => ({
+        path: request.path,
+        mode: request.mode,
+        content: Buffer.from("full text"),
+      }));
+    },
+    loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+  });
+  await pochi.runCycle();
+  assert.deepEqual(collectCalls, [45000]);
+  const file = await pochi.serveFileCallback("/file/1/var/log/messages");
+  assert.deepEqual(file, { status: 200, content: "full text" });
+  assert.deepEqual(fileCalls, [45000]);
+});
+
+test("createPochi: ssh.timeout 未設定・不正値のデバイスは既定20秒で収集する", async () => {
+  for (const entity of [
+    { instructionProperties: {}, pluginProperties: {} },
+    { instructionProperties: { "pochi.ssh.timeout": "abc" }, pluginProperties: {} },
+    { instructionProperties: { "pochi.ssh.timeout": "9999" }, pluginProperties: {} },
+  ]) {
+    const calls = [];
+    const pochi = createPochi(CONFIG, {
+      client: fakeClient({ registryEntity: entity }),
+      ping: async () => ({ kind: "result", lossPercent: 0 }),
+      keypair: null,
+      sshCollect: async (_ip, _osIcons, _enabled, _sshPort, _sshUser, _jumpRoute, sshTimeoutMs) => {
+        calls.push(sshTimeoutMs);
+        return { properties: {}, percents: {} };
+      },
+      loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+    });
+    await pochi.runCycle();
+    assert.deepEqual(calls, [20000]);
+  }
+  // レジストリ自体が読めない周期も既定で収集する
+  const calls = [];
+  const pochi = createPochi(CONFIG, {
+    client: fakeClient({ registryError: new Error("API エラー") }),
+    ping: async () => ({ kind: "result", lossPercent: 0 }),
+    keypair: null,
+    sshCollect: async (_ip, _osIcons, _enabled, _sshPort, _sshUser, _jumpRoute, sshTimeoutMs) => {
+      calls.push(sshTimeoutMs);
+      return { properties: {}, percents: {} };
+    },
+    loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+  });
+  await pochi.runCycle();
+  assert.deepEqual(calls, [20000]);
 });

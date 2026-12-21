@@ -27,6 +27,11 @@ import {
   relationDisplayMode,
   type RelationDisplayModes,
 } from "./relationDisplay";
+import {
+  JUMP_RELATION_MODE_KEY,
+  JUMP_RELATION_NAME,
+  jumpSystemRelations,
+} from "./systemRelations";
 
 export interface RelationConnector {
   id: string;
@@ -43,8 +48,12 @@ export interface RelationConnector {
   /** The quick-relation builder's unsaved draft, drawn blinking in
    * the relation's color on top of the saved lines. */
   preview?: boolean;
-  /** Relation name shown at the preview line's midpoint, following
-   * the builder's 関係 selection as it changes. */
+  /** A derived system relation (「踏み台」): its tooltip is a
+   * square-cornered rectangle instead of the usual rounded one. */
+  system?: boolean;
+  /** Relation name shown at the line's midpoint: always in
+   * "always" display mode, while an endpoint is selected in
+   * "selected" mode, and blinking for the builder's preview. */
   nameLabel?: string;
   startLabel?: string;
   endLabel?: string;
@@ -64,6 +73,8 @@ export interface ConnectorTooltip {
   text: string;
   x: number;
   y: number;
+  color?: string;
+  system?: boolean;
 }
 
 interface PortalConnectorHandlers {
@@ -217,6 +228,7 @@ export function usePortalConnectors({
         | "always"
         | "selected"
         | "preview"
+        | "system"
         | "nameLabel"
         | "startLabel"
         | "endLabel"
@@ -349,6 +361,7 @@ export function usePortalConnectors({
                 relationDisplayMode(relationModes, relation.relationName) ===
                 "always",
               selected: true,
+              nameLabel: relation.relationName,
               startLabel,
               endLabel,
               startShape: selectedIsFrom
@@ -411,6 +424,7 @@ export function usePortalConnectors({
                     relation.relationName,
                   ) === "always",
                 selected: true,
+                nameLabel: relation.relationName,
                 startLabel,
                 endLabel,
                 startShape: selectedIsFrom
@@ -473,6 +487,7 @@ export function usePortalConnectors({
               color: relation.color,
               tooltip: relationTooltip(relation),
               always: true,
+              nameLabel: relation.relationName,
               startLabel,
               endLabel,
               startShape: relation.lineStart,
@@ -480,6 +495,58 @@ export function usePortalConnectors({
             });
           });
         });
+      }
+      // The system relation 「踏み台」, derived from the jump
+      // settings. It follows the same display modes as user
+      // relations, but it is always oriented from the jump
+      // device to the target (arrow at the target), and its
+      // endpoints are strictly the two management interfaces'
+      // cards: no fallback to other cards of the device, so a
+      // management interface that is not on the map draws no
+      // line. It carries no relationId, so clicking it in
+      // build mode loads nothing.
+      const jumpMode = relationDisplayMode(
+        relationModes,
+        JUMP_RELATION_MODE_KEY,
+      );
+      if (jumpMode !== "hidden") {
+        for (const relation of jumpSystemRelations(data)) {
+          const touchesSelected =
+            selectedDeviceId !== undefined &&
+            (relation.fromDeviceId === selectedDeviceId ||
+              relation.toDeviceId === selectedDeviceId);
+          if (jumpMode !== "always" && !touchesSelected) {
+            continue;
+          }
+          const fromCards = cardsFor(
+            relation.fromDeviceId!,
+            relation.fromInterfaceId!,
+          );
+          const toCards = cardsFor(
+            relation.toDeviceId!,
+            relation.toInterfaceId!,
+          );
+          fromCards.forEach((fromCard, fromIndex) => {
+            toCards.forEach((toCard, toIndex) => {
+              addLink(
+                `${relation.id}-${fromIndex}-${toIndex}`,
+                { kind: "card", node: fromCard.node },
+                { kind: "card", node: toCard.node },
+                {
+                  kind: "relation",
+                  color: relation.color,
+                  tooltip: JUMP_RELATION_NAME,
+                  always: jumpMode === "always",
+                  selected: touchesSelected,
+                  system: true,
+                  nameLabel: JUMP_RELATION_NAME,
+                  startShape: relation.lineStart,
+                  endShape: relation.lineEnd,
+                },
+              );
+            });
+          });
+        }
       }
       // The builder's unsaved draft is drawn last (on top), as a
       // straight blinking line so it neither shifts the routed
@@ -569,6 +636,8 @@ export function usePortalConnectors({
       text: connector.tooltip,
       x: event.clientX - canvasRect.left + 12,
       y: event.clientY - canvasRect.top,
+      color: connector.color,
+      system: connector.system,
     });
   }
 
@@ -750,13 +819,21 @@ export function PortalConnectorLayer({
       )}
       {tooltip && (
         <div
-          className="ouchi-relation-tooltip"
+          className={`ouchi-relation-tooltip${tooltip.system ? " ouchi-relation-tooltip--system" : ""}`}
           role="tooltip"
-          style={{
-            left: tooltip.x,
-            top: tooltip.y,
-          }}
+          style={
+            {
+              left: tooltip.x,
+              top: tooltip.y,
+              "--ouchi-relation-color":
+                tooltip.color ?? activeConnector?.color,
+            } as CSSProperties
+          }
         >
+          <span
+            aria-hidden="true"
+            className={`ouchi-relation-chip-mark${tooltip.system ? " ouchi-relation-chip-mark--system" : ""}`}
+          />
           {tooltip.text}
         </div>
       )}
@@ -776,10 +853,19 @@ export function PortalConnectorLayer({
         </div>
       ))}
       {connectors
-        .filter((connector) => connector.preview && connector.nameLabel)
+        .filter(
+          (connector) =>
+            connector.kind === "relation" &&
+            connector.nameLabel &&
+            (connector.preview || connector.always || connector.selected),
+        )
         .map((connector) => (
           <div
-            className="ouchi-relation-endpoint-label ouchi-relation-preview-name is-preview"
+            className={
+              connector.preview
+                ? "ouchi-relation-name-label ouchi-relation-preview-name is-preview"
+                : `ouchi-relation-name-label${connector.system ? " ouchi-relation-name-label--system" : ""}`
+            }
             key={`${connector.id}-name`}
             style={
               {
@@ -789,6 +875,10 @@ export function PortalConnectorLayer({
               } as CSSProperties
             }
           >
+            <span
+              aria-hidden="true"
+              className={`ouchi-relation-chip-mark${connector.system ? " ouchi-relation-chip-mark--system" : ""}`}
+            />
             {connector.nameLabel}
           </div>
         ))}

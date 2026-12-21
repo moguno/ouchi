@@ -934,7 +934,7 @@ export function buildSshReport(text, osIcons, enabled = null) {
  * stderr（失敗ログの要旨）を汚さないためで、接続・認証の
  * エラー自体は残る。
  */
-function commonSshArgs({ keyPath, timeoutMs = 15000 }) {
+function commonSshArgs({ keyPath, timeoutMs = 20000 }) {
   const args = [
     "-i", keyPath,
     "-o", "BatchMode=yes",
@@ -966,7 +966,7 @@ export function buildProxyCommand(
   jumpRoute,
   destIp,
   destPort,
-  { keyPath, user = "ouchi", timeoutMs = 15000 } = {},
+  { keyPath, user = "ouchi", timeoutMs = 20000 } = {},
 ) {
   const hops = parseJumpRoute(jumpRoute);
   if (!hops) return null;
@@ -999,7 +999,7 @@ function proxyCommandForHops(hops, destIp, destPort, options) {
 }
 
 /** ssh の共通引数（鍵・接続先・ポート・踏み台経路）を組み立てる。command は呼び出し側が末尾へ足す。 */
-function buildSshArgs(ip, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000 }) {
+function buildSshArgs(ip, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 20000 }) {
   const args = commonSshArgs({ keyPath, timeoutMs });
   const sshPort = parseSshPort(port);
   const proxyCommand = buildProxyCommand(jumpRoute, ip, sshPort ?? 22, {
@@ -1076,7 +1076,7 @@ function sshFailureError(error, stderr, jumpRoute) {
  * あれば明示 ProxyCommand で多段接続する。不正な形は無視して
  * 直接接続に倒す。
  */
-export function collectViaSsh(ip, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000, exec = execFile, osIcons, enabled = null } = {}) {
+export function collectViaSsh(ip, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 20000, exec = execFile, osIcons, enabled = null } = {}) {
   const args = buildSshArgs(ip, { keyPath, user, port, jumpRoute, timeoutMs });
   args.push(buildRemoteCommand(enabled));
   return new Promise((resolve, reject) => {
@@ -1198,7 +1198,7 @@ export function parseFileOutput(text, requests) {
  * そのファイルが結果から落ちるだけにする。jumpRoute があれば
  * 情報収集と同じく明示 ProxyCommand で多段接続する。
  */
-export function collectFilesViaSsh(ip, requests, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 15000, exec = execFile } = {}) {
+export function collectFilesViaSsh(ip, requests, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 20000, exec = execFile } = {}) {
   const normalized = normalizeFileRequests(requests);
   if (normalized.length === 0) return Promise.resolve([]);
   const args = buildSshArgs(ip, { keyPath, user, port, jumpRoute, timeoutMs });

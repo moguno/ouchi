@@ -67,6 +67,7 @@ import {
 } from "./files.js";
 import {
   resolveThresholds,
+  resolveSshTimeoutMs,
   thresholdSeedDiff,
   hiddenSpecItemNames,
 } from "./properties.js";
@@ -115,7 +116,6 @@ function readConfig(env) {
     concurrency: number("POCHI_CONCURRENCY", 5),
     dataDir: env.POCHI_DATA_DIR ?? "data",
     sshUser: env.POCHI_SSH_USER ?? "ouchi",
-    sshTimeoutMs: number("POCHI_SSH_TIMEOUT_MS", 15000),
     // "0" を明示したら静的ページを出さない。
     webPort: env.POCHI_WEB_PORT === "0" ? 0 : number("POCHI_WEB_PORT", 8080),
     // 参入（join）で名乗る設定画面のホスト側ポート。ポータルが
@@ -146,7 +146,7 @@ export function createPochi(config, deps = {}) {
   const sshCollect =
     deps.sshCollect ??
     (keypair
-      ? (ip, osIcons, enabled, sshPort, sshUser, jumpRoute) =>
+      ? (ip, osIcons, enabled, sshPort, sshUser, jumpRoute, sshTimeoutMs) =>
           collectViaSsh(ip, {
             keyPath: keypair.keyPath,
             // 接続ユーザーは毎周期読み直した設定の値を使う
@@ -157,7 +157,10 @@ export function createPochi(config, deps = {}) {
             // 踏み台経路（targets の info.jumpRoute）。あれば
             // 明示 ProxyCommand で多段接続する。ユーザーと鍵は経路全体で共通。
             jumpRoute,
-            timeoutMs: config.sshTimeoutMs,
+            // デバイス単位の ssh.timeout（指示層、既定20秒）。
+            // ConnectTimeout とプロセス打ち切りの両方に効き、
+            // 踏み台ホップにも同じ値が伝わる。
+            timeoutMs: sshTimeoutMs,
             osIcons,
             enabled,
           })
@@ -168,14 +171,15 @@ export function createPochi(config, deps = {}) {
   const sshFilesCollect =
     deps.sshFilesCollect ??
     (keypair
-      ? (ip, requests, sshPort, sshUser, jumpRoute) =>
+      ? (ip, requests, sshPort, sshUser, jumpRoute, sshTimeoutMs) =>
           collectFilesViaSsh(ip, requests, {
             keyPath: keypair.keyPath,
             user: sshUser ?? config.sshUser,
             port: sshPort,
             // 宣言時に保持した踏み台経路。情報収集と同じ経路を通す。
             jumpRoute,
-            timeoutMs: config.sshTimeoutMs,
+            // 宣言時に保持したデバイス単位の ssh.timeout。
+            timeoutMs: sshTimeoutMs,
           })
       : null);
   const loadIcons = deps.loadOsIcons ?? (() => loadOsIcons(config.dataDir));
@@ -558,7 +562,7 @@ export function createPochi(config, deps = {}) {
    * 換えで前回までのファイル表示が消える（許可リストのその
    * デバイス分も空になる）。
    */
-  function prepareFileDeclarations(target, settings, registryFiles) {
+  function prepareFileDeclarations(target, settings, registryFiles, sshTimeoutMs) {
     const { properties, entries } = buildFileDeclarations(
       registryFiles,
       target.deviceId,
@@ -573,6 +577,9 @@ export function createPochi(config, deps = {}) {
         // 宣言時点の踏み台経路を保持し、コールバック取得でも
         // 情報収集と同じ経路を通す。
         jumpRoute: target.jumpRoute ?? null,
+        // 宣言時点のデバイス単位 SSH タイムアウトを保持し、
+        // コールバック取得でも情報収集と同じ値を使う。
+        sshTimeoutMs,
       })),
     );
     return properties;
@@ -615,6 +622,7 @@ export function createPochi(config, deps = {}) {
         entry.sshPort,
         entry.sshUser,
         entry.jumpRoute ?? null,
+        entry.sshTimeoutMs,
       );
     } catch (error) {
       logError(
@@ -637,6 +645,9 @@ export function createPochi(config, deps = {}) {
     // 種書き込みは SSH の成否と無関係に行う。
     const registry = await fetchRegistry(target);
     if (registry) await seedThresholds(target, registry.entity, settings);
+    // SSH タイムアウトはデバイス単位の ssh.timeout（指示層）。
+    // レジストリ取得に失敗した周期・未設定・不正値は既定20秒。
+    const sshTimeoutMs = resolveSshTimeoutMs(registry?.entity);
     // スペック項目の表示3値が hidden のものは送信しない。項目
     // オフと同じく収集自体も省く（有効集合から外すと SSH
     // セクションが組み立てられず、結果にも入らない）。スペック
@@ -661,6 +672,7 @@ export function createPochi(config, deps = {}) {
           target.sshPort,
           settings.sshUser,
           target.jumpRoute ?? null,
+          sshTimeoutMs,
         );
         aliveByInfo.set(target.deviceId, "SSH");
         // properties の送り先はキーで固定（稼働系は status、
@@ -703,6 +715,7 @@ export function createPochi(config, deps = {}) {
             target,
             settings,
             registry,
+            sshTimeoutMs,
           );
           lastFileDeclarations.set(target.deviceId, fileProperties);
           Object.assign(report.properties, fileProperties);

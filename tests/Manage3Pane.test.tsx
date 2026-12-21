@@ -35,6 +35,7 @@ const api = vi.hoisted(() => ({
   updateDevice: vi.fn(),
   updateInterface: vi.fn(),
   updateNetwork: vi.fn(),
+  updateProject: vi.fn(),
   updateRelation: vi.fn(),
   updateRelationName: vi.fn(),
   updateService: vi.fn(),
@@ -50,6 +51,16 @@ import { Manage3Pane } from "../src/portal/manage3/Manage3Pane";
 
 const data: PortalDataV2 = {
   version: 2,
+  projects: [
+    {
+      id: "1",
+      name: "デフォルト",
+      title: "うちのラボ",
+      color: "#c0a359",
+      properties: {},
+      instructionProperties: {},
+    },
+  ],
   networks: [
     {
       id: "1",
@@ -408,6 +419,34 @@ describe("Manage3Pane", () => {
         ),
       { timeout: 3000 },
     );
+  });
+
+  it("edits the project name on the settings tab and reverts on duplicate", async () => {
+    api.updateProject.mockResolvedValue({});
+    renderPane(vi.fn().mockResolvedValue(undefined), {
+      portalTitle: "うちのラボ",
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "共通設定" }));
+    const name = screen.getByDisplayValue("デフォルト");
+    fireEvent.change(name, { target: { value: "新しい名前" } });
+    fireEvent.blur(name);
+    await waitFor(() =>
+      expect(api.updateProject).toHaveBeenCalledWith("", "1", {
+        name: "新しい名前",
+        title: "うちのラボ",
+      }),
+    );
+    api.updateProject.mockRejectedValue(
+      new Error("同じプロジェクト名が登録されています"),
+    );
+    fireEvent.change(name, { target: { value: "サンプル" } });
+    fireEvent.blur(name);
+    await waitFor(() =>
+      expect(
+        screen.getByText(/同じプロジェクト名が登録されています/),
+      ).toBeTruthy(),
+    );
+    expect((name as HTMLInputElement).value).toBe("デフォルト");
   });
 
   it("edits title and status timeout on the settings tab", async () => {

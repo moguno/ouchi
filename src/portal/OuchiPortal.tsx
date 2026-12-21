@@ -74,6 +74,10 @@ import {
 } from "./relationDisplay";
 import { RelationDialog } from "./RelationDialog";
 import {
+  JUMP_RELATION_MODE_KEY,
+  hasJumpRelation,
+} from "./systemRelations";
+import {
   QuickRelationBuilder,
   type QuickRelationLoadRequest,
 } from "./QuickRelationBuilder";
@@ -562,15 +566,23 @@ export function OuchiPortal({
   const [quickRelationPreview, setQuickRelationPreview] =
     useState<PortalRelation | null>(null);
   // Build mode draws every relation so lines can be clicked to load.
+  // The system relation 「踏み台」 is not editable, so build mode
+  // keeps its stored display mode instead of forcing it always.
   const effectiveRelationModes: RelationDisplayModes | undefined = useMemo(
     () =>
       relationBuildMode
-        ? Object.fromEntries(
-            scopedData.relationNames.map((relationName) => [
-              relationName.name,
-              "always" as const,
-            ]),
-          )
+        ? {
+            ...Object.fromEntries(
+              scopedData.relationNames.map((relationName) => [
+                relationName.name,
+                "always" as const,
+              ]),
+            ),
+            [JUMP_RELATION_MODE_KEY]: relationDisplayMode(
+              relationModes,
+              JUMP_RELATION_MODE_KEY,
+            ),
+          }
         : relationModes,
     [relationBuildMode, relationModes, scopedData.relationNames],
   );
@@ -1445,6 +1457,7 @@ export function OuchiPortal({
           modes={relationModes}
           onCycle={cycleRelationMode}
           relationNames={scopedData.relationNames}
+          showJumpRelation={hasJumpRelation(scopedData)}
         />
       )}
       {relationBuildMode && !isReadOnly && (

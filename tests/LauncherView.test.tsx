@@ -84,13 +84,42 @@ const data: PortalDataV2 = {
 };
 
 describe("LauncherView", () => {
-  it("groups clickable services by network and hides empty groups", () => {
+  it("shows clickable services as one flat list without network groups", () => {
     render(<LauncherView data={data} />);
     expect(screen.getByRole("heading", { name: "ランチャー" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: /おうちLAN/ })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: /インターネット/ })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: /空きネット/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /おうちLAN/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /インターネット/ })).toBeNull();
     expect(screen.queryByText("リンクなし")).toBeNull();
+  });
+
+  it("orders services by device sortOrder, then service sortOrder", () => {
+    const ordered: PortalDataV2 = {
+      ...data,
+      devices: [
+        { id: "d1", name: "nanopi-r2s", category: "physical", meterEnabled: false, managementInterfaceId: "i1", sortOrder: 20 },
+        { id: "d2", name: "notion", category: "service", meterEnabled: false, sortOrder: 10 },
+      ],
+      services: [
+        service({ id: "a", sortOrder: 30, petname: "後ろのサービス" }),
+        service({ id: "b", sortOrder: 10, petname: "前のサービス" }),
+        service({
+          id: "c",
+          deviceId: "d2",
+          interfaceId: "i2",
+          petname: "Notion",
+          scheme: "https",
+          port: 443,
+          serviceUrl: "https://www.notion.so/",
+          url: "https://www.notion.so/",
+          sortOrder: 99,
+        }),
+      ],
+    };
+    const { container } = render(<LauncherView data={ordered} />);
+    const names = [...container.querySelectorAll(".ouchi-launcher-name")].map(
+      (node) => node.textContent,
+    );
+    expect(names).toEqual(["Notion", "前のサービス", "後ろのサービス"]);
   });
 
   it("shows the service name, device name and URL on separate lines and links out", () => {

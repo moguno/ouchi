@@ -547,6 +547,12 @@
   border-radius: 50%;
 }
 
+/* System relations (「踏み台」) carry a square mark; user
+   relations keep the round one. */
+.ouchi-relation-filter-dot--system {
+  border-radius: 0;
+}
+
 /* The mode is carried by appearance alone (no state label text), so a
    chip's width depends only on the relation name and never changes
    when the mode cycles. */
