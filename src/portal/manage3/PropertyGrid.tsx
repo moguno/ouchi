@@ -19,6 +19,7 @@ import type {
  * schema types one to one; ranges and readonly are main-only. */
 export type PropertyEditorKind =
   | "string"
+  | "multiline"
   | "number"
   | "boolean"
   | "select"
@@ -251,6 +252,8 @@ function RowEditor({
       return <RangesEditor disabled={readOnly} row={row} />;
     case "icon":
       return <IconEditor disabled={readOnly} row={row} />;
+    case "multiline":
+      return <MultilineEditor disabled={readOnly} row={row} />;
     case "readonly":
       return <span className="ouchi-m3-readonly">{row.value}</span>;
     default:
@@ -298,6 +301,43 @@ function TextEditor({
       }}
       placeholder={row.placeholder}
       type="text"
+      value={draft}
+    />
+  );
+}
+
+/** Multi-line text (announcements): Enter adds a line, the
+ * commit happens on blur like the single-line editor. */
+function MultilineEditor({
+  row,
+  disabled,
+}: {
+  row: PropertyRow;
+  disabled: boolean;
+}) {
+  const [draft, setDraft] = useState(row.value);
+  useEffect(() => setDraft(row.value), [row.value]);
+
+  async function commit() {
+    if (draft === row.value) return;
+    try {
+      await row.commit?.(draft);
+    } catch {
+      setDraft(row.value);
+    }
+  }
+
+  return (
+    <textarea
+      aria-label={row.label}
+      disabled={disabled}
+      onBlur={() => void commit()}
+      onChange={(event) => setDraft(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setDraft(row.value);
+      }}
+      placeholder={row.placeholder}
+      rows={5}
       value={draft}
     />
   );

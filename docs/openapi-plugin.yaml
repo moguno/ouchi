@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local プラグイン API（メールスロット）
-  version: 2.0.0-rc13
+  version: 2.0.0-rc14
   description: |
     ouchi.local のプラグインを作る人向けの定義。プラグイン側がサーバとなり、
     ouchi がイベントを HTTP POST で投函する受け口（メールスロット）を記述する。
@@ -13,6 +13,13 @@ info:
     - プラグインは ouchi と同じホストに同居するものだけ。リモートプラグインは不可。
     - 登録は ouchi の管理画面で、プラグインがホストに公開しているポート番号を登録することによる。イベントは http://<配達ホスト>:<port>/events へ届く（配達ホストの既定は host.docker.internal）。プラグインから
       自己登録する仕組みはない。登録されたものだけが ouchi に知られる。
+    - 同居プラグインは、共有ソケットディレクトリ（OUCHI_SOCKET_DIR）内の
+      Unix ソケットファイル名でも登録できる（POST /api/plugins の socket。
+      ポートとの併用可）。ソケットファイルが存在する間、イベント配達と
+      ファイル／ログコールバック取得はソケット越しになり、ホストポートの
+      公開が不要になる。同梱 pochi はこの形（pochi.sock）で、ouchi 本体の
+      API も同じディレクトリの ouchi.sock で待ち受ける（TCP と同一アプリ・
+      同一 DB のハイブリッド）。ポートのみのプラグインの挙動は変わらない。
     - ouchi は登録プラグインのスロットへイベントを投函する。逆向きの
       事実の通知（レポート／notify）は POST /api/plugin-events
       （CloudEvents 1.0 structured）で受け付ける。接続イベントの
@@ -38,6 +45,8 @@ info:
     - POST /api/plugin-events（レポート／notify の投函。この冊が正）
     - PUT /api/networks/{id}/active-ips（応答中 IP の観測報告。揮発、送信元 pluginId 必須）
     - PUT /api/networks/{id}/active-macs（MAC アドレスの観測報告。揮発、送信元 pluginId 必須）
+    - PUT /api/projects/{id}/discovery（探索結果のかけら報告。揮発、送信元 pluginId 必須）
+    - PUT /api/projects/{id}/tips（デバイス単位のヒント報告。揮発、送信元 pluginId 必須。概要＋詳細ブロック、ボタンは宣言済みアクション参照か ouchi 内ジャンプ参照（link: kind device＋同一プロジェクトの deviceId）のみ）
     - PUT /api/plugin-properties/{entityType}/{entityId}（レジストリへの書き込み）
     - DELETE /api/plugin-properties/{entityType}/{entityId}/{key}（自分のレジストリの掃除）
 
@@ -52,14 +61,15 @@ info:
     /log/<デバイスID>/<実パス>。食い違う宣言は 400）。
     ログ特化の扱い（末尾だけ返す等）をしているものは logfile で
     申告すること。ポータルのビューアは logfile をテーリング表示する。
-    ポータルは表示時に、報告プラグインの join で発表されたポートへ
-    現在のホスト名で接続し、path へ取得しに行く。プラグインは:
+    取得は ouchi が中継する（GET /api/plugins/{id}/callback<path>。
+    ブラウザはプラグインの公開ポートへ直接接続しない）。ouchi は
+    プラグインの Unix ソケットが生きていればソケット越しに、無ければ
+    join で発表されたポートへ TCP で path を取得しに行く。プラグインは:
 
     - 自分が status で申告したパスにだけ応答すること（許可リスト方式。
       任意ファイル読み取り口にしてはならない）
     - 成功時は本文を text/plain で返すこと。対象が消えていれば 404
-    - ポータルとは別オリジンになるため、応答に CORS ヘッダ
-      （Access-Control-Allow-Origin: *）を付けること
+    - CORS ヘッダは不要（中継は同一オリジンになる。付けても害はない）
 
     ## レジストリの読み方（有効値の解決規則）
 
@@ -121,7 +131,6 @@ paths:
                     description: デバイスの死活監視と情報収集を行うプラグイン
                     settings:
                       port: 8091
-                      path: /
   /api/plugin-events:
     post:
       tags: [メールスロット]
@@ -244,7 +253,7 @@ components:
           type: object
           description: ouchi 自身の情報。accepts は POST /api/plugin-events で受け付ける type の一覧（ポートは載せない。送り先は apiBaseUrl が知らせている）
           properties:
-            version: { type: string, example: "2.0.0-rc13" }
+            version: { type: string, example: "2.0.0-rc14" }
             accepts:
               type: array
               items: { type: string, enum: [report, notify] }
@@ -316,17 +325,24 @@ components:
           description: アイコン参照（休眠。現在は描画されず、宣言も不要）
         settings:
           type: object
-          description: 設定画面の所在。ポータルは「今開いているホスト名＋このポート／パス」で設定画面 URL を組み立てる（プラグインのコンテナはホストのアドレスを知り得ないため）
+          description: |
+            プラグインの発表ポートと、任意の設定画面パス。port は
+            ファイル／ログコールバック先のポートの名乗りでもあり、
+            ポータルは「今開いているホスト名＋このポート」で
+            コールバック URL を組み立てる（プラグインのコンテナは
+            ホストのアドレスを知り得ないため）。path まで発表した
+            プラグインにだけ設定画面へのボタンが出る。path 省略時は
+            設定画面なし（ポートのみの発表）
           properties:
             port:
               type: integer
               minimum: 1
               maximum: 65535
-              description: 設定画面のポート（ブラウザから見えるホスト側のポート）
+              description: 発表ポート（ブラウザから見えるホスト側のポート。コールバック先）
             path:
               type: string
               pattern: "^/"
-              description: 設定画面のパス（/ 始まり）
+              description: 設定画面のパス（/ 始まり）。省略時は設定画面なし
         actions:
           type: array
           maxItems: 8
@@ -372,7 +388,7 @@ components:
                   properties:
                     name: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }
                     label: { type: string, maxLength: 30 }
-                    type: { type: string, enum: [string, number, boolean, select], default: string }
+                    type: { type: string, enum: [string, number, boolean, select, password], default: string, description: "password はマスク入力で default を持てない（宣言しても落とされる）。値はアクションイベントでのみ運ばれ、ouchi は保存しない" }
                     default: { description: 既定値（型に一致するものだけ有効） }
                     options:
                       type: array
@@ -385,8 +401,8 @@ components:
             型付きプロパティの宣言。管理画面のプロパティエディタに
             プラグインのカテゴリーとして組み込まれ、値はレジストリ
             指示層（キー: プラグイン名 + "." + プロパティ名）に置かれる。
-            複雑な設定は settings の設定画面へ。不正な宣言は項目ごとに
-            落とされる。
+            設定は原則ここで宣言する（settings.path の設定画面は任意）。
+            不正な宣言は項目ごとに落とされる。
     NotifyEvent:
       type: object
       required: [type]

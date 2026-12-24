@@ -21,6 +21,8 @@ import {
 } from "./EntityDialog";
 import { GridIcon, ListIcon } from "./icons";
 import { DemoServiceLinkDialog } from "./DemoServiceLinkDialog";
+import { ExploreView } from "./ExploreView";
+import { exploreCounts, exploreRows } from "./exploreMatching";
 import { IpamView } from "./IpamView";
 import { LauncherView } from "./LauncherView";
 import { ManageView } from "./ManageView";
@@ -40,11 +42,16 @@ import {
   fetchPlugins,
   fetchActiveIps,
   fetchActiveMacs,
+  fetchDiscovery,
+  fetchTips,
   fetchReports,
   fetchStatus,
+  requestInitialSetup,
   updateDevice,
   updateProject,
   updateService,
+  type DiscoveryView,
+  type TipsView,
   type PluginViewData,
 } from "./apiClient";
 import { uniqueName } from "./manage3/Manage3Pane";
@@ -59,6 +66,7 @@ import {
 } from "./statusPresentation";
 import { MemoView, type MemoTargetKind } from "./MemoView";
 import { StatusView } from "./StatusView";
+import { TipsPopup } from "./TipsPopup";
 import { ReportView } from "./ReportView";
 import {
   PortalConnectorLayer,
@@ -83,119 +91,10 @@ import {
 } from "./QuickRelationBuilder";
 import { MapMenuButton } from "./SshConnectMenu";
 import { AnnouncementDialog } from "./AnnouncementDialog";
+import { normalizeAnnouncement } from "./announcement";
 import { toDeviceInput, toServiceInput } from "./portalInputs";
 
-// Each view has its own hash URL ("#/status", "#/board", …) so a
-// view can be bookmarked or linked; the active project rides along
-// as "?project=<id>" so a bookmark restores both, and the manage
-// view's tab can ride along as "&tab=<tab>". The hash never
-// reaches the server, so no server-side routing is involved.
-const NAV_VIEWS: readonly PortalNavView[] = [
-  "board",
-  "launcher",
-  "memo",
-  "status",
-  "reports",
-  "ipam",
-  "manage",
-];
-
-const MANAGE_TABS: readonly ManageTab[] = [
-  "networks",
-  "devices",
-  "relations",
-  "relationNames",
-  "settings",
-  "plugins",
-  "utility",
-];
-
-function parseViewHash(
-  hash: string,
-): { view: PortalNavView; projectId?: string; tab?: ManageTab } | null {
-  if (!hash.startsWith("#/")) {
-    return null;
-  }
-  const rest = hash.slice(2);
-  const queryAt = rest.indexOf("?");
-  const name = queryAt >= 0 ? rest.slice(0, queryAt) : rest;
-  if (!(NAV_VIEWS as readonly string[]).includes(name)) {
-    return null;
-  }
-  let projectId: string | undefined;
-  let tab: ManageTab | undefined;
-  if (queryAt >= 0) {
-    const params = new URLSearchParams(rest.slice(queryAt + 1));
-    projectId = params.get("project") ?? undefined;
-    // The management tab rides along for the manage view only, so
-    // the status view's warning can deep-link to the monitoring
-    // tab: "#/manage?project=2&tab=monitoring" (2026-12-06).
-    const tabParam = params.get("tab");
-    if (name === "manage" && tabParam) {
-      // The old monitoring tab merged into common settings;
-      // the old services tab merged into the devices tab
-      // (services are subordinate to devices).
-      const normalized =
-        tabParam === "monitoring"
-          ? "settings"
-          : tabParam === "services"
-            ? "devices"
-            : tabParam;
-      if ((MANAGE_TABS as readonly string[]).includes(normalized)) {
-        tab = normalized as ManageTab;
-      }
-    }
-  }
-  return { view: name as PortalNavView, projectId, tab };
-}
-
-function buildViewHash(
-  view: PortalNavView,
-  projectId?: string,
-  tab?: ManageTab,
-): string {
-  const params = new URLSearchParams();
-  if (projectId) {
-    params.set("project", projectId);
-  }
-  if (view === "manage" && tab && tab !== "networks") {
-    params.set("tab", tab);
-  }
-  const query = params.toString();
-  return `#/${view}` + (query ? `?${query}` : "");
-}
-
-function pushViewHash(
-  view: PortalNavView,
-  projectId?: string,
-  tab?: ManageTab,
-) {
-  const target = buildViewHash(view, projectId, tab);
-  if (window.location.hash !== target) {
-    window.history.pushState(null, "", target);
-  }
-}
-
-// Same sync without a history entry: for project changes that are
-// not navigations (creation, deletion of the active project).
-function replaceViewHash(
-  view: PortalNavView,
-  projectId?: string,
-  tab?: ManageTab,
-) {
-  const target = buildViewHash(view, projectId, tab);
-  if (window.location.hash !== target) {
-    window.history.replaceState(null, "", target);
-  }
-}
-
-function projectIdFromHash(): string | undefined {
-  try {
-    return parseViewHash(window.location.hash)?.projectId;
-  } catch {
-    return undefined;
-  }
-}
+import { parseViewHash, pushViewHash, replaceViewHash, projectIdFromHash } from "./portalHash";
 import type { EntityKind, ManageSelection, ManageTab } from "./managementTypes";
 import {
   type OuchiPortalProps,
@@ -370,6 +269,63 @@ export function OuchiPortal({
       clearInterval(timer);
     };
   }, [apiBaseUrl, demoMode, activeProjectIdForReports, notices]);
+  // Volatile discovery fragments for the 探索 view and its nav
+  // badge; same slow poll shape as the report count. Failures
+  // keep the previous snapshot.
+  const [discovery, setDiscovery] = useState<DiscoveryView | null>(null);
+  useEffect(() => {
+    if (demoMode || !activeProjectIdForReports) {
+      setDiscovery(null);
+      return;
+    }
+    let cancelled = false;
+    const loadDiscovery = async () => {
+      try {
+        const data = await fetchDiscovery(
+          apiBaseUrl,
+          Number(activeProjectIdForReports),
+        );
+        if (!cancelled) setDiscovery(data);
+      } catch {
+        // Keep the previous snapshot on transient failures.
+      }
+    };
+    void loadDiscovery();
+    const timer = setInterval(() => void loadDiscovery(), 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [apiBaseUrl, demoMode, activeProjectIdForReports]);
+  // Volatile Tips for the selected device; same poll shape.
+  const [tips, setTips] = useState<TipsView | null>(null);
+  const [statusSelectedDeviceId, setStatusSelectedDeviceId] = useState<
+    string | null
+  >(null);
+  useEffect(() => {
+    if (demoMode || !activeProjectIdForReports) {
+      setTips(null);
+      return;
+    }
+    let cancelled = false;
+    const loadTips = async () => {
+      try {
+        const data = await fetchTips(
+          apiBaseUrl,
+          Number(activeProjectIdForReports),
+        );
+        if (!cancelled) setTips(data);
+      } catch {
+        // Keep the previous snapshot on transient failures.
+      }
+    };
+    void loadTips();
+    const timer = setInterval(() => void loadTips(), 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [apiBaseUrl, demoMode, activeProjectIdForReports]);
   // A project is one whole ouchi and shares nothing with the
   // others: every view below works on the active project's slice.
   const scopedData: PortalDataV2 = useMemo(() => {
@@ -453,6 +409,7 @@ export function OuchiPortal({
   const [ipamOpen, setIpamOpen] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [reportsOpen, setReportsOpen] = useState(false);
+  const [exploreOpen, setExploreOpen] = useState(false);
   const [reportUnreadCount, setReportUnreadCount] = useState(0);
   const [initialReportId, setInitialReportId] = useState<
     number | undefined
@@ -467,6 +424,7 @@ export function OuchiPortal({
     setIpamOpen(false);
     setLauncherOpen(false);
     setReportsOpen(false);
+    setExploreOpen(false);
     pushViewHash("board", activeProject?.id);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -481,9 +439,72 @@ export function OuchiPortal({
           ? "reports"
           : ipamOpen
             ? "ipam"
-            : launcherOpen
-              ? "launcher"
-              : "board";
+            : exploreOpen
+              ? "explore"
+              : launcherOpen
+                ? "launcher"
+                : "board";
+
+  // Initial setup generates the ledger entries asynchronously in
+  // pochi, so after starting it the board polls the ledger until
+  // a network appears in that project (then the tutorial gives
+  // way to the map). The poll stops on success, after a minute,
+  // and whenever the user leaves the board or switches project;
+  // the outcome itself is reported to the report inbox either way.
+  const [initialSetupPollProjectId, setInitialSetupPollProjectId] =
+    useState<string | null>(null);
+  useEffect(() => {
+    if (!initialSetupPollProjectId) {
+      return;
+    }
+    if (
+      activeView !== "board" ||
+      activeProject?.id !== initialSetupPollProjectId
+    ) {
+      setInitialSetupPollProjectId(null);
+      return;
+    }
+    let cancelled = false;
+    let attempts = 0;
+    let inFlight = false;
+    const timer = setInterval(() => {
+      if (inFlight) {
+        return;
+      }
+      attempts += 1;
+      if (attempts > 60) {
+        clearInterval(timer);
+        setInitialSetupPollProjectId(null);
+        return;
+      }
+      inFlight = true;
+      void reload()
+        .then((next) => {
+          if (
+            !cancelled &&
+            next?.networks.some(
+              (network) =>
+                network.projectId === initialSetupPollProjectId,
+            )
+          ) {
+            clearInterval(timer);
+            setInitialSetupPollProjectId(null);
+          }
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [
+    initialSetupPollProjectId,
+    activeView,
+    activeProject?.id,
+    reload,
+  ]);
 
   // Sidebar navigation: exactly one view is open at a time.
   // applyView only moves the view state; navigate also records the
@@ -496,6 +517,7 @@ export function OuchiPortal({
     setIpamOpen(view === "ipam");
     setLauncherOpen(view === "launcher");
     setReportsOpen(view === "reports");
+    setExploreOpen(view === "explore");
     if (view === "manage") {
       setManageTab("networks");
     }
@@ -697,7 +719,7 @@ export function OuchiPortal({
     if (!announcementTarget || isReadOnly) {
       return;
     }
-    const announcement = value.trim() || null;
+    const announcement = normalizeAnnouncement(value);
     try {
       if (announcementTarget.kind === "device") {
         const device = scopedData.devices.find(
@@ -816,6 +838,41 @@ export function OuchiPortal({
       throw cause instanceof Error
         ? cause
         : new Error("登録に失敗しました");
+    }
+  }
+
+  // Initial setup (2026-12-23): the tutorial button sends the
+  // outward hostname/port this browser opened the portal on;
+  // pochi draws the host ouchi runs on into the active project
+  // and reports the outcome to the report inbox.
+  async function handleInitialSetup() {
+    if (!activeProject || isReadOnly) {
+      return;
+    }
+    const hostname = window.location.hostname;
+    const port =
+      window.location.port !== ""
+        ? Number(window.location.port)
+        : window.location.protocol === "https:"
+          ? 443
+          : 80;
+    try {
+      await requestInitialSetup(
+        Number(activeProject.id),
+        hostname,
+        port,
+        apiBaseUrl,
+      );
+      setInitialSetupPollProjectId(activeProject.id);
+      setMessage(
+        "初期セットアップを開始しました。結果はレポートでお知らせします。",
+      );
+    } catch (cause) {
+      setMessage(
+        cause instanceof Error
+          ? cause.message
+          : "初期セットアップを開始できませんでした",
+      );
     }
   }
 
@@ -1056,6 +1113,78 @@ export function OuchiPortal({
     (device) => device.category === "vm",
   ).length;
   const screenReaderSummary = `${scopedData.networks.length}ネットワーク、${scopedData.devices.length}デバイス（VM ${vmCount}）、${scopedData.interfaces.length}インターフェース、${scopedData.relations.length}関係、${scopedData.services.length}サービス`;
+  // Tips popup for one selected device (map selection or the
+  // status detail selection). Monitoring-off is ledger-derived
+  // and kept separate from volatile plugin tips; pochi also
+  // reports it as a volatile tip with the public key PRE
+  // embedded, and that report supersedes this local fallback
+  // (the portal itself never holds the key). The fallback detail
+  // is procedure text only: the key itself is in pochi's tip
+  // detail PRE, so no key-fetch button is attached here either
+  // (the action itself stays in the project menu).
+  const tipsPopupFor = (deviceId: string | null | undefined) => {
+    if (!deviceId || demoMode) return null;
+    const device = scopedData.devices.find((item) => item.id === deviceId);
+    if (!device) return null;
+    return (
+      <TipsPopup
+        apiBaseUrl={apiBaseUrl}
+        deviceId={Number(device.id)}
+        deviceName={device.petname || device.name}
+        localTip={
+          device.monitorEnabled === false
+            ? {
+                summary:
+                  "監視を有効にすると詳細情報を取得できます。SSH鍵を登録すると、CPUやディスクなどの詳細が表示されます。",
+                detail: [
+                  // The jump button renders right after this
+                  // first block, inside the explanation.
+                  {
+                    type: "text",
+                    text: [
+                      "1. 監視を有効にする",
+                      "",
+                      "管理画面のデバイスタブでこのデバイスを開き、「監視を有効にする」をオンにしてください。",
+                    ].join("\n"),
+                  },
+                  {
+                    type: "text",
+                    text: [
+                      "2. SSH鍵を登録する",
+                      "",
+                      "公開鍵はプロジェクトメニューの「デバイス監視用のSSH公開鍵を入手」でレポートとして受け取れます。対象デバイスで、監視ユーザー（既定は ouchi）の authorized_keys へその公開鍵を追加してください。",
+                      "",
+                      "```sh",
+                      "sudo useradd -m -s /bin/sh ouchi 2>/dev/null || true",
+                      "sudo install -d -m 700 -o ouchi -g ouchi /home/ouchi/.ssh",
+                      "echo '<公開鍵>' | sudo tee -a /home/ouchi/.ssh/authorized_keys >/dev/null",
+                      "sudo chown ouchi:ouchi /home/ouchi/.ssh/authorized_keys",
+                      "sudo chmod 600 /home/ouchi/.ssh/authorized_keys",
+                      "```",
+                    ].join("\n"),
+                  },
+                ],
+                actions: [
+                  {
+                    link: { kind: "device", deviceId: Number(device.id) },
+                    label: "デバイス設定を開く",
+                  },
+                ],
+              }
+            : null
+        }
+        onOpenDevice={
+          canOpenManage
+            ? (targetDeviceId) => openManageDevice(String(targetDeviceId))
+            : undefined
+        }
+        plugins={plugins}
+        projectId={activeProject ? Number(activeProject.id) : null}
+        tips={tips?.tips ?? []}
+      />
+    );
+  };
+
   const dialogs = (
     <>
       <NoticeSnackbars
@@ -1143,6 +1272,9 @@ export function OuchiPortal({
       onEdit={(project) => setProjectDialog({ editing: project })}
       onNavigate={navigate}
       reportUnreadCount={reportUnreadCount}
+      exploreUnregisteredCount={
+        exploreCounts(exploreRows(scopedData, discovery)).total
+      }
       onSelect={selectProject}
       onToggleCollapsed={toggleSidebar}
       projects={projects}
@@ -1199,12 +1331,14 @@ export function OuchiPortal({
           <StatusView
             data={scopedData}
             display={displayContext}
+            onDetailDeviceChange={setStatusSelectedDeviceId}
             onEditDevice={openManageDevice}
             onEditDeviceAnnouncement={onEditDeviceAnnouncement}
             status={statusResponse}
           />
         </div>
         </section>
+        {tipsPopupFor(statusSelectedDeviceId)}
         {dialogs}
         {projectOverlays}
       </>
@@ -1225,6 +1359,48 @@ export function OuchiPortal({
             disabled={demoMode}
             initialReportId={initialReportId}
             onUnreadCountChange={setReportUnreadCount}
+            projectId={activeProject ? Number(activeProject.id) : null}
+          />
+        </div>
+        </section>
+        {dialogs}
+        {projectOverlays}
+      </>
+    );
+  }
+
+  if (canOpenManage && exploreOpen) {
+    return (
+      <>
+        <section
+          aria-label={`${portalTitle || "ouchi.local"} ポータル`}
+          className={`ouchi-portal${className ? ` ${className}` : ""}`}
+        >
+        <div className="ouchi-portal-body">
+          {sidebar}
+          <ExploreView
+            apiBaseUrl={apiBaseUrl}
+            data={scopedData}
+            disabled={demoMode}
+            discovery={discovery}
+            onRegistered={async () => {
+              await reload();
+              if (activeProject) {
+                try {
+                  setDiscovery(
+                    await fetchDiscovery(
+                      apiBaseUrl,
+                      Number(activeProject.id),
+                    ),
+                  );
+                } catch {
+                  // The poll refreshes it shortly anyway.
+                }
+              }
+            }}
+            onOpenInterface={demoMode ? undefined : openManageInterface}
+            onOpenNetwork={demoMode ? undefined : openManageNetwork}
+            onOpenService={demoMode ? undefined : openManageService}
             projectId={activeProject ? Number(activeProject.id) : null}
           />
         </div>
@@ -1350,7 +1526,7 @@ export function OuchiPortal({
         if (
           event.target instanceof Element &&
           event.target.closest(
-            ".ouchi-node-card, .ouchi-list-node, .ouchi-project-sidebar",
+            ".ouchi-node-card, .ouchi-list-node, .ouchi-project-sidebar, .ouchi-tips-popup",
           )
         ) {
           return;
@@ -1521,6 +1697,9 @@ export function OuchiPortal({
               setManageTab("networks");
               openManagement();
             }}
+            onInitialSetup={
+              isReadOnly ? undefined : () => void handleInitialSetup()
+            }
           />
         ) : viewMode === "icons" ? (
           <IconBoard
@@ -1562,6 +1741,7 @@ export function OuchiPortal({
         </div>
       </div>
 
+      {tipsPopupFor(selectedDeviceId)}
       {dialogs}
 
       {projectOverlays}

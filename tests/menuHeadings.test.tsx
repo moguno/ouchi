@@ -33,6 +33,30 @@ describe("hamburger menu headings", () => {
     expect(labels).toEqual(["デバイスを編集", "保守", "SSHで接続", "SFTPで接続", "管理画面を開く"]);
   });
 
+  it("device menu without maintenance targets: edit/announcement only, no 保守 heading", () => {
+    render(
+      <DeviceConnectButton
+        deviceName="門番"
+        onEdit={() => undefined}
+        onEditAnnouncement={() => undefined}
+        targets={null}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "門番のメニュー" }));
+    const menu = screen.getByRole("menu");
+    const labels = [...menu.children].map((node) =>
+      node.textContent?.trim(),
+    );
+    expect(labels).toEqual(["デバイスを編集", "アナウンスを設定"]);
+  });
+
+  it("device menu with nothing to show renders no button", () => {
+    render(<DeviceConnectButton deviceName="門番" targets={null} />);
+    expect(
+      screen.queryByRole("button", { name: "門番のメニュー" }),
+    ).toBeNull();
+  });
+
   it("service menu: サービスを編集 first, then プラグイン heading over the actions", async () => {
     vi.stubGlobal(
       "fetch",

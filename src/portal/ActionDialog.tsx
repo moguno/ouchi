@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
-import type {
-  PluginActionParamView,
-  PluginActionView,
+import {
+  PortalApiError,
+  type PluginActionParamView,
+  type PluginActionView,
 } from "./apiClient";
 import { ManageDialog } from "./ManageDialog";
 
@@ -13,10 +14,16 @@ import { ManageDialog } from "./ManageDialog";
 
 type FieldValue = string | boolean;
 
-function initialValues(action: PluginActionView): Record<string, FieldValue> {
+function initialValues(
+  action: PluginActionView,
+): Record<string, FieldValue> {
   const values: Record<string, FieldValue> = {};
   for (const param of action.params ?? []) {
-    if (param.type === "boolean") {
+    if (param.type === "password") {
+      // Passwords are never prefilled: a declared default is
+      // dropped by the server.
+      values[param.name] = "";
+    } else if (param.type === "boolean") {
       values[param.name] = param.default === true;
     } else if (param.default !== undefined) {
       values[param.name] = String(param.default);
@@ -41,6 +48,16 @@ function buildParams(
       continue;
     }
     const text = typeof value === "string" ? value : "";
+    if (param.type === "password") {
+      if (text === "") {
+        return {
+          params,
+          error: `「${param.label}」を入力してください`,
+        };
+      }
+      params[param.name] = text;
+      continue;
+    }
     if (param.type === "number") {
       if (text.trim() === "") continue;
       const parsed = Number(text);
@@ -62,12 +79,10 @@ function buildParams(
 
 export function ActionDialog({
   action,
-  pluginName,
   onClose,
   onFire,
 }: {
   action: PluginActionView;
-  pluginName: string;
   onClose: () => void;
   onFire: (params: Record<string, unknown>) => Promise<void>;
 }) {
@@ -93,9 +108,11 @@ export function ActionDialog({
       onClose();
     } catch (fireError) {
       setError(
-        fireError instanceof Error
-          ? fireError.message
-          : "アクションを送れませんでした",
+        fireError instanceof PortalApiError && fireError.issues.length > 0
+          ? fireError.issues.map((issue) => issue.message).join(" / ")
+          : fireError instanceof Error
+            ? fireError.message
+            : "アクションを送れませんでした",
       );
       setFiring(false);
     }
@@ -104,10 +121,6 @@ export function ActionDialog({
   return (
     <ManageDialog onClose={onClose} title={action.label}>
       <form className="ouchi-manage-form" onSubmit={onSubmit}>
-        <p>
-          {pluginName} のアクションを実行します。結果はお知らせとして
-          画面下部に表示されます。
-        </p>
         {(action.params ?? []).map((param) => (
           <label key={param.name}>
             {param.label}
@@ -130,9 +143,14 @@ export function ActionDialog({
               </select>
             ) : (
               <input
+                autoCapitalize={
+                  param.type === "password" ? "off" : undefined
+                }
+                autoComplete={param.type === "password" ? "off" : undefined}
                 inputMode={param.type === "number" ? "decimal" : undefined}
                 onChange={(event) => setValue(param, event.target.value)}
-                type="text"
+                spellCheck={param.type === "password" ? false : undefined}
+                type={param.type === "password" ? "password" : "text"}
                 value={String(values[param.name] ?? "")}
               />
             )}

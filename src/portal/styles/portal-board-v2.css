@@ -386,9 +386,36 @@
 }
 
 .ouchi-status-bubble-text {
+  /* Shrink (and ellipsize) before the position badge does: the
+     badge stays whole at the bubble's right end. */
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Cycle position badge (2026-12-22, mock D案): inside the
+   bubble at its right end, white ground with dark text so it
+   reads on every bubble colour (announcement teal included).
+   Shown only while the bubble cycles through two or more
+   slots; the bubble widens by the badge and the text
+   ellipsizes that much sooner. */
+.ouchi-status-bubble-index {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(34, 47, 60, 0.12);
+  color: #24313d;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.ouchi-status-bubble--small .ouchi-status-bubble-index {
+  padding: 0 4px;
+  font-size: 8px;
 }
 
 /* A colour-only alarm bubble (no message) shows its icon alone,

@@ -1,8 +1,9 @@
 // pochi.local — ouchi.local 同梱の簡易監視プログラム。
 //
 // 監視はデバイスごとに上から順番に試す統一フロー:
-// 1. SSH（設定のユーザー＋pochi の公開鍵で /proc と df を読む。
-//    ユーザー名は設定タブで変更でき、既定は ouchi）
+// 1. SSH（プロジェクト単位の ssh.user ＋ pochi の公開鍵で /proc と
+//    df を読む。既定ユーザーは ouchi、環境変数 POCHI_SSH_USER が
+//    初期値）
 // 2. ping（死活のみ。ping は最低のフォールバック）
 // 情報が入手できた時点で打ち切る。SSH でアクセスできた
 // デバイスは生きているものとして扱い、到達確認は ping なしで
@@ -35,19 +36,30 @@
 // src/files.js）。レジストリは毎周期、デバイスのエンティティ
 // 取得 API で読み直す。
 //
-// スペック項目の表示3値（プロジェクト指示層の pochi.display.*）が
-// hidden の項目は、pochi が収集・送信自体を省く（ステータス項目は
-// 全て送り、ouchi 側が出し分ける）。
+// 設定はすべて ouchi 側のプラグインプロパティに置く
+// （2026-12-22、設定画面と settings.yaml を廃止）:
+// - SSH ユーザー名: プロジェクト単位の pochi.ssh.user
+// - 項目の送る／送らないと表示: プロジェクト単位の
+//   pochi.display.*（「なし」はステータス／スペックを問わず
+//   収集自体を省く）
+// - 警報しきい値: デバイス単位の pochi.threshold.*（種は環境変数
+//   由来で、プラグイン層にキーが無い場合だけ書き込む）
+// - SSH タイムアウト: デバイス単位の pochi.ssh.timeout
+// - ネットワーク巡回: ネットワーク単位の pochi.discovery のみ
+//   （全体マスタースイッチは廃止）
+// 旧 settings.yaml が残っていれば、初回周期にプラグイン層へ
+// 移行して settings.yaml.migrated へ退避する
+// （src/legacy-settings.js）。移行が済むまでは旧値を
+// フォールバックとして使い、静かに既定へ戻さない。
 //
 // ネットワーク巡回（src/discovery.js）は監視とは別周期（既定
-// 5分）で CIDR のあるネットワークを ping スイープし、応答の
-// あったアドレスを揮発エンティティ「アクティブIPアドレス」へ
-// 書き込む。設定タブでオフにできる（既定オン）。
+// 5分）で、discovery が有効なネットワークを ping スイープし、
+// 応答のあったアドレスを揮発エンティティ「アクティブIPアドレス」へ
+// 書き込む。
 //
 // 対象は毎周期 ouchi から取得し直すので、台帳の変更に自動で追随する。
 // pochi は対象を管理しない: 永続化するのは SSH 鍵ペアと、ユーザーが
-// 編集できる OS→アイコン対応表（os-icons.yaml）、案内ページの設定
-// タブで編集する送信項目の設定（settings.yaml）だけ。
+// 編集できる OS→アイコン対応表（os-icons.yaml）だけ。
 
 import {
   splitProperties,
@@ -68,23 +80,36 @@ import {
 import {
   resolveThresholds,
   resolveSshTimeoutMs,
+  resolveSshUser,
   thresholdSeedDiff,
-  hiddenSpecItemNames,
+  thresholdRegistryKey,
+  hiddenItemNames,
+  displayRegistryKey,
+  SSH_USER_REGISTRY_KEY,
 } from "./properties.js";
 import { ensureKeypair } from "./keys.js";
 import { ensureOsIconsFile, loadOsIcons } from "./os-icons.js";
+import { COLLECTION_ITEMS, sanitizeSshUser } from "./items.js";
 import {
-  SETTING_ITEMS,
-  defaultSettings,
-  enabledItemNames,
-  loadSettings,
-  saveSettings,
-  validateSettingsInput,
-} from "./settings.js";
+  loadLegacySettings,
+  archiveLegacySettings,
+} from "./legacy-settings.js";
 import { createWebServer } from "./web.js";
+import { prepareSocketPath, restrictSocketPermissions } from "./unix.js";
+import { join as joinPath } from "node:path";
 import { OuchiClient, parseJumpRoute } from "./ouchi.js";
-import { runDiscovery, DISCOVERY_INTERVAL_SECONDS } from "./discovery.js";
+import {
+  runDiscovery,
+  DISCOVERY_INTERVAL_SECONDS,
+  DiscoveryFragmentReporter,
+} from "./discovery.js";
 import { MailSlot, TICK_SECONDS } from "./slot.js";
+import { handleInitialSetup } from "./initial-setup.js";
+import {
+  buildMonitoringOffTip,
+  buildSshKeyTip,
+  TipsReporter,
+} from "./tips.js";
 import { randomUUID } from "node:crypto";
 
 function readConfig(env) {
@@ -95,14 +120,12 @@ function readConfig(env) {
   return {
     ouchiUrl: env.OUCHI_URL ?? "http://ouchi-portal:3000",
     intervalSeconds: number("POCHI_INTERVAL_SECONDS", 60),
-    // ネットワーク巡回（アクティブIP探索）の周期と初期オン/オフ。
-    // オン/オフは設定画面でも変えられ、保存済みの設定が優先する。
+    // ネットワーク巡回（アクティブIP探索）の周期。有効化は
+    // ネットワーク単位の pochi.discovery のみ（全体スイッチは
+    // 2026-12-22 に廃止。POCHI_NETWORK_DISCOVERY も効かない）。
     discoveryIntervalSeconds: number(
       "POCHI_DISCOVERY_INTERVAL_SECONDS",
       DISCOVERY_INTERVAL_SECONDS,
-    ),
-    networkDiscovery: !["off", "false", "0"].includes(
-      String(env.POCHI_NETWORK_DISCOVERY ?? "").toLowerCase(),
     ),
     pingCount: number("POCHI_PING_COUNT", 3),
     thresholds: {
@@ -115,12 +138,37 @@ function readConfig(env) {
     },
     concurrency: number("POCHI_CONCURRENCY", 5),
     dataDir: env.POCHI_DATA_DIR ?? "data",
+    // SSH ユーザー名の初期値（プロジェクト単位 ssh.user の
+    // スキーマ default と、未設定時のフォールバック）。
     sshUser: env.POCHI_SSH_USER ?? "ouchi",
-    // "0" を明示したら静的ページを出さない。
+    // 受け口（POST /events とファイルコールバック）の待ち受け
+    // ポート（コンテナ内）。"0" を明示したらサーバー自体を
+    // 出さない（tick もコールバックも受けられなくなる）。
     webPort: env.POCHI_WEB_PORT === "0" ? 0 : number("POCHI_WEB_PORT", 8080),
-    // 参入（join）で名乗る設定画面のホスト側ポート。ポータルが
-    // ブラウザのホスト名と組み合わせて URL を作る。
-    slotSettingsPort: number("POCHI_SETTINGS_PORT", 8091),
+    // 参入（join）で名乗るコールバック先のホスト側ポート。
+    // ポータルがブラウザのホスト名と組み合わせてファイル／ログ
+    // 取得の URL を作る。旧名 POCHI_SETTINGS_PORT も受ける。
+    callbackPort: number(
+      "POCHI_CALLBACK_PORT",
+      number("POCHI_SETTINGS_PORT", 8091),
+    ),
+    // Unix ソケット（2026-12-22）: OUCHI_SOCKET_DIR は ouchi と
+    // 共有するソケット置き場。ouchi 本体は ouchi.sock、pochi の
+    // 受け口は pochi.sock をそこに置く。個別パスは
+    // OUCHI_SOCKET_PATH / POCHI_SOCKET_PATH で上書きできる。
+    // ソケットが設定されると、ouchi への API 呼び出しは
+    // ソケット優先（無ければ TCP フォールバック）になり、
+    // 受け口はソケットだけで待ち受ける（8091 の公開が不要に
+    // なる）。POCHI_WEB_PORT を明示した場合だけ TCP でも
+    // 待ち受ける。
+    socketDir: env.OUCHI_SOCKET_DIR || null,
+    ouchiSocketPath:
+      env.OUCHI_SOCKET_PATH ||
+      (env.OUCHI_SOCKET_DIR ? joinPath(env.OUCHI_SOCKET_DIR, "ouchi.sock") : null),
+    pochiSocketPath:
+      env.POCHI_SOCKET_PATH ||
+      (env.OUCHI_SOCKET_DIR ? joinPath(env.OUCHI_SOCKET_DIR, "pochi.sock") : null),
+    webPortExplicit: env.POCHI_WEB_PORT !== undefined,
   };
 }
 
@@ -140,7 +188,11 @@ async function runPool(items, size, worker) {
 }
 
 export function createPochi(config, deps = {}) {
-  const client = deps.client ?? new OuchiClient(config.ouchiUrl);
+  const client =
+    deps.client ??
+    new OuchiClient(config.ouchiUrl, {
+      socketPath: config.ouchiSocketPath ?? null,
+    });
   const ping = deps.ping ?? runPing;
   const keypair = deps.keypair ?? null; // {keyPath, publicKey, fingerprint} | null
   const sshCollect =
@@ -149,9 +201,9 @@ export function createPochi(config, deps = {}) {
       ? (ip, osIcons, enabled, sshPort, sshUser, jumpRoute, sshTimeoutMs) =>
           collectViaSsh(ip, {
             keyPath: keypair.keyPath,
-            // 接続ユーザーは毎周期読み直した設定の値を使う
-            // （collectInfo が settings.sshUser を渡す）。鍵ペアは
-            // ユーザー名が変わっても pochi のものをそのまま使う。
+            // 接続ユーザーはプロジェクト単位の ssh.user を使う
+            // （collectInfo が解決して渡す）。鍵ペアはユーザー名が
+            // 変わっても pochi のものをそのまま使う。
             user: sshUser ?? config.sshUser,
             port: sshPort,
             // 踏み台経路（targets の info.jumpRoute）。あれば
@@ -183,42 +235,181 @@ export function createPochi(config, deps = {}) {
           })
       : null);
   const loadIcons = deps.loadOsIcons ?? (() => loadOsIcons(config.dataDir));
-  // 送信項目の設定。既定値のしきい値と SSH ユーザー名は環境変数
-  // 由来（readConfig で config.thresholds / config.tempThresholds /
-  // config.sshUser に入っている）。
-  const settingsDefaults = defaultSettings({
-    percent: config.thresholds,
-    temp: config.tempThresholds,
-    sshUser: config.sshUser,
-    networkDiscovery: config.networkDiscovery,
-  });
-  const loadSettingsDep =
-    deps.loadSettings ?? (() => loadSettings(config.dataDir, settingsDefaults));
-  const saveSettingsDep =
-    deps.saveSettings ?? ((settings) => saveSettings(config.dataDir, settings));
-  let currentSettings = settingsDefaults;
-  let settingsBroken = false;
-  let lastCycleAt = null; // 最後に収集サイクルが回った時刻（ms）
-  let lastTargetCount = null; // 直近の targets の情報取得件数
+  // 探索APIへのかけら報告の保持係。インターフェース（巡回、
+  // 5分周期）とサービス（収集、60秒周期）の直近を保持し、
+  // プロジェクトごとに合わせて全量置換で報告する。
+  const tipsReporter =
+    deps.tipsReporter ?? new TipsReporter({ client, logError });
+  const fragmentReporter =
+    deps.fragmentReporter ??
+    new DiscoveryFragmentReporter({
+      client,
+      log,
+      logError,
+      // サービスかけらの保持期限は収集周期の3倍。
+      serviceExpiryMs: Math.max(180, (config.intervalSeconds ?? 60) * 3) * 1000,
+    });
+  // SSH ユーザー名の初期値（環境変数 POCHI_SSH_USER 由来）。
+  // プロジェクト単位 ssh.user のスキーマ default と、未設定・
+  // 不正値・プロジェクトが読めない周期のフォールバックに使う。
+  const sshUserDefault = sanitizeSshUser(config.sshUser) ?? "ouchi";
+  // 警報しきい値の種（環境変数 POCHI_WARN_* / POCHI_ERR_* 由来）。
+  // デバイスのプラグイン層にキーが無い場合だけ書き込み、解決の
+  // フォールバックにも使う。不正な組み合わせは properties.js 側で
+  // スキーマ default（85 / 95）に倒れる。
+  const envThresholdSeeds = {};
+  for (const item of COLLECTION_ITEMS) {
+    if (!item.threshold) continue;
+    envThresholdSeeds[item.name] =
+      item.threshold === "temp" ? config.tempThresholds : config.thresholds;
+  }
+  // 旧 settings.yaml の移行状態。undefined = 未読み込み、
+  // null = ファイル無し（または移行済み）、オブジェクト =
+  // 移行待ちの明示値。移行が済むまでは旧値をフォールバックに
+  // 使い、静かに既定へ戻さない。
+  const loadLegacyDep =
+    deps.loadLegacySettings ?? (() => loadLegacySettings(config.dataDir));
+  const archiveLegacyDep =
+    deps.archiveLegacySettings ??
+    (() => archiveLegacySettings(config.dataDir));
+  let legacySettings;
+  let legacyMigrationWarned = false;
+
+  async function ensureLegacyLoaded() {
+    if (legacySettings === undefined) {
+      try {
+        legacySettings = await loadLegacyDep();
+      } catch {
+        legacySettings = null;
+      }
+      if (legacySettings) {
+        log(
+          "旧 settings.yaml が残っています。プラグインプロパティへ移行します" +
+            "（移行が済むまでは旧値をそのまま使います）",
+        );
+      }
+    }
+    return legacySettings;
+  }
+
+  /** SSH ユーザー名のフォールバック（移行待ちの旧値があればそれ、無ければ初期値）。 */
+  function sshUserFallback() {
+    return legacySettings?.sshUser ?? sshUserDefault;
+  }
+
+  /** しきい値の種（移行待ちの旧値があれば項目ごとにそれを優先）。 */
+  function thresholdSeeds() {
+    if (!legacySettings) return envThresholdSeeds;
+    return { ...envThresholdSeeds, ...legacySettings.thresholds };
+  }
 
   /**
-   * 設定を読み直して現在値にする（起動時と毎周期）。パース失敗時は
-   * 既定値に倒れ、警告は状態が変わったときだけ出す（os-icons と同じ）。
+   * 旧 settings.yaml の明示値をプラグイン層へ移行する。
+   * - sshUser と項目 off（display hidden）: 全プロジェクトへ。
+   *   指示層・プラグイン層のどちらかに既に値があるキーは
+   *   触らない（利用者の設定を上書きしない）。
+   * - しきい値: 全デバイスへ種として（キーが無い場合だけ）。
+   * 全て書けたらファイルを settings.yaml.migrated へ退避する。
+   * 失敗した周期はファイルを残し、次周期に再試行する（旧値は
+   * フォールバックとして効き続ける）。networkDiscovery の
+   * 全体オフは移行先が無いので、完了ログで知らせる。
    */
-  async function refreshSettings() {
-    const { settings, error } = await loadSettingsDep();
-    currentSettings = settings;
-    if (error && !settingsBroken) {
-      settingsBroken = true;
-      logError(`settings.yaml を解釈できません。既定の設定で動作します: ${error.message}`);
-    } else if (!error) {
-      settingsBroken = false;
+  async function migrateLegacySettings() {
+    const legacy = await ensureLegacyLoaded();
+    if (!legacy) return;
+    try {
+      if (
+        typeof client.fetchProjects !== "function" ||
+        typeof client.fetchDevices !== "function" ||
+        typeof client.setPluginPropertyFor !== "function"
+      ) {
+        throw new Error("移行に必要な API がクライアントにありません");
+      }
+      const writes = [];
+      const queueWrite = (entity, entityType, key, value) => {
+        const pluginLayer = entity?.pluginProperties ?? {};
+        const instructionLayer = entity?.instructionProperties ?? {};
+        if (pluginLayer[key] !== undefined) return;
+        if (instructionLayer[key] !== undefined) return;
+        writes.push({ entityType, entityId: entity.id, key, value });
+      };
+      const projects = await client.fetchProjects();
+      for (const project of projects) {
+        if (!project || !Number.isInteger(project.id)) continue;
+        if (legacy.sshUser) {
+          queueWrite(project, "projects", SSH_USER_REGISTRY_KEY, legacy.sshUser);
+        }
+        for (const itemName of legacy.disabledItems) {
+          queueWrite(
+            project,
+            "projects",
+            displayRegistryKey(itemName),
+            "hidden",
+          );
+        }
+      }
+      // しきい値は旧ファイルに明示された項目だけを移す
+      // （書かれていない項目の種は通常の収集時の種書き込みに任せる）
+      const legacyThresholdKeys = new Set(
+        Object.keys(legacy.thresholds).flatMap((itemName) => [
+          thresholdRegistryKey(itemName, "warning"),
+          thresholdRegistryKey(itemName, "err"),
+        ]),
+      );
+      const devices = await client.fetchDevices();
+      for (const device of devices) {
+        if (!device || !Number.isInteger(device.id)) continue;
+        for (const entry of thresholdSeedDiff(device, legacy.thresholds)) {
+          if (!legacyThresholdKeys.has(entry.key)) continue;
+          // thresholdSeedDiff はプラグイン層に無いキーだけを返す。
+          // 指示層に値があるキーは種を書かない（利用者の編集が正）。
+          if (device.instructionProperties?.[entry.key] !== undefined) continue;
+          writes.push({
+            entityType: "devices",
+            entityId: device.id,
+            key: entry.key,
+            value: entry.value,
+          });
+        }
+      }
+      for (const write of writes) {
+        const response = await client.setPluginPropertyFor(
+          write.entityType,
+          write.entityId,
+          write.key,
+          write.value,
+        );
+        if (response && !response.ok) {
+          throw new Error(
+            `${write.entityType}/${write.entityId} ${write.key} の書き込みに失敗しました: HTTP ${response.status}`,
+          );
+        }
+      }
+      const archived = await archiveLegacyDep();
+      legacySettings = null;
+      legacyMigrationWarned = false;
+      log(
+        `旧 settings.yaml をプラグインプロパティへ移行しました` +
+          `（書き込み ${writes.length} 件、ファイルは ${archived} へ退避）`,
+      );
+      if (legacy.networkDiscovery === false) {
+        logError(
+          "旧 settings.yaml の networkDiscovery: off（全体マスタースイッチ）は廃止されました。" +
+            "巡回を止める場合は、ネットワークごとの pochi.discovery をオフにしてください",
+        );
+      }
+    } catch (error) {
+      if (!legacyMigrationWarned) {
+        legacyMigrationWarned = true;
+        logError(
+          `旧 settings.yaml の移行に失敗しました。旧値で動作を続け、次周期に再試行します: ${error instanceof Error ? error.message : error}`,
+        );
+      }
     }
-    return currentSettings;
   }
   /**
    * 公開鍵レポートに載せる監視開始手順（Markdown）。
-   * ユーザー名は設定値 sshUser を反映する（検証済みの
+   * ユーザー名は解決済みの sshUser を反映する（検証済みの
    * /^[a-z][a-z0-9_-]{0,31}$/ 形式なのでコマンドへそのまま埋め込める）。
    * 公開鍵そのものはここには入れない（単体ブロックでコピーしてもらう）。
    */
@@ -269,9 +460,9 @@ export function createPochi(config, deps = {}) {
   }
   /**
    * アクション「デバイス監視用のSSH公開鍵を入手」の実行。
-   * 設定の SSH ユーザー名（key-value）、公開鍵（text ブロック
-   * 単体、鍵だけコピー用）、監視開始手順（text ブロック）を
-   * レポートとして投函する。
+   * 対象プロジェクトの SSH ユーザー名（key-value）、公開鍵
+   * （text ブロック単体、鍵だけコピー用）、監視開始手順
+   * （text ブロック）をレポートとして投函する。
    * 秘密鍵には触らない（keypair.publicKey は .pub の中身）。
    * 失敗は例外として slot へ伝え、notify にしてもらう。
    */
@@ -282,7 +473,17 @@ export function createPochi(config, deps = {}) {
     if (!Number.isInteger(event.projectId) || event.projectId <= 0) {
       throw new Error("プロジェクトが特定できません");
     }
-    const settings = await refreshSettings();
+    await ensureLegacyLoaded();
+    let projectEntity = null;
+    if (typeof client.fetchProject === "function") {
+      try {
+        projectEntity = await client.fetchProject(event.projectId);
+      } catch {
+        // 読めなければ初期値（移行待ちの旧値があればそれ）で出す。
+        projectEntity = null;
+      }
+    }
+    const sshUser = resolveSshUser(projectEntity, sshUserFallback());
     const requestId = typeof event.requestId === "string" && event.requestId ? event.requestId : randomUUID();
     await client.postReport({
       id: `send-public-key-${requestId}`,
@@ -292,13 +493,17 @@ export function createPochi(config, deps = {}) {
       blocks: [
         {
           type: "key-value",
-          items: [{ key: "SSHユーザー名", value: settings.sshUser }],
+          items: [{ key: "SSHユーザー名", value: sshUser }],
         },
         { type: "text", text: keypair.publicKey },
-        { type: "text", text: buildSetupGuide(settings.sshUser) },
+        { type: "text", text: buildSetupGuide(sshUser) },
       ],
     });
     log("SSH公開鍵をレポートとして送信しました");
+  }
+  /** アクションイベントの振り分け。公開鍵入手だけを受ける。 */
+  async function handlePluginAction(event) {
+    await sendPublicKeyReport(event);
   }
   // メールスロット（プラグイン基盤の受け口）。connect で apiBaseUrl を
   // 受けたら、以後の API 呼び出しはそちらを使う（OUCHI_URL より優先）。
@@ -306,7 +511,13 @@ export function createPochi(config, deps = {}) {
     deps.slot ??
     new MailSlot({
       ticksPerCycle: Math.max(1, Math.round(config.intervalSeconds / TICK_SECONDS)),
-      settingsPort: config.slotSettingsPort ?? 8091,
+      // ソケットだけで待ち受ける構成ではコールバックポートを
+      // 名乗らない（ouchi の中継がソケット越しに取る）。
+      callbackPort:
+        config.pochiSocketPath && !config.webPortExplicit
+          ? null
+          : (config.callbackPort ?? 8091),
+      sshUserDefault,
       onConnect: (apiBaseUrl) => {
         if (typeof client.setBaseUrl === "function") {
           client.setBaseUrl(apiBaseUrl);
@@ -318,7 +529,13 @@ export function createPochi(config, deps = {}) {
           client.setPluginId(pluginId);
         }
       },
-      onAction: sendPublicKeyReport,
+      onAction: handlePluginAction,
+      onInitialSetup: (event) =>
+        handleInitialSetup(event, { client }).then((result) => {
+          if (result) {
+            log("初期セットアップが完了しました");
+          }
+        }),
       log,
       logError,
     });
@@ -329,10 +546,11 @@ export function createPochi(config, deps = {}) {
   // -> properties）。レジストリ取得に失敗した周期は、status 報告
   // に前回の宣言を維持するために使う。
   const lastFileDeclarations = new Map();
-  // 直近に成功したプロジェクト表示設定の読み取りによる、送信を
-  // 抑制するスペック項目（deviceId -> 項目名の Set）。読み取りに
-  // 失敗した周期はこれを使い、無ければ全て送る（fail-open）。
-  const lastHiddenSpecByDevice = new Map();
+  // 直近に成功したプロジェクト設定の読み取りによる、収集を抑制
+  // する項目と SSH ユーザー名（deviceId -> {hidden, sshUser}）。
+  // 読み取りに失敗した周期はこれを使い、無ければ全て送って
+  // ユーザー名は初期値に倒す（fail-open）。
+  const lastProjectSettingsByDevice = new Map();
   // 今周期、情報取得に成功した deviceId -> 方式名。到達確認で使う。
   let aliveByInfo = new Map();
   let pingUnavailableWarned = false;
@@ -480,14 +698,15 @@ export function createPochi(config, deps = {}) {
   }
 
   /**
-   * 警報しきい値の種（settings.yaml の現行値）をデバイスの
-   * プラグイン層へ書き込む。値が変わったキーだけを書き、指示層
-   * （利用者の編集）には触らない。書き込みの失敗はログに残す
-   * だけで、収集・報告は止めない（次周期に再試行される）。
+   * 警報しきい値の種（環境変数由来、移行待ちの間は旧
+   * settings.yaml の値）をデバイスのプラグイン層へ書き込む。
+   * キーがまだ無い場合だけ書き、既にある値と指示層（利用者の
+   * 編集）には触らない。書き込みの失敗はログに残すだけで、
+   * 収集・報告は止めない（次周期に再試行される）。
    */
-  async function seedThresholds(target, entity, settings) {
+  async function seedThresholds(target, entity) {
     if (!entity || typeof client.setPluginProperty !== "function") return;
-    for (const entry of thresholdSeedDiff(entity, settings.thresholds)) {
+    for (const entry of thresholdSeedDiff(entity, thresholdSeeds())) {
       try {
         const response = await client.setPluginProperty(
           target.deviceId,
@@ -508,23 +727,28 @@ export function createPochi(config, deps = {}) {
   }
 
   /**
-   * プロジェクト指示層の表示3値（pochi.display.*）から、送信を
-   * 抑制するスペック項目名の集合を返す。デバイス→プロジェクトの
-   * 対応はデバイスエンティティの projectId で引く（targets は
-   * projectId を運ばない）。同じ周期に同じプロジェクトのデバイス
-   * が複数あっても、取得は周期内キャッシュ（projectCache:
-   * projectId -> Promise<Set|null>）で1回にまとめる。デバイスは
-   * 1つのプロジェクトにだけ属するので、収集はデバイス単位のまま
-   * プロジェクトごとに分かれる。
+   * プロジェクト単位の設定（表示3値 pochi.display.* と SSH
+   * ユーザー名 pochi.ssh.user）を解決する。戻り値は
+   * {hidden: 収集を抑制する項目名の Set, sshUser: 文字列}。
+   * デバイス→プロジェクトの対応はデバイスエンティティの
+   * projectId で引く（targets は projectId を運ばない）。同じ
+   * 周期に同じプロジェクトのデバイスが複数あっても、取得は
+   * 周期内キャッシュ（projectCache: projectId ->
+   * Promise<projectEntity|null>）で1回にまとめる。
    * 読み取りに失敗した周期（デバイス取得失敗で projectId が
    * 分からない場合を含む）は、直前に読めた設定があればそれを
-   * 使い、無ければ空集合（全て送る、fail-open）。報告自体は
-   * 止めない。プロジェクト取得を持たないクライアント（テスト用
-   * の差し替え等）では指定なし（空集合）として扱う。
+   * 使い、無ければ全て送ってユーザー名は初期値（fail-open）。
+   * 旧 settings.yaml の移行待ちの間は、旧値（項目 off と
+   * sshUser）をフォールバックとして重ねる。報告自体は止めない。
+   * プロジェクト取得を持たないクライアント（テスト用の差し替え
+   * 等）では指定なしとして扱う。
    */
-  async function fetchHiddenSpecItems(target, entity, projectCache) {
+  async function fetchProjectSettings(target, entity, projectCache) {
     const fallback = () =>
-      lastHiddenSpecByDevice.get(target.deviceId) ?? new Set();
+      lastProjectSettingsByDevice.get(target.deviceId) ?? {
+        hidden: new Set(legacySettings?.disabledItems ?? []),
+        sshUser: sshUserFallback(),
+      };
     const projectId = entity?.projectId;
     if (
       typeof client.fetchProject !== "function" ||
@@ -537,20 +761,30 @@ export function createPochi(config, deps = {}) {
     if (!pending) {
       pending = (async () => {
         try {
-          return hiddenSpecItemNames(await client.fetchProject(projectId));
+          return await client.fetchProject(projectId);
         } catch (error) {
           logError(
-            `プロジェクト表示設定の取得に失敗しました (project ${projectId}): ${error instanceof Error ? error.message : error}`,
+            `プロジェクト設定の取得に失敗しました (project ${projectId}): ${error instanceof Error ? error.message : error}`,
           );
           return null;
         }
       })();
       projectCache.set(projectId, pending);
     }
-    const hidden = await pending;
-    if (hidden === null) return fallback();
-    lastHiddenSpecByDevice.set(target.deviceId, hidden);
-    return hidden;
+    const projectEntity = await pending;
+    if (projectEntity === null) return fallback();
+    const hidden = hiddenItemNames(projectEntity);
+    // 移行待ちの旧項目 off は、移行が済むまで抑制として重ねる
+    // （プラグイン層へ書かれた後は hiddenItemNames が拾う）。
+    for (const itemName of legacySettings?.disabledItems ?? []) {
+      hidden.add(itemName);
+    }
+    const resolved = {
+      hidden,
+      sshUser: resolveSshUser(projectEntity, sshUserFallback()),
+    };
+    lastProjectSettingsByDevice.set(target.deviceId, resolved);
+    return resolved;
   }
 
   /**
@@ -562,7 +796,7 @@ export function createPochi(config, deps = {}) {
    * 換えで前回までのファイル表示が消える（許可リストのその
    * デバイス分も空になる）。
    */
-  function prepareFileDeclarations(target, settings, registryFiles, sshTimeoutMs) {
+  function prepareFileDeclarations(target, sshUser, registryFiles, sshTimeoutMs) {
     const { properties, entries } = buildFileDeclarations(
       registryFiles,
       target.deviceId,
@@ -573,7 +807,7 @@ export function createPochi(config, deps = {}) {
         ...entry,
         ip: target.ip,
         sshPort: target.sshPort ?? null,
-        sshUser: settings.sshUser,
+        sshUser,
         // 宣言時点の踏み台経路を保持し、コールバック取得でも
         // 情報収集と同じ経路を通す。
         jumpRoute: target.jumpRoute ?? null,
@@ -635,42 +869,39 @@ export function createPochi(config, deps = {}) {
     return { status: 200, content: truncateUtf8(found.content ?? "", FILE_MAX_BYTES) };
   }
 
-  async function collectInfo(target, osIcons, settings, projectCache) {
-    // 設定で無効な項目は取得自体を省く（SSH はセクション単位で
-    // 組み立てる）。
-    const enabled = enabledItemNames(settings);
+  async function collectInfo(target, osIcons, projectCache) {
     // レジストリ（ファイル指定としきい値）は毎周期読み直す
     // （変更は次の周期から自然に効く）。取得に失敗した周期は
     // null になり、ファイル宣言は前回分を維持する。しきい値の
     // 種書き込みは SSH の成否と無関係に行う。
     const registry = await fetchRegistry(target);
-    if (registry) await seedThresholds(target, registry.entity, settings);
+    if (registry) await seedThresholds(target, registry.entity);
     // SSH タイムアウトはデバイス単位の ssh.timeout（指示層）。
     // レジストリ取得に失敗した周期・未設定・不正値は既定20秒。
     const sshTimeoutMs = resolveSshTimeoutMs(registry?.entity);
-    // スペック項目の表示3値が hidden のものは送信しない。項目
-    // オフと同じく収集自体も省く（有効集合から外すと SSH
-    // セクションが組み立てられず、結果にも入らない）。スペック
-    // のセクションはステータス項目と共有していないので、収集を
-    // 省いてもステータス側に影響しない。ステータス項目は値に
-    // よらず全て送る（ouchi 側が出し分ける）。
-    const hiddenSpec = await fetchHiddenSpecItems(
+    // プロジェクト単位の設定: 表示3値が hidden（なし）の項目は
+    // ステータス／スペックを問わず収集自体を省く（有効集合から
+    // 外すと SSH セクションが組み立てられず、結果・警報・
+    // description にも入らない）。SSH ユーザー名もここで解決する。
+    const projectSettings = await fetchProjectSettings(
       target,
       registry?.entity,
       projectCache,
     );
-    const effectiveEnabled =
-      hiddenSpec.size === 0
-        ? enabled
-        : new Set([...enabled].filter((name) => !hiddenSpec.has(name)));
+    const sshUser = projectSettings.sshUser;
+    const enabled = new Set(
+      COLLECTION_ITEMS.map((item) => item.name).filter(
+        (name) => !projectSettings.hidden.has(name),
+      ),
+    );
     if (sshCollect) {
       try {
-        const { properties, percents } = await sshCollect(
+        const { properties, percents, tcpPorts } = await sshCollect(
           target.ip,
           osIcons,
-          effectiveEnabled,
+          enabled,
           target.sshPort,
-          settings.sshUser,
+          sshUser,
           target.jumpRoute ?? null,
           sshTimeoutMs,
         );
@@ -678,16 +909,16 @@ export function createPochi(config, deps = {}) {
         // properties の送り先はキーで固定（稼働系は status、
         // 素性は spec）。到達確認の active 判定は情報取得の成否に
         // 紐づけ、属性の成否は影響させない。
-        const { statusProperties, specProperties } = splitProperties(properties, settings);
-        // 警報計算は項目が有効かどうかだけで決まる（ユーザー決定）。
-        // percents には有効な項目の値だけが入っている。しきい値は
-        // デバイスごとの threshold.*（指示層＞プラグイン層の種＞
-        // settings.yaml の値）で解決する。深刻度は status 本体では
+        const { statusProperties, specProperties } = splitProperties(properties);
+        // 警報計算は収集した項目だけで決まる（hidden の項目は
+        // percents に入らない）。しきい値はデバイスごとの
+        // threshold.*（指示層＞プラグイン層の種＞種の値）で解決
+        // する。深刻度は status 本体では
         // なく、該当キーの property に付けた alarm {level, message}
         // が担う（ouchi 側の再設計）。
         const thresholds = resolveThresholds(
           registry?.entity,
-          settings.thresholds,
+          thresholdSeeds(),
         );
         const itemThresholds = {
           cpu: thresholds.CPU,
@@ -713,7 +944,7 @@ export function createPochi(config, deps = {}) {
         if (registry !== null) {
           const fileProperties = prepareFileDeclarations(
             target,
-            settings,
+            sshUser,
             registry,
             sshTimeoutMs,
           );
@@ -725,6 +956,19 @@ export function createPochi(config, deps = {}) {
         }
         await reportDevice(target, report);
         await reportSpec(target, specProperties);
+        // TCP Listen ポートはサービスのかけらとして保持する
+        // （探索APIへは周期の終わりにまとめて報告する）。
+        // tcpPorts が null は項目 hidden で収集を省いた場合で、
+        // そのデバイス分を消す。undefined（材料不明）は直近を
+        // 保持し、期限切れで落とす。
+        tipsReporter.clear(registry?.entity?.projectId, target.deviceId);
+        fragmentReporter.updateServices({
+          deviceId: target.deviceId,
+          projectId: registry?.entity?.projectId,
+          ip: target.ip,
+          ports: tcpPorts,
+          jumpRoute: target.jumpRoute ?? null,
+        });
         return;
       } catch (error) {
         // SSH で情報を入手できない: status は送らない。死活確認は
@@ -744,8 +988,21 @@ export function createPochi(config, deps = {}) {
             ? ", 踏み台経由"
             : "";
         logError(
-          `情報取得に失敗しました: ${oneLine(target.deviceName)} (id=${target.deviceId}, ${settings.sshUser}@${target.ip}${port}${viaJump}) 段階=${stage} 詳細=${detail}`,
+          `情報取得に失敗しました: ${oneLine(target.deviceName)} (id=${target.deviceId}, ${sshUser}@${target.ip}${port}${viaJump}) 段階=${stage} 詳細=${detail}`,
         );
+        // 認証失敗だけ Tips を出す（到達不可・タイムアウトと区別）。
+        if (stage === "認証" && keypair?.publicKey) {
+          tipsReporter.set(
+            registry?.entity?.projectId,
+            buildSshKeyTip({
+              deviceId: target.deviceId,
+              sshUser,
+              publicKey: keypair.publicKey,
+            }),
+          );
+        } else {
+          tipsReporter.clear(registry?.entity?.projectId, target.deviceId);
+        }
       }
     }
   }
@@ -759,14 +1016,16 @@ export function createPochi(config, deps = {}) {
     (config.discoveryIntervalSeconds ?? DISCOVERY_INTERVAL_SECONDS) * 1000;
 
   /**
-   * 巡回が期日なら始める（待たない）。設定でオフの間は回さず、
-   * オンに戻した次の周期で即座に回る（lastDiscoveryAt を
-   * 進めないため）。失敗は runDiscovery 側でログに残り、
-   * 監視本体には影響しない。戻り値は開始した巡回の Promise
-   * （テストと検証用。開始しなければ null）。
+   * 巡回が期日なら始める（待たない）。有効化はネットワーク単位の
+   * pochi.discovery のみで、全体スイッチは無い。ただし旧
+   * settings.yaml の移行待ちで全体オフが書かれている間だけは
+   * 回さない（移行完了のログで知らせてから通常に戻る）。
+   * 失敗は runDiscovery 側でログに残り、監視本体には影響しない。
+   * 戻り値は開始した巡回の Promise（テストと検証用。開始しな
+   * ければ null）。
    */
-  function maybeRunDiscovery(settings) {
-    if (settings.networkDiscovery === false) return null;
+  function maybeRunDiscovery() {
+    if (legacySettings?.networkDiscovery === false) return null;
     if (discoveryPromise) return discoveryPromise;
     if (lastDiscoveryAt !== null && Date.now() - lastDiscoveryAt < discoveryIntervalMs) {
       return null;
@@ -780,7 +1039,13 @@ export function createPochi(config, deps = {}) {
     // pluginId 未判明の間は runDiscovery 側でスキップされる。
     // その場合は期日を進めず、判明した次の周期ですぐ巡回する。
     if (client.pluginId) lastDiscoveryAt = Date.now();
-    discoveryPromise = runDiscovery({ client, ping, log, logError })
+    discoveryPromise = runDiscovery({
+      client,
+      ping,
+      log,
+      logError,
+      fragments: fragmentReporter,
+    })
       .catch((error) =>
         logError(
           `ネットワーク巡回で例外: ${error instanceof Error ? error.message : error}`,
@@ -790,6 +1055,67 @@ export function createPochi(config, deps = {}) {
         discoveryPromise = null;
       });
     return discoveryPromise;
+  }
+
+  /**
+   * 監視OFFデバイスへ、監視を有効にする手順と公開鍵・実行
+   * コマンドのPREを埋めたTipsを報告する。監視OFFはtargetsに
+   * 載らないので、台帳のデバイス一覧で毎周期照合する。監視ONへ
+   * 戻ったデバイスの monitoring-off だけ消し、同周期に認証失敗で
+   * 立った ssh-key は残す。取得に失敗した周期は直近の報告を
+   * 保持する（ttlで自然に消える）。公開鍵が無い・一覧取得を
+   * 持たないクライアントでは何もしない。
+   */
+  async function reconcileMonitoringOffTips() {
+    if (!keypair?.publicKey) return;
+    if (typeof client.fetchDevices !== "function") return;
+    let devices;
+    try {
+      devices = await client.fetchDevices();
+    } catch (error) {
+      logError(
+        `監視OFFデバイスの照合に失敗しました: ${error instanceof Error ? error.message : error}`,
+      );
+      return;
+    }
+    if (!Array.isArray(devices)) return;
+    let projectsById = new Map();
+    if (typeof client.fetchProjects === "function") {
+      try {
+        const projects = await client.fetchProjects();
+        if (Array.isArray(projects)) {
+          projectsById = new Map(
+            projects
+              .filter((project) => Number.isInteger(project?.id))
+              .map((project) => [project.id, project]),
+          );
+        }
+      } catch {
+        // 読めなければSSHユーザー名は初期値で出す。
+        projectsById = new Map();
+      }
+    }
+    for (const device of devices) {
+      if (!Number.isInteger(device?.id)) continue;
+      if (!Number.isInteger(device.projectId) || device.projectId <= 0) {
+        continue;
+      }
+      if (device.monitorEnabled === false) {
+        tipsReporter.set(
+          device.projectId,
+          buildMonitoringOffTip({
+            deviceId: device.id,
+            sshUser: resolveSshUser(
+              projectsById.get(device.projectId) ?? null,
+              sshUserFallback(),
+            ),
+            publicKey: keypair.publicKey,
+          }),
+        );
+      } else {
+        tipsReporter.clearIfId(device.projectId, device.id, "monitoring-off");
+      }
+    }
   }
 
   async function runCycle() {
@@ -827,14 +1153,12 @@ export function createPochi(config, deps = {}) {
     log(
       `対象: 到達確認 ${activeTargets.length} 件 / 情報取得 ${targets.info.length} 件`,
     );
-    lastCycleAt = Date.now();
-    lastTargetCount = targets.info.length;
-    // 送信項目の設定も毎周期読み直す（設定画面での保存が次周期から
-    // 反映される）。解釈できないときは既定の設定で動く。
-    const settings = await refreshSettings();
+    // 旧 settings.yaml が残っていれば、収集の前にプラグイン層へ
+    // 移行する（済むまでは旧値がフォールバックとして効く）。
+    await migrateLegacySettings();
     // ネットワーク巡回は監視と並行に走らせる（期日でなければ
-    // 何もしない）。設定のオン/オフはこの周期の読み直しで効く。
-    void maybeRunDiscovery(settings);
+    // 何もしない）。
+    void maybeRunDiscovery();
     // OS→アイコン対応表は毎周期読み直す（編集が再起動なしで反映される）。
     // 解釈できないときは既定表で動き、警告は状態が変わったときだけ出す。
     const { table: osIcons, error: osIconsError } = await loadIcons();
@@ -848,12 +1172,22 @@ export function createPochi(config, deps = {}) {
     }
     // 情報取得を先に行い、成功したデバイスは到達確認で ping を省く。
     aliveByInfo = new Map();
-    // プロジェクト表示設定の取得は周期内でプロジェクトごとに
+    // プロジェクト設定の取得は周期内でプロジェクトごとに
     // 1回にまとめる（同じプロジェクトのデバイスで共有する）。
     const projectCache = new Map();
     await runPool(targets.info, config.concurrency, (target) =>
-      collectInfo(target, osIcons, settings, projectCache).catch((error) => logError(`情報取得で例外: ${error}`)),
+      collectInfo(target, osIcons, projectCache).catch((error) => logError(`情報取得で例外: ${error}`)),
     );
+    // サービスかけらを直近のインターフェースかけらと合わせて
+    // プロジェクトごとに報告する。情報取得対象から外れた
+    // デバイス分は落とす。失敗は保持係側でログに残り、例外は
+    // 外へ出ない。
+    fragmentReporter.retainServiceDevices(
+      new Set(targets.info.map((target) => target.deviceId)),
+    );
+    await fragmentReporter.flush();
+    await reconcileMonitoringOffTips();
+    await tipsReporter.flush();
     await runPool(activeTargets, config.concurrency, (target) =>
       checkActive(target).catch((error) => logError(`到達確認で例外: ${error}`)),
     );
@@ -862,45 +1196,13 @@ export function createPochi(config, deps = {}) {
   return {
     runCycle,
     /** ネットワーク巡回が期日なら始める（検証用に Promise を返す）。 */
-    runDiscoveryIfDue: () => maybeRunDiscovery(currentSettings),
+    runDiscoveryIfDue: () => maybeRunDiscovery(),
     /** スロットのイベント処理（web.js の POST /events から呼ばれる）。 */
     handleSlotEvent: (event) => slot.handleEvent(event),
     /** コールバック（GET /file/... ・ /log/...）への応答（web.js から呼ばれる）。{status, content?} を返す。 */
     serveFileCallback,
-    /** 設定を読み直して現在値にする（起動時に案内ページの初期値へ反映するため）。 */
-    refreshSettings,
-    /** 現在有効な設定（設定タブの初期値用）。 */
-    getSettings: () => currentSettings,
-    /** 既定の設定（設定タブの「デフォルトに戻す」用）。 */
-    getDefaultSettings: () => settingsDefaults,
-    /** 設定タブの項目定義（表示順・グループ）。 */
-    getSettingItems: () => SETTING_ITEMS,
-    /**
-     * 設定の保存（web.js の POST /settings から呼ばれる）。
-     * 検証して不正なら例外（400 で返る）、正しければファイルへ
-     * 書き出して現在値にする。反映は次の収集サイクルから。
-     */
-    saveSettings: async (input) => {
-      const normalized = validateSettingsInput(input, settingsDefaults);
-      // しきい値は設定画面では編集しない（種の元として保持する
-      // だけ）ので、保存で現在値を巻き戻さないよう、ファイルの
-      // 最新値を読み直して引き継ぐ。
-      const latest = await refreshSettings();
-      normalized.thresholds = latest.thresholds;
-      await saveSettingsDep(normalized);
-      currentSettings = normalized;
-      log("設定を保存しました（次の収集サイクルから反映されます）");
-      return normalized;
-    },
-    /** 案内ページ「いまの状態」用の現在値。 */
-    getState: () => ({
-      tickReceivedAt: slot.lastTickAt ?? null,
-      intervalSeconds: config.intervalSeconds,
-      ticksPerCycle:
-        slot.ticksPerCycle ?? Math.max(1, Math.round(config.intervalSeconds / TICK_SECONDS)),
-      targetCount: lastTargetCount,
-      lastCycleAt,
-    }),
+    /** 旧 settings.yaml の移行を試みる（検証用。通常は周期の冒頭で走る）。 */
+    migrateLegacySettings,
   };
 }
 
@@ -916,7 +1218,11 @@ async function main() {
   log(`OS→アイコン対応表: ${osIconsPath}（無ければ既定表で生成、編集可）`);
   const pochi = createPochi(config, { keypair });
   log(
-    `起動しました (ouchi=${config.ouchiUrl}, 周期=${config.intervalSeconds}秒)`,
+    `起動しました (ouchi=${
+      config.ouchiSocketPath
+        ? `unix://${config.ouchiSocketPath} (fallback ${config.ouchiUrl})`
+        : config.ouchiUrl
+    }, 周期=${config.intervalSeconds}秒)`,
   );
   // 駆動方式: 純粋な tick 駆動。収集サイクルはスロットの tick が
   // 起点になるときだけ回る。tick が届くまでは（未登録の間は）収集
@@ -941,25 +1247,38 @@ async function main() {
     }
   };
   const onCycleDue = () => void runGuarded();
-  // 案内ページの設定タブの初期値に、保存済みの設定を反映する。
-  await pochi.refreshSettings();
-  if (config.webPort > 0) {
-    const server = createWebServer({
-      publicKey: keypair?.publicKey ?? "",
-      fingerprint: keypair?.fingerprint ?? "",
-      slotHandler: (body) => pochi.handleSlotEvent(body),
-      fileCallbackHandler: (requestPath) => pochi.serveFileCallback(requestPath),
-      onCycleDue,
-      stateProvider: () => pochi.getState(),
-      settingsProvider: () => ({
-        items: pochi.getSettingItems(),
-        current: pochi.getSettings(),
-        defaults: pochi.getDefaultSettings(),
-      }),
-      saveSettingsHandler: (body) => pochi.saveSettings(body),
-    });
-    server.listen(config.webPort, () => log(`静的ページを :${config.webPort} で公開しました`));
-    server.on("error", (error) => logError(`静的ページの公開に失敗しました: ${error.message}`));
+  // 受け口は POST /events とファイルコールバックだけ
+  // （設定画面は廃止。設定は ouchi 側のプラグインプロパティ）。
+  // Unix ソケットが設定されていればソケットで待ち受ける。
+  // TCP は、ソケットが無い構成か POCHI_WEB_PORT を明示した
+  // 場合だけ開く（同梱 compose はソケットのみで、8091 の
+  // 公開は無い）。
+  const webHandlers = {
+    slotHandler: (body) => pochi.handleSlotEvent(body),
+    fileCallbackHandler: (requestPath) => pochi.serveFileCallback(requestPath),
+    onCycleDue,
+  };
+  if (config.pochiSocketPath) {
+    try {
+      prepareSocketPath(config.pochiSocketPath);
+      const socketServer = createWebServer(webHandlers);
+      socketServer.on("error", (error) =>
+        logError(`受け口ソケットの公開に失敗しました: ${error.message}`),
+      );
+      socketServer.listen(config.pochiSocketPath, () => {
+        restrictSocketPermissions(config.pochiSocketPath);
+        log(`受け口を unix://${config.pochiSocketPath} で公開しました`);
+      });
+    } catch (error) {
+      logError(
+        `受け口ソケットを用意できませんでした: ${error instanceof Error ? error.message : error}`,
+      );
+    }
+  }
+  if (config.webPort > 0 && (!config.pochiSocketPath || config.webPortExplicit)) {
+    const server = createWebServer(webHandlers);
+    server.listen(config.webPort, () => log(`受け口を :${config.webPort} で公開しました`));
+    server.on("error", (error) => logError(`受け口の公開に失敗しました: ${error.message}`));
   }
   log("tick の到着を待っています（tick が届くまで収集は始まりません）");
   const stop = () => process.exit(0);

@@ -93,7 +93,10 @@ export function configurePluginActions(input: {
 }) {
   const needsLoad =
     input.enabled && store.plugins === null && !store.loading;
-  setStore({ enabled: input.enabled, projectId: input.projectId });
+  setStore({
+    enabled: input.enabled,
+    projectId: input.projectId,
+  });
   if (needsLoad) {
     setStore({ loading: true });
     fetchPlugins()
@@ -147,7 +150,6 @@ export function PluginActionDialogHost() {
       onFire={async (params) => {
         await fire(pending.plugin, pending.action, params, pending.target);
       }}
-      pluginName={pending.plugin.name ?? pluginLabel(pending.plugin)}
     />
   );
 }
@@ -188,7 +190,7 @@ function ActionGroups({
       {groups.map(({ plugin, actions }) => (
         <div className="ouchi-plugin-action-group" key={plugin.id}>
           <div className="ouchi-plugin-action-heading">
-            {plugin.name ?? pluginLabel(plugin)}
+            {plugin.displayName ?? plugin.name ?? pluginLabel(plugin)}
           </div>
           {actions.map((action) => (
             <button
@@ -205,6 +207,35 @@ function ActionGroups({
           ))}
         </div>
       ))}
+    </>
+  );
+}
+
+/**
+ * Plugin action items for a host menu that already exists (the
+ * device hamburger menu, 2026-12-23): a プラグイン heading, then
+ * each plugin's name and its actions for the target kind.
+ * Renders nothing when no plugin declares such an action.
+ */
+export function PluginActionMenuItems({
+  target,
+  onPick,
+}: {
+  target: PluginActionTargetInput;
+  onPick: () => void;
+}) {
+  const plugins = useSyncExternalStore(
+    subscribe,
+    () => getStore().plugins,
+  );
+  const groups = groupsFor(plugins ?? [], target.type);
+  if (groups.length === 0) {
+    return null;
+  }
+  return (
+    <>
+      <div className="ouchi-plugin-action-section-heading">プラグイン</div>
+      <ActionGroups groups={groups} onPick={onPick} target={target} />
     </>
   );
 }

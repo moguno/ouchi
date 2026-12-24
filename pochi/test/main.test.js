@@ -56,6 +56,8 @@ function fakeClient({
   pluginPropertyError = null,
   projectEntity = null,
   projectError = null,
+  projectsList = null,
+  devicesList = null,
 } = {}) {
   const statusReports = [];
   const specReports = [];
@@ -132,6 +134,30 @@ function fakeClient({
       : {}),
     // プラグイン層への種書き込み。書いた値はエンティティ側にも
     // 反映し、次周期の差分判定が効くようにする。
+    // 旧 settings.yaml 移行用（渡したときだけ生やす）。
+    ...(projectsList !== null
+      ? {
+          async fetchProjects() {
+            return projectsList;
+          },
+        }
+      : {}),
+    ...(devicesList !== null
+      ? {
+          async fetchDevices() {
+            return devicesList;
+          },
+        }
+      : {}),
+    ...(projectsList !== null || devicesList !== null
+      ? {
+          async setPluginPropertyFor(entityType, entityId, key, value) {
+            if (pluginPropertyError) throw pluginPropertyError;
+            pluginPropertyWrites.push({ entityType, entityId, key, value });
+            return { ok: true, status: 200 };
+          },
+        }
+      : {}),
     async setPluginProperty(deviceId, key, value) {
       if (pluginPropertyError) throw pluginPropertyError;
       pluginPropertyWrites.push({ deviceId, key, value });
@@ -151,6 +177,7 @@ function makePochi(client, valuesSource) {
     ping: async () => ({ kind: "result", lossPercent: 0 }),
     keypair: null,
     sshCollect: fakeSshCollect(valuesSource),
+    loadLegacySettings: async () => null,
     loadOsIcons: async () => ({
       table: { debian: "iconify:simple-icons:debian" },
       source: "file",
@@ -317,12 +344,25 @@ test("createPochi: Temp / Fans は status に入り、温度しきい値で警�
   assert.equal(client.specReports.length, 0);
 });
 
-// ---- 設定（settings.yaml / 設定 GUI）の反映 ----
+// ---- プロジェクト単位の設定（display.* / ssh.user）の反映 ----
+// 設定は ouchi 側のプラグインプロパティ（2026-12-22、設定画面と
+// settings.yaml を廃止）。項目のオン/オフは display「なし」で
+// 収集自体を省く形に一本化した。
 
-import { defaultSettings } from "../src/settings.js";
+function projectClient(instructionProperties = {}, extra = {}) {
+  return fakeClient({
+    registryEntity: {
+      projectId: 7,
+      pluginProperties: {},
+      instructionProperties: {},
+    },
+    projectEntity: { id: 7, instructionProperties },
+    ...extra,
+  });
+}
 
-function makePochiWithSettings(client, valuesSource, settings, extraDeps = {}) {
-  return createPochi(CONFIG, {
+function makePochiWithConfig(client, valuesSource, config = CONFIG, extraDeps = {}) {
+  return createPochi(config, {
     client,
     ping: async () => ({ kind: "result", lossPercent: 0 }),
     keypair: null,
@@ -332,17 +372,17 @@ function makePochiWithSettings(client, valuesSource, settings, extraDeps = {}) {
       source: "file",
       error: null,
     }),
-    loadSettings: async () => ({ settings, source: "file", error: null }),
+    loadLegacySettings: async () => null,
     ...extraDeps,
   });
 }
 
-test("createPochi: 無効な項目は送られず、important フラグは項目の重要既定で付く", async () => {
-  const settings = defaultSettings();
-  settings.items.OS.enabled = false; // OS は送らない
-  settings.items.Hostname.enabled = false; // Hostname も送らない
-  const client = fakeClient();
-  await makePochiWithSettings(client, VALUES_WITH_OS, settings).runCycle();
+test("createPochi: display「なし」の項目は送られず、important フラグは項目の重要既定で付く", async () => {
+  const client = projectClient({
+    "pochi.display.os": "hidden", // OS は送らない
+    "pochi.display.hostname": "hidden", // Hostname も送らない
+  });
+  await makePochi(client, VALUES_WITH_OS).runCycle();
   assert.equal(client.specReports.length, 1);
   const spec = client.specReports[0];
   assert.equal(spec.OS, undefined);
@@ -355,19 +395,11 @@ test("createPochi: 無効な項目は送られず、important フラグは項目
 });
 
 test("createPochi: Temp の警報はしきい値で決まる", async () => {
-  const settings = defaultSettings();
   const client = fakeClient();
-  const pochi = createPochi(
-    { ...CONFIG, tempThresholds: { warn: 85, err: 95 } },
-    {
-      client,
-      ping: async () => ({ kind: "result", lossPercent: 0 }),
-      keypair: null,
-      sshCollect: fakeSshCollect(VALUES_WITH_HWMON),
-      loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
-      loadSettings: async () => ({ settings, source: "file", error: null }),
-    },
-  );
+  const pochi = makePochiWithConfig(client, VALUES_WITH_HWMON, {
+    ...CONFIG,
+    tempThresholds: { warn: 85, err: 95 },
+  });
   await pochi.runCycle();
   const report = client.statusReports[0];
   // 92℃ の警報は Temp の alarm として付くまま
@@ -377,24 +409,16 @@ test("createPochi: Temp の警報はしきい値で決まる", async () => {
   assert.equal(client.specReports.length, 0);
 });
 
-test("createPochi: 無効な項目は警報からも外れる", async () => {
-  const settings = defaultSettings();
-  settings.items.Temp.enabled = false; // 92℃ のセンサーがあっても無効なら healthy
-  const client = fakeClient();
-  const pochi = createPochi(
-    { ...CONFIG, tempThresholds: { warn: 85, err: 95 } },
-    {
-      client,
-      ping: async () => ({ kind: "result", lossPercent: 0 }),
-      keypair: null,
-      sshCollect: fakeSshCollect(VALUES_WITH_HWMON),
-      loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
-      loadSettings: async () => ({ settings, source: "file", error: null }),
-    },
-  );
+test("createPochi: display「なし」の項目は警報からも外れる", async () => {
+  // 92℃ のセンサーがあっても「なし」なら収集自体を省く
+  const client = projectClient({ "pochi.display.temp": "hidden" });
+  const pochi = makePochiWithConfig(client, VALUES_WITH_HWMON, {
+    ...CONFIG,
+    tempThresholds: { warn: 85, err: 95 },
+  });
   await pochi.runCycle();
   const report = client.statusReports[0];
-  // 無効な項目は properties からも警報からも外れる
+  // 「なし」の項目は properties からも警報からも外れる
   assert.equal(report.properties.Temp, undefined);
   for (const value of Object.values(report.properties)) {
     assert.equal(value.alarm, undefined);
@@ -402,37 +426,35 @@ test("createPochi: 無効な項目は警報からも外れる", async () => {
   assert.equal(client.specReports.length, 0);
 });
 
-test("createPochi: CPU を無効にすると description から外れ、警報にも効かない", async () => {
-  const settings = defaultSettings();
-  settings.items.CPU.enabled = false;
+test("createPochi: CPU を「なし」にすると description から外れ、警報にも効かない", async () => {
   // CPU 使用率 90%（有効なら警報級）＋メモリ 50% の値の組
   const values = {
     cpuUsage: 90,
     memTotalBytes: 17179869184,
     memAvailableBytes: 8589934592,
   };
-  const client = fakeClient();
-  const pochi = makePochiWithSettings(client, values, settings);
+  const client = projectClient({ "pochi.display.cpu": "hidden" });
+  const pochi = makePochi(client, values);
   await pochi.runCycle();
   const report = client.statusReports[0];
-  // CPU は無効なので警報にならず、description は Memory だけ
+  // CPU は「なし」なので警報にならず、description は Memory だけ
   assert.equal(report.properties.Memory.alarm, undefined);
   assert.equal(report.description, "Mem 50.0%");
   assert.equal(report.properties.CPU, undefined);
-  // spec にも CPU は行かない（行き先は固定で、無効なら送らない）
+  // spec にも CPU は行かない（行き先は固定で、「なし」なら送らない）
   for (const spec of client.specReports) {
     assert.equal(spec.CPU, undefined);
   }
 });
 
-test("createPochi: SSH の iowait は IOWait として送られ、無効化すると送られない", async () => {
+test("createPochi: SSH の iowait は IOWait として送られ、「なし」にすると送られない", async () => {
   const values = {
     iowait: 25,
     memTotalBytes: 17179869184,
     memAvailableBytes: 8589934592,
   };
   const client = fakeClient();
-  const pochi = makePochiWithSettings(client, values, defaultSettings());
+  const pochi = makePochi(client, values);
   await pochi.runCycle();
   assert.deepEqual(client.statusReports[0].properties.IOWait, {
     type: "range-double",
@@ -443,64 +465,11 @@ test("createPochi: SSH の iowait は IOWait として送られ、無効化す�
   // iowait が高くても警報には効かない
   assert.equal(client.statusReports[0].properties.IOWait.alarm, undefined);
 
-  // 設定で無効化した場合は送られない
-  const settings = defaultSettings();
-  settings.items.IOWait.enabled = false;
-  const client2 = fakeClient();
-  const pochi2 = makePochiWithSettings(client2, values, settings);
+  // display「なし」の場合は送られない
+  const client2 = projectClient({ "pochi.display.iowait": "hidden" });
+  const pochi2 = makePochi(client2, values);
   await pochi2.runCycle();
   assert.equal(client2.statusReports[0].properties.IOWait, undefined);
-});
-
-test("createPochi: saveSettings は検証して保存し、現在値へ反映する。不正な入力は例外", async () => {
-  const saved = [];
-  const client = fakeClient();
-  const initial = defaultSettings();
-  initial.thresholds.Temp = { warn: 80, err: 90 }; // 種の元の現行値
-  const pochi = makePochiWithSettings(client, VALUES_WITH_OS, initial, {
-    saveSettings: async (settings) => {
-      saved.push(settings);
-    },
-  });
-  const normalized = await pochi.saveSettings({
-    items: { CPU: { enabled: false }, Fans: { important: true } },
-    thresholds: { Temp: { warn: 70, err: 80 } },
-  });
-  assert.equal(saved.length, 1);
-  assert.equal(normalized.items.CPU.enabled, false);
-  assert.equal(pochi.getSettings().items.CPU.enabled, false);
-  // important / thresholds は ouchi 側へ移行済みで入力では変わらない。
-  // しきい値は種の元の現在値が保持される
-  assert.deepEqual(normalized.items.Fans, { enabled: true });
-  assert.deepEqual(pochi.getSettings().thresholds.Temp, { warn: 80, err: 90 });
-  await assert.rejects(
-    () => pochi.saveSettings({ items: { Nope: { enabled: true } } }),
-    /未知の項目/,
-  );
-  await assert.rejects(
-    () => pochi.saveSettings({ items: { CPU: { enabled: "yes" } } }),
-    /真偽値/,
-  );
-  // 失敗した保存は現在値を変えない
-  assert.equal(saved.length, 1);
-  assert.equal(pochi.getSettings().items.CPU.enabled, false);
-});
-
-test("createPochi: getState は tick 受信・周期・対象件数・前回収集を返す", async () => {
-  const client = fakeClient();
-  const pochi = makePochi(client, VALUES_WITH_OS);
-  const before = pochi.getState();
-  assert.equal(before.tickReceivedAt, null);
-  assert.equal(before.targetCount, null);
-  assert.equal(before.lastCycleAt, null);
-  assert.equal(before.intervalSeconds, 60);
-  assert.equal(before.ticksPerCycle, 12);
-  pochi.handleSlotEvent({ type: "tick", tick: 1, bootId: "b1", at: new Date().toISOString() });
-  assert.equal(typeof pochi.getState().tickReceivedAt, "number");
-  await pochi.runCycle();
-  const after = pochi.getState();
-  assert.equal(after.targetCount, 1);
-  assert.equal(typeof after.lastCycleAt, "number");
 });
 
 // ---- 到達確認（PUT /api/devices/:id/active、デバイス単位） ----
@@ -652,12 +621,10 @@ test("createPochi: sshPort 未指定のデバイスでは SSH 収集へ未指定
   assert.equal(calls[0].sshPort, null);
 });
 
-test("createPochi: 設定の SSH ユーザー名が SSH 収集へ伝わる", async () => {
-  const settings = defaultSettings();
-  settings.sshUser = "monitor";
+test("createPochi: プロジェクトの ssh.user が SSH 収集へ伝わる", async () => {
   const calls = [];
   const pochi = createPochi(CONFIG, {
-    client: fakeClient(),
+    client: projectClient({ "pochi.ssh.user": "monitor" }),
     ping: async () => ({ kind: "result", lossPercent: 0 }),
     keypair: null,
     sshCollect: async (ip, _osIcons, _enabled, _sshPort, sshUser) => {
@@ -665,14 +632,14 @@ test("createPochi: 設定の SSH ユーザー名が SSH 収集へ伝わる", asy
       return { properties: {}, percents: {} };
     },
     loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
-    loadSettings: async () => ({ settings, source: "file", error: null }),
+    loadLegacySettings: async () => null,
   });
   await pochi.runCycle();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].sshUser, "monitor");
 });
 
-test("createPochi: SSH ユーザー名の既定値は config（環境変数）由来で、設定が無ければそれが伝わる", async () => {
+test("createPochi: SSH ユーザー名の初期値は config（環境変数）由来で、未設定ならそれが伝わる", async () => {
   const calls = [];
   const pochi = createPochi(
     { ...CONFIG, sshUser: "envuser" },
@@ -685,15 +652,15 @@ test("createPochi: SSH ユーザー名の既定値は config（環境変数）�
         return { properties: {}, percents: {} };
       },
       loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
-      // 設定ファイルが無い場合の読み込み（既定値がそのまま返る）を模す
-      loadSettings: async () => ({
-        settings: defaultSettings({ sshUser: "envuser" }),
-        source: "default",
-        error: null,
-      }),
+      loadLegacySettings: async () => null,
     },
   );
-  assert.equal(pochi.getDefaultSettings().sshUser, "envuser");
+  // join の ssh.user 宣言の default / placeholder にも初期値が入る
+  const tick = pochi.handleSlotEvent({ type: "tick", tick: 1, bootId: "b1" });
+  const declaration = tick.response.events[0].propertySchema.projects[0];
+  assert.equal(declaration.name, "ssh.user");
+  assert.equal(declaration.default, "envuser");
+  assert.equal(declaration.placeholder, "envuser");
   await pochi.runCycle();
   assert.equal(calls.length, 1);
   assert.equal(calls[0], "envuser");
@@ -967,28 +934,7 @@ test("createPochi: SSH 経路のデバイスでも宣言は status に同梱し�
   ]);
 });
 
-test("createPochi: saveSettings は sshUser を検証して反映し、不正な名前は例外にする", async () => {
-  const saved = [];
-  const client = fakeClient();
-  const pochi = makePochiWithSettings(client, VALUES_WITH_OS, defaultSettings(), {
-    saveSettings: async (settings) => {
-      saved.push(settings);
-    },
-  });
-  const normalized = await pochi.saveSettings({ sshUser: "monitor" });
-  assert.equal(normalized.sshUser, "monitor");
-  assert.equal(pochi.getSettings().sshUser, "monitor");
-  assert.equal(saved.length, 1);
-  await assert.rejects(() => pochi.saveSettings({ sshUser: "" }), /入力してください/);
-  await assert.rejects(() => pochi.saveSettings({ sshUser: "Bad Name" }), /SSH ユーザー名/);
-  // 失敗した保存は現在値を変えない
-  assert.equal(saved.length, 1);
-  assert.equal(pochi.getSettings().sshUser, "monitor");
-});
-
-test("createPochi: しきい値はデバイスの指示層が優先され、種はプラグイン層へ差分だけ書く", async () => {
-  const settings = defaultSettings();
-  settings.thresholds.Temp = { warn: 80, err: 96 }; // 種の元の現行値
+test("createPochi: しきい値はデバイスの指示層が優先され、種はプラグイン層へ無いキーだけ書く", async () => {
   const entity = {
     // 指示層で Temp の警告を 93℃ に上げている（92℃ では警報なし。
     // err は種の 96℃ で補われる）
@@ -996,7 +942,11 @@ test("createPochi: しきい値はデバイスの指示層が優先され、種�
     pluginProperties: {},
   };
   const client = fakeClient({ registryEntity: entity });
-  const pochi = makePochiWithSettings(client, VALUES_WITH_HWMON, settings);
+  // 種の元は環境変数由来（温度は 80/96）
+  const pochi = makePochiWithConfig(client, VALUES_WITH_HWMON, {
+    ...CONFIG,
+    tempThresholds: { warn: 80, err: 96 },
+  });
   await pochi.runCycle();
   const report = client.statusReports[0];
   assert.equal(report.properties.Temp.alarm, undefined);
@@ -1009,9 +959,31 @@ test("createPochi: しきい値はデバイスの指示層が優先され、種�
     { deviceId: 1, key: "pochi.threshold.temp.warning", value: "80" },
   );
   assert.equal(entity.instructionProperties["pochi.threshold.temp.warning"], "93");
-  // 次周期は一致しているので書き直さない
+  // 次周期はキーが揃っているので書き直さない
   await pochi.runCycle();
   assert.equal(client.pluginPropertyWrites.length, 10);
+});
+
+test("createPochi: しきい値の種は既にあるキーを上書きしない（環境変数が変わっても巻き戻らない）", async () => {
+  const entity = {
+    instructionProperties: {},
+    // 旧 settings.yaml から移行済みの値が残っている想定
+    pluginProperties: { "pochi.threshold.temp.warning": "70" },
+  };
+  const client = fakeClient({ registryEntity: entity });
+  const pochi = makePochiWithConfig(client, VALUES_WITH_HWMON, {
+    ...CONFIG,
+    tempThresholds: { warn: 85, err: 95 },
+  });
+  await pochi.runCycle();
+  assert.equal(
+    client.pluginPropertyWrites.some(
+      (w) => w.key === "pochi.threshold.temp.warning",
+    ),
+    false,
+  );
+  assert.equal(entity.pluginProperties["pochi.threshold.temp.warning"], "70");
+  assert.equal(client.pluginPropertyWrites.length, 9);
 });
 
 test("createPochi: 種書き込みが失敗しても収集・報告は止まらない", async () => {
@@ -1020,11 +992,7 @@ test("createPochi: 種書き込みが失敗しても収集・報告は止まら�
     registryEntity: entity,
     pluginPropertyError: new Error("boom"),
   });
-  const pochi = makePochiWithSettings(
-    client,
-    VALUES_WITH_HWMON,
-    defaultSettings(),
-  );
+  const pochi = makePochi(client, VALUES_WITH_HWMON);
   await pochi.runCycle();
   assert.equal(client.statusReports.length, 1);
   // 92℃ は既定しきい値（85/95）で警告のまま
@@ -1034,8 +1002,8 @@ test("createPochi: 種書き込みが失敗しても収集・報告は止まら�
   });
 });
 
-// スペック項目の表示3値（プロジェクト指示層の pochi.display.*）。
-// hidden のスペック項目は pochi が収集・送信自体を省く。
+// 表示3値（プロジェクト指示層の pochi.display.*）。hidden の
+// 項目はステータス／スペックを問わず pochi が収集・送信自体を省く。
 const DEVICE_IN_PROJECT = {
   projectId: 7,
   pluginProperties: {},
@@ -1068,7 +1036,7 @@ test("createPochi: display が hidden のスペック項目は送られず、imp
   assert.equal(client.statusReports.length, 1);
 });
 
-test("createPochi: ステータス項目が hidden でも pochi は送る（ouchi 側が出し分ける）", async () => {
+test("createPochi: ステータス項目も hidden なら収集・送信しない（一本化）", async () => {
   const client = fakeClient({
     registryEntity: DEVICE_IN_PROJECT,
     projectEntity: {
@@ -1081,8 +1049,10 @@ test("createPochi: ステータス項目が hidden でも pochi は送る（ouch
   });
   const pochi = makePochi(client, VALUES_WITH_OS);
   await pochi.runCycle();
-  assert.equal("Memory" in client.statusReports[0].properties, true);
+  assert.equal("Memory" in client.statusReports[0].properties, false);
   assert.equal("OS" in client.specReports[0], false);
+  // description にも hidden の項目は入らない
+  assert.doesNotMatch(client.statusReports[0].description, /Mem/);
 });
 
 test("createPochi: プロジェクト表示設定が読めない周期は全て送る（fail-open）", async () => {
@@ -1259,11 +1229,7 @@ test("createPochi: 巡回は初回周期で走り、周期内は再実行しな�
     keypair: null,
     sshCollect: fakeSshCollect(VALUES_WITH_OS),
     loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
-    loadSettings: async () => ({
-      settings: defaultSettings(),
-      source: "default",
-      error: null,
-    }),
+    loadLegacySettings: async () => null,
   });
   await pochi.runCycle();
   // 巡回は監視と並行に走るので、完了を待ってから確認する
@@ -1285,11 +1251,7 @@ test("createPochi: pluginId 未判明の間は巡回せず、判明した次の�
     keypair: null,
     sshCollect: fakeSshCollect(VALUES_WITH_OS),
     loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
-    loadSettings: async () => ({
-      settings: defaultSettings(),
-      source: "default",
-      error: null,
-    }),
+    loadLegacySettings: async () => null,
   });
   await pochi.runCycle();
   await pochi.runDiscoveryIfDue();
@@ -1304,17 +1266,21 @@ test("createPochi: pluginId 未判明の間は巡回せず、判明した次の�
   assert.deepEqual(client.activeIpReports[0].addresses, [{ ip: "192.168.0.1" }]);
 });
 
-test("createPochi: 設定で巡回オフなら走らず、監視は通常どおり回る", async () => {
+test("createPochi: 旧 settings.yaml の全体オフが移行待ちの間は巡回せず、監視は通常どおり回る", async () => {
   const client = discoveryClient();
-  const settings = defaultSettings();
-  settings.networkDiscovery = false;
   const pochi = createPochi(CONFIG, {
     client,
     ping: async () => ({ kind: "result", lossPercent: 0 }),
     keypair: null,
     sshCollect: fakeSshCollect(VALUES_WITH_OS),
     loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
-    loadSettings: async () => ({ settings, source: "file", error: null }),
+    // 移行 API が無いクライアントでは移行が済まず、旧オフが効き続ける
+    loadLegacySettings: async () => ({
+      sshUser: null,
+      networkDiscovery: false,
+      disabledItems: [],
+      thresholds: {},
+    }),
   });
   await pochi.runCycle();
   assert.equal(client.activeIpReports.length, 0);
@@ -1332,11 +1298,7 @@ test("createPochi: 巡回の失敗（ouchi 到達不可）でも監視は止ま�
     keypair: null,
     sshCollect: fakeSshCollect(VALUES_WITH_OS),
     loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
-    loadSettings: async () => ({
-      settings: defaultSettings(),
-      source: "default",
-      error: null,
-    }),
+    loadLegacySettings: async () => null,
   });
   await pochi.runCycle();
   await pochi.runDiscoveryIfDue();
@@ -1420,4 +1382,126 @@ test("createPochi: ssh.timeout 未設定・不正値のデバイスは既定20�
   });
   await pochi.runCycle();
   assert.deepEqual(calls, [20000]);
+});
+
+// ---- 旧 settings.yaml の一度だけの移行 ----
+
+test("createPochi: 旧 settings.yaml の明示値をプラグイン層へ移行し、ファイルを退避する", async () => {
+  const archived = [];
+  const client = fakeClient({
+    registryEntity: {
+      projectId: 7,
+      pluginProperties: {},
+      instructionProperties: {},
+    },
+    // 移行後はプラグイン層の値が読める想定
+    projectEntity: {
+      id: 7,
+      pluginProperties: { "pochi.ssh.user": "monitor" },
+      instructionProperties: {},
+    },
+    projectsList: [
+      {
+        id: 7,
+        pluginProperties: {},
+        // Fans は指示層で normal に戻してあるので触らない
+        instructionProperties: { "pochi.display.fans": "normal" },
+      },
+      { id: 8, pluginProperties: {}, instructionProperties: {} },
+    ],
+    devicesList: [
+      {
+        id: 1,
+        // temp.warning は既にあるので上書きしない
+        pluginProperties: { "pochi.threshold.temp.warning": "75" },
+        instructionProperties: {},
+      },
+    ],
+  });
+  const calls = [];
+  const pochi = makePochiWithConfig(client, VALUES_WITH_OS, CONFIG, {
+    sshCollect: async (_ip, _osIcons, enabled, _sshPort, sshUser) => {
+      calls.push({ enabled, sshUser });
+      return buildReportFromValues(VALUES_WITH_OS, enabled);
+    },
+    loadLegacySettings: async () => ({
+      sshUser: "monitor",
+      networkDiscovery: false,
+      disabledItems: ["Fans"],
+      thresholds: { Temp: { warn: 70, err: 80 } },
+    }),
+    archiveLegacySettings: async () => {
+      archived.push(true);
+      return "data/settings.yaml.migrated";
+    },
+  });
+  await pochi.runCycle();
+  // 移行の書き込み（entityType 付き）だけを見る。収集時の
+  // しきい値の種書き込みは別経路で混ざる
+  const migrationWrites = client.pluginPropertyWrites.filter(
+    (write) => write.entityType !== undefined,
+  );
+  assert.deepEqual(migrationWrites, [
+    { entityType: "projects", entityId: 7, key: "pochi.ssh.user", value: "monitor" },
+    { entityType: "projects", entityId: 8, key: "pochi.ssh.user", value: "monitor" },
+    { entityType: "projects", entityId: 8, key: "pochi.display.fans", value: "hidden" },
+    { entityType: "devices", entityId: 1, key: "pochi.threshold.temp.err", value: "80" },
+  ]);
+  assert.equal(archived.length, 1);
+  // 移行したユーザー名で収集する
+  assert.equal(calls[0].sshUser, "monitor");
+  // 次周期は移行を繰り返さない
+  await pochi.runCycle();
+  assert.equal(
+    client.pluginPropertyWrites.filter(
+      (write) => write.entityType !== undefined,
+    ).length,
+    4,
+  );
+  assert.equal(archived.length, 1);
+});
+
+test("createPochi: 移行に失敗した周期は旧値をフォールバックに使い、次周期に再試行する", async () => {
+  let archiveCalls = 0;
+  let loadCalls = 0;
+  // fetchProjects / fetchDevices が無いクライアント（移行できない）
+  const client = fakeClient({
+    registryEntity: {
+      projectId: 7,
+      pluginProperties: {},
+      instructionProperties: {},
+    },
+  });
+  const calls = [];
+  const pochi = makePochiWithConfig(client, VALUES_WITH_OS, CONFIG, {
+    sshCollect: async (_ip, _osIcons, enabled, _sshPort, sshUser) => {
+      calls.push({ enabled, sshUser });
+      return buildReportFromValues(VALUES_WITH_OS, enabled);
+    },
+    loadLegacySettings: async () => {
+      loadCalls += 1;
+      return {
+        sshUser: "monitor",
+        networkDiscovery: null,
+        disabledItems: ["Memory"],
+        thresholds: {},
+      };
+    },
+    archiveLegacySettings: async () => {
+      archiveCalls += 1;
+      return "data/settings.yaml.migrated";
+    },
+  });
+  await pochi.runCycle();
+  // 静かに既定へ戻さない: 旧 sshUser と項目 off が効いている
+  assert.equal(calls[0].sshUser, "monitor");
+  assert.equal(calls[0].enabled.has("Memory"), false);
+  assert.equal("Memory" in client.statusReports[0].properties, false);
+  assert.equal(archiveCalls, 0);
+  // 次周期も旧値で動き、移行は再試行される（読み直しはしない）
+  await pochi.runCycle();
+  assert.equal(calls[1].sshUser, "monitor");
+  assert.equal(loadCalls, 1);
+  assert.equal(archiveCalls, 0);
+  assert.equal(client.statusReports.length, 2);
 });

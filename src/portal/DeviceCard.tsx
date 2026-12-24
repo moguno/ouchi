@@ -32,6 +32,7 @@ import type {
   StatusBubbleKind,
 } from "./statusPresentation";
 import { PluginActionMenuButton } from "./PluginActionMenu";
+import { announcementLines } from "./announcement";
 import { isServicePressableOnInterface } from "./serviceReachability";
 
 // Speech bubble for problem statuses: warning is a yellow bubble
@@ -53,20 +54,21 @@ export function StatusBubble({
   small = false,
 }: {
   info?: StatusBubbleInfo | null;
-  /** Human announcement (2026-12-20): shown as a pale teal
-   * bubble with a megaphone, alternating with the alarm bubble
-   * every three seconds; alone it rests. */
+  /** Human announcement (2026-12-20, multi-line 2026-12-22):
+   * each non-empty line is shown as a pale teal bubble with a
+   * megaphone, cycling ahead of the alarm bubbles every three
+   * seconds; a single line alone rests. */
   announcement?: string | null;
   small?: boolean;
 }) {
   const alarms = info?.alarms ?? [];
-  const announcementText = announcement?.trim() ? announcement : null;
-  // Cycle slots: the announcement (when set) plus one slot per
+  const announcements = announcementLines(announcement);
+  // Cycle slots: one per announcement line, then one per
   // alarm, or the single non-alarm bubble (timeout / message).
   const alarmSlots = info ? Math.max(alarms.length, 1) : 0;
-  const slotCount = alarmSlots + (announcementText ? 1 : 0);
+  const slotCount = alarmSlots + announcements.length;
   const cycleKey = [
-    announcementText ?? "",
+    announcements.join("\n"),
     ...alarms.map(
       (alarm) => `${alarm.key}:${alarm.level}:${alarm.message ?? ""}`,
     ),
@@ -87,14 +89,24 @@ export function StatusBubble({
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cycleKey]);
-  if (!info && !announcementText) {
+  if (!info && announcements.length === 0) {
     return null;
   }
   const slot = slotCount > 0 ? index % slotCount : 0;
-  const showingAnnouncement =
-    announcementText !== null && (!info || slot === 0);
+  // Cycle position badge (2026-12-22, mock D案): inside the
+  // bubble at its right end, white ground with dark text on
+  // every bubble colour. A single slot shows no badge. The
+  // aria-label already names every alarm, so the badge itself
+  // is decorative for assistive technology.
+  const indexBadge =
+    slotCount >= 2 ? (
+      <span aria-hidden="true" className="ouchi-status-bubble-index">
+        {slot + 1}/{slotCount}
+      </span>
+    ) : null;
+  const showingAnnouncement = slot < announcements.length;
   if (showingAnnouncement) {
-    const fullText = announcementText;
+    const fullText = announcements[slot];
     const text =
       !small && fullText.length > 20
         ? `${fullText.slice(0, 20)}…`
@@ -115,12 +127,13 @@ export function StatusBubble({
         <span className="ouchi-status-bubble-label">
           <MegaphoneIcon size={small ? 11 : 13} />
           <span className="ouchi-status-bubble-text">{text}</span>
+          {indexBadge}
         </span>
       </span>
     );
   }
   const { kind, message, label } = info!;
-  const alarmIndex = announcementText ? slot - 1 : slot;
+  const alarmIndex = slot - announcements.length;
   const currentAlarm =
     alarms.length > 0
       ? alarms[alarmIndex % alarms.length]
@@ -157,8 +170,11 @@ export function StatusBubble({
         "ouchi-status-bubble",
         `ouchi-status-bubble--${kind}`,
         small ? "ouchi-status-bubble--small" : "",
-        text ? "ouchi-status-bubble--text" : "",
-        icon && !text ? "ouchi-status-bubble--icon" : "",
+        // A colour-only bubble that cycles (announcement plus a
+        // text-less alarm) widens into the labelled pill so the
+        // position badge fits inside.
+        text || indexBadge ? "ouchi-status-bubble--text" : "",
+        icon && !text && !indexBadge ? "ouchi-status-bubble--icon" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -170,6 +186,7 @@ export function StatusBubble({
           {text ? (
             <span className="ouchi-status-bubble-text">{text}</span>
           ) : null}
+          {indexBadge}
         </span>
       ) : null}
     </span>
@@ -573,21 +590,20 @@ export function DeviceCard({
             {` / ${iface.name}`}
           </span>
         </button>
-        {connect && (
-          <DeviceConnectButton
-            deviceName={displayName}
-            menuAlign="right"
-            onEdit={
-              onEditDevice ? () => onEditDevice(device.id) : undefined
-            }
-            onEditAnnouncement={
-              onEditDeviceAnnouncement
-                ? () => onEditDeviceAnnouncement(device.id)
-                : undefined
-            }
-            targets={connect}
-          />
-        )}
+        <DeviceConnectButton
+          deviceId={Number(device.id)}
+          deviceName={displayName}
+          menuAlign="right"
+          onEdit={
+            onEditDevice ? () => onEditDevice(device.id) : undefined
+          }
+          onEditAnnouncement={
+            onEditDeviceAnnouncement
+              ? () => onEditDeviceAnnouncement(device.id)
+              : undefined
+          }
+          targets={connect}
+        />
       </header>
 
       {services.length === 0 ? (

@@ -1,4 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import {
+  DEFAULT_SOCKET_DIR,
+  isPluginSocketName,
+  unixHttpRequest,
+} from "./unixSocket";
 import type {
   PluginAction,
   PluginActionParam,
@@ -41,11 +48,19 @@ import type { EventApi, OutboundEvent } from "./eventApi";
 // OUCHI_PLUGIN_HOST. Legacy rows whose port could not be read
 // across (migration 044) stay registered with port null and
 // receive no deliveries.
+//
+// Since 2026-12-22 a registration may also name a Unix socket
+// file inside the shared socket directory (migration 060).
+// When that socket file exists, delivery goes over the socket
+// and no host port needs publishing (the bundled pochi);
+// otherwise the port path above is used unchanged, so
+// port-only plugins (openwrt.local, hosts.local, ...) are
+// unaffected.
 
 /** ouchi's own version, announced on connect so a plugin can
  * tell what it is talking to. Kept in step with the OpenAPI
  * books' info.version. */
-export const OUCHI_VERSION = "2.0.0-rc13";
+export const OUCHI_VERSION = "2.0.0-rc14";
 
 export interface PluginView extends PluginRecord {
   lastOkAt: number | null;
@@ -57,6 +72,37 @@ export type PluginPoster = (
   body: unknown,
   timeoutMs: number,
 ) => Promise<{ ok: boolean; json: unknown }>;
+
+/** Delivery over a plugin's Unix socket; same result shape. */
+export type PluginSocketPoster = (
+  socketPath: string,
+  body: unknown,
+  timeoutMs: number,
+) => Promise<{ ok: boolean; json: unknown }>;
+
+const defaultSocketPoster: PluginSocketPoster = async (
+  socketPath,
+  body,
+  timeoutMs,
+) => {
+  try {
+    const response = await unixHttpRequest(socketPath, PLUGIN_EVENTS_PATH, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      timeoutMs,
+    });
+    let json: unknown = null;
+    try {
+      json = JSON.parse(response.body.toString("utf8")) as unknown;
+    } catch {
+      json = null;
+    }
+    return { ok: response.status >= 200 && response.status < 300, json };
+  } catch {
+    return { ok: false, json: null };
+  }
+};
 
 const defaultPoster: PluginPoster = async (url, body, timeoutMs) => {
   try {
@@ -132,7 +178,7 @@ const MAX_ACTIONS = 8;
 const MAX_ACTION_PARAMS = 5;
 
 /** Action declarations from a join event: identifiers are slugs,
- * labels are short, parameter declarations are one of four kinds.
+ * labels are short, parameter declarations are one of five kinds.
  * Anything malformed is dropped entry by entry; the rest of the
  * join is unaffected. */
 export function sanitizePluginActions(value: unknown): PluginAction[] {
@@ -219,7 +265,8 @@ function sanitizeActionParams(value: unknown): PluginActionParam[] {
     const type =
       record.type === "number" ||
       record.type === "boolean" ||
-      record.type === "select"
+      record.type === "select" ||
+      record.type === "password"
         ? record.type
         : "string";
     const param: PluginActionParam = { name: record.name, label, type };
@@ -546,6 +593,8 @@ export class MailSlotTransport {
   private readonly runtime = new Map<number, PluginRuntime>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly poster: PluginPoster;
+  private readonly socketPoster: PluginSocketPoster;
+  private readonly socketDir: string;
   private readonly apiBaseUrl: string;
   private readonly tickIntervalMs: number;
   private readonly requestTimeoutMs: number;
@@ -557,12 +606,18 @@ export class MailSlotTransport {
     options: {
       apiBaseUrl: string;
       poster?: PluginPoster;
+      socketPoster?: PluginSocketPoster;
+      /** Shared Unix socket directory (OUCHI_SOCKET_DIR). */
+      socketDir?: string;
       tickIntervalMs?: number;
       requestTimeoutMs?: number;
       deliveryHost?: string;
     },
   ) {
     this.poster = options.poster ?? defaultPoster;
+    this.socketPoster = options.socketPoster ?? defaultSocketPoster;
+    this.socketDir =
+      options.socketDir ?? process.env.OUCHI_SOCKET_DIR ?? DEFAULT_SOCKET_DIR;
     this.apiBaseUrl = options.apiBaseUrl;
     this.tickIntervalMs = options.tickIntervalMs ?? 5000;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 1500;
@@ -677,27 +732,94 @@ export class MailSlotTransport {
       }
       return;
     }
+    if (event.type === "initial-setup") {
+      // Broadcast: whichever plugin can draw the host ouchi runs
+      // on (the bundled pochi) answers; the rest ignore the
+      // unknown type. The outcome returns as a report.
+      await Promise.all(
+        plugins.map((plugin) =>
+          this.post(plugin, {
+            type: "initial-setup",
+            requestId: event.requestId,
+            projectId: event.projectId,
+            hostname: event.hostname,
+            port: event.port,
+          }),
+        ),
+      );
+      return;
+    }
     await Promise.all(
       plugins.map((plugin) => this.post(plugin, { ...event })),
     );
+  }
+
+  /** The plugin's live Unix socket path, or null when it has
+   * none registered or the socket file is not there (plugin
+   * down, or an older TCP-only build). */
+  socketPathFor(plugin: PluginRecord): string | null {
+    if (!isPluginSocketName(plugin.socket)) return null;
+    const socketPath = join(this.socketDir, plugin.socket);
+    return existsSync(socketPath) ? socketPath : null;
+  }
+
+  /**
+   * Fetch a plugin callback path (file/log contents) on behalf
+   * of the portal, so the browser never needs the plugin's
+   * published port: over the Unix socket when the plugin has
+   * one live, otherwise over TCP to its announced callback
+   * port (settingsPort, falling back to the registered port)
+   * on the delivery host — the pre-UDS browser route, moved
+   * server-side. Returns null when unreachable.
+   */
+  async fetchCallback(
+    plugin: PluginRecord,
+    path: string,
+    timeoutMs: number,
+  ): Promise<{ status: number; body: Buffer } | null> {
+    const socketPath = this.socketPathFor(plugin);
+    try {
+      if (socketPath !== null) {
+        const response = await unixHttpRequest(socketPath, path, {
+          timeoutMs,
+        });
+        return { status: response.status, body: response.body };
+      }
+      const port = plugin.settingsPort ?? plugin.port;
+      if (port === null) return null;
+      const response = await fetch(
+        `http://${this.deliveryHost}:${port}${path}`,
+        { signal: AbortSignal.timeout(timeoutMs) },
+      );
+      return {
+        status: response.status,
+        body: Buffer.from(await response.arrayBuffer()),
+      };
+    } catch {
+      return null;
+    }
   }
 
   private async post(
     plugin: PluginRecord,
     body: unknown,
   ): Promise<unknown> {
-    if (plugin.port === null) {
-      // Legacy row without a readable port: registered but
-      // undeliverable (migration 044).
+    const socketPath = this.socketPathFor(plugin);
+    if (socketPath === null && plugin.port === null) {
+      // Legacy row without a readable port (and no live
+      // socket): registered but undeliverable (migration 044).
       return null;
     }
     const runtime = this.runtimeFor(plugin.id);
     runtime.lastAttemptAt = Date.now();
-    const result = await this.poster(
-      pluginEventsUrl(plugin.port, this.deliveryHost),
-      body,
-      this.requestTimeoutMs,
-    );
+    const result =
+      socketPath !== null
+        ? await this.socketPoster(socketPath, body, this.requestTimeoutMs)
+        : await this.poster(
+            pluginEventsUrl(plugin.port as number, this.deliveryHost),
+            body,
+            this.requestTimeoutMs,
+          );
     if (result.ok) {
       runtime.lastOkAt = Date.now();
       return result.json;

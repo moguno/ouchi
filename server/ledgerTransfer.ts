@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { stringify } from "yaml";
 import { normalizeServiceIconReference } from "../src/portal/iconCatalog";
+import { normalizeAnnouncement } from "../src/portal/announcement";
 import type {
   PortalDeviceInput,
   PortalLineEndpointShape,
@@ -768,7 +769,7 @@ function importProjectDocument(
       device.adminWebPort ?? null,
       device.meterEnabled ? 1 : 0,
       device.description,
-      device.announcement ?? null,
+      normalizeAnnouncement(device.announcement),
       device.iconKey ?? null,
       JSON.stringify(device.properties),
       serializeProperties(device.pluginProperties ?? {}),
@@ -897,7 +898,7 @@ function importProjectDocument(
         : null,
       service.petname,
       service.description,
-      service.announcement ?? null,
+      normalizeAnnouncement(service.announcement),
       service.port,
       service.protocol,
       service.scheme,

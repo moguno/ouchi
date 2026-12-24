@@ -51,9 +51,11 @@ export interface RelationConnector {
   /** A derived system relation (「踏み台」): its tooltip is a
    * square-cornered rectangle instead of the usual rounded one. */
   system?: boolean;
-  /** Relation name shown at the line's midpoint: always in
-   * "always" display mode, while an endpoint is selected in
-   * "selected" mode, and blinking for the builder's preview. */
+  /** Relation name shown at the line's midpoint: in "always"
+   * display mode and while an endpoint is selected, but only
+   * when neither endpoint carries a label (with endpoint labels
+   * the name stays hover-tooltip-only). The builder's preview
+   * always shows it blinking. */
   nameLabel?: string;
   startLabel?: string;
   endLabel?: string;
@@ -857,7 +859,10 @@ export function PortalConnectorLayer({
           (connector) =>
             connector.kind === "relation" &&
             connector.nameLabel &&
-            (connector.preview || connector.always || connector.selected),
+            (connector.preview ||
+              ((connector.always || connector.selected) &&
+                !connector.startLabel &&
+                !connector.endLabel)),
         )
         .map((connector) => (
           <div

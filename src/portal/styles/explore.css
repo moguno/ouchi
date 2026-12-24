@@ -1,0 +1,414 @@
+/* 探索 view (2026-12-22, cards 2026-12-24): volatile
+   discovery fragments. Layout follows the card mock: title +
+   unregistered total, three kind tabs with badges, fragment
+   cards with registered ones dimmed. No detail pane: each
+   card carries its detail rows and, while unregistered, the
+   register button. */
+
+.ouchi-explore-view {
+  --ouchi-accent: #5b4bd6;
+  --ouchi-border: #e3e6ec;
+  --ouchi-panel: #fff;
+  --ouchi-panel-soft: #f4f5f7;
+  --ouchi-text: #1c2333;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  /* Fixed to the viewport (like the management screen) so the
+     card list scrolls instead of growing the page. */
+  height: calc(100dvh - 140px);
+  min-height: 480px;
+  overflow: hidden;
+  padding: 18px 24px 24px;
+}
+
+.ouchi-explore-head {
+  align-items: baseline;
+  display: flex;
+  flex: none;
+  gap: 12px;
+}
+
+.ouchi-explore-head h1 {
+  font-size: 24px;
+  margin: 0;
+}
+
+.ouchi-explore-total {
+  color: var(--ouchi-muted);
+  font-size: 14px;
+}
+
+.ouchi-explore-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  margin-top: 14px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.ouchi-explore-tabs {
+  border-bottom: 1px solid var(--ouchi-border);
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.ouchi-explore-tabs button {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  color: var(--ouchi-muted);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 15px;
+  gap: 7px;
+  padding: 8px 14px;
+}
+
+.ouchi-explore-tabs button.is-active {
+  border-bottom-color: var(--ouchi-accent);
+  color: var(--ouchi-text);
+  font-weight: 700;
+}
+
+.ouchi-explore-tab-badge {
+  background: #e07a2f;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  min-width: 20px;
+  padding: 3px 6px;
+  text-align: center;
+}
+
+
+.ouchi-explore-list {
+  align-content: start;
+  display: grid;
+  flex: 1;
+  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 6px 6px 2px;
+}
+
+.ouchi-explore-list > li {
+  min-width: 0;
+}
+
+.ouchi-explore-card {
+  background: var(--ouchi-panel);
+  border: 1px solid var(--ouchi-border);
+  border-radius: 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 122px;
+  min-width: 0;
+  padding: 14px 16px 13px;
+}
+
+.ouchi-explore-card-top,
+.ouchi-explore-card-name {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.ouchi-explore-card-top {
+  justify-content: flex-start;
+}
+
+.ouchi-explore-state-icon {
+  display: inline-flex;
+  flex: none;
+  margin-left: -4px;
+}
+
+.ouchi-explore-state-icon.is-unresolved {
+  color: #2563eb;
+}
+
+.ouchi-explore-state-icon.is-resolved {
+  color: #2e9e62;
+}
+
+.ouchi-explore-card-key {
+  flex: 1;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 15.5px;
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ouchi-explore-card-name {
+  margin-top: 9px;
+  min-height: 24px;
+}
+
+.ouchi-explore-card .ouchi-explore-name-link {
+  align-items: center;
+  background: none;
+  border: 0;
+  color: var(--ouchi-accent);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ouchi-explore-name-link svg {
+  flex: none;
+}
+
+.ouchi-explore-name-link-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ouchi-explore-name-sub {
+  color: inherit;
+  font-weight: inherit;
+}
+
+.ouchi-explore-name-plain {
+  color: var(--ouchi-accent);
+  font-size: 15px;
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ouchi-explore-name-empty {
+  color: var(--ouchi-muted);
+  font-size: 15px;
+  opacity: 0.65;
+}
+
+.ouchi-explore-card-detail {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0 14px;
+}
+
+.ouchi-explore-card-detail > div {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 92px minmax(0, 1fr);
+}
+
+.ouchi-explore-card-detail dt {
+  color: var(--ouchi-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.ouchi-explore-card-detail dd {
+  font-size: 14px;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ouchi-explore-card-mac-value {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.ouchi-explore-device-name {
+  color: var(--ouchi-accent);
+  font-family: inherit;
+}
+
+.ouchi-explore-scheme {
+  border: 1px solid #2e9e62;
+  border-radius: 4px;
+  color: #1f7a49;
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  padding: 0 6px;
+}
+
+.ouchi-explore-scheme.is-https {
+  border-color: #7a5fd0;
+  color: #5a3fb8;
+}
+
+.ouchi-explore-unregistered-chip {
+  background: #fdeeda;
+  border: 1px solid #e8b07a;
+  border-radius: 999px;
+  color: #9a5410;
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 2px 10px;
+}
+
+.ouchi-explore-registered-label {
+  background: var(--ouchi-panel-soft);
+  border: 1px solid var(--ouchi-border);
+  border-radius: 999px;
+  color: var(--ouchi-muted);
+  flex: none;
+  font-size: 12.5px;
+  padding: 2px 10px;
+}
+
+.ouchi-explore-register:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.ouchi-explore-empty {
+  color: var(--ouchi-muted);
+  padding: 28px 10px;
+  text-align: center;
+}
+
+/* base.css `.ouchi-portal button` (0,1,1) outranks a lone class
+   and left this label ink-dark on purple; scope it like welcome-add. */
+.ouchi-portal .ouchi-explore-register {
+  background: var(--ouchi-accent);
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  align-self: flex-end;
+  margin-top: auto;
+  padding: 10px 20px;
+}
+
+/* Register popup */
+
+.ouchi-explore-dialog-target {
+  align-items: center;
+  background: var(--ouchi-panel-soft);
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.ouchi-explore-dialog-target strong {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 16px;
+}
+
+.ouchi-explore-dialog-target small {
+  color: var(--ouchi-muted);
+  font-size: 13px;
+  margin-left: auto;
+}
+
+.ouchi-explore-dialog-error {
+  color: #c0392b;
+  font-size: 14px;
+  margin: 0;
+}
+
+.ouchi-explore-radio-list {
+  display: grid;
+  gap: 6px;
+}
+
+.ouchi-explore-radio {
+  align-items: center;
+  border: 1px solid var(--ouchi-border);
+  border-radius: 8px;
+  cursor: pointer;
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.ouchi-explore-radio:has(input:checked) {
+  border-color: var(--ouchi-accent);
+  box-shadow: inset 0 0 0 1px var(--ouchi-accent);
+}
+
+.ouchi-explore-radio small {
+  color: var(--ouchi-muted);
+  margin-left: auto;
+}
+
+.ouchi-explore-resolved {
+  align-items: center;
+  background: #e8f6ee;
+  border: 1px solid #a8d8bc;
+  border-radius: 8px;
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.ouchi-explore-resolved-chip {
+  background: #2e9e62;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 9px;
+}
+
+.ouchi-explore-resolved-ip {
+  color: var(--ouchi-muted);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  margin-left: auto;
+}
+
+/* Narrow windows: three columns wide, two at 960px (the
+   detail pane is gone, so cards keep their width), one on
+   small windows. */
+@media (max-width: 1200px) {
+  .ouchi-explore-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .ouchi-explore-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .ouchi-explore-view {
+    padding: 14px 14px 20px;
+  }
+}

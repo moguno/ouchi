@@ -338,4 +338,54 @@ describe("plugin actions", () => {
     expect(serviceTarget.interfaceId).toBe(service.interfaceId);
     expect(serviceTarget.deviceId).not.toBeNull();
   });
+
+  it("password parameters: default is dropped, value is delivered once", async () => {
+    await joinWith([
+      {
+        id: "set-secret",
+        label: "秘密を設定",
+        presentation: "menu",
+        targets: ["device"],
+        params: [
+          { name: "username", label: "ユーザー名", type: "string" },
+          { name: "password", label: "パスワード", type: "password", default: "must-not-stick" },
+        ],
+      },
+    ]);
+    const { plugins } = await listPlugins();
+    expect(JSON.stringify(plugins)).not.toContain("must-not-stick");
+    expect(plugins[0].actions).toEqual([
+      {
+        id: "set-secret",
+        label: "秘密を設定",
+        presentation: "menu",
+        targets: ["device"],
+        params: [
+          { name: "username", label: "ユーザー名", type: "string" },
+          { name: "password", label: "パスワード", type: "password" },
+        ],
+      },
+    ]);
+    const response = await fire("set-secret", {
+      projectId,
+      target: { type: "device", deviceId: 1 },
+      params: { username: "admin", password: "s3cret" },
+    });
+    expect(response.status).toBe(200);
+    await flush();
+    const delivered = posts.filter((post) => post.body.type === "action");
+    expect(delivered.at(-1)?.body.params).toEqual({
+      username: "admin",
+      password: "s3cret",
+    });
+    expect(
+      (
+        await fire("set-secret", {
+          projectId,
+          target: { type: "device", deviceId: 1 },
+          params: { password: 42 },
+        })
+      ).status,
+    ).toBe(400);
+  });
 });

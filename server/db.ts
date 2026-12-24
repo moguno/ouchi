@@ -23,6 +23,7 @@ import type {
 import { normalizeServiceIconReference } from "../src/portal/iconCatalog";
 import { buildMonitorUrl, buildServiceUrl } from "../src/portal/urls";
 import { normalizeProperties } from "../src/portal/validation";
+import { normalizeAnnouncement } from "../src/portal/announcement";
 import { LedgerValidationError } from "./ledgerTypes";
 import { projectColorFromName } from "../src/portal/colorValue";
 import { applySchemaAndMigrations, type DbOptions } from "./dbSchema";
@@ -52,139 +53,26 @@ import type {
   ServiceRow,
 } from "./dbRows";
 
-/** One parameter of a plugin action (migration 034): the portal
- * renders a small form from these declarations and sends the
- * values back with the action event. */
-export interface PluginActionParam {
-  name: string;
-  label: string;
-  type: "string" | "number" | "boolean" | "select";
-  default?: string | number | boolean;
-  options?: string[];
-}
-
-/** What a plugin action applies to. An action may declare
- * several kinds; the portal offers it on each matching surface
- * and the invocation carries the picked target as context. An
- * action without targets applies to the project as a whole. */
-export type PluginActionTarget =
-  | "project"
-  | "device"
-  | "device-management-interface"
-  | "interface"
-  | "service";
-
-/** One action a plugin offers (migration 034), declared in its
- * join event and rendered by the portal as a button or a menu
- * entry. ouchi carries invocations without interpreting them. */
-export interface PluginAction {
-  id: string;
-  label: string;
-  icon?: string;
-  presentation: "button" | "menu";
-  params?: PluginActionParam[];
-  targets?: PluginActionTarget[];
-}
-
-/** Property types a plugin may declare (2026-12-11). Values
- * live in the registry instruction layer as strings; the type
- * only drives the portal editor and its encoding. */
-export type PluginPropertyType =
-  | "string"
-  | "number"
-  | "boolean"
-  | "select"
-  | "color"
-  | "icon"
-  | "array"
-  | "map";
-
-/** Element/value types for array and map declarations. */
-export type PluginPropertyItemType =
-  | "string"
-  | "number"
-  | "boolean"
-  | "select"
-  | "color";
-
-/** Entity kinds a property schema may target (entityType
- * vocabulary, plural). */
-export type PluginPropertyTarget =
-  | "projects"
-  | "networks"
-  | "devices"
-  | "interfaces"
-  | "services"
-  | "relations";
-
-/** One typed property a plugin declares for a target kind.
- * The registry key is the plugin name + "." + name. */
-export interface PluginPropertyDeclaration {
-  name: string;
-  displayName: string;
-  type: PluginPropertyType;
-  description?: string;
-  placeholder?: string;
-  items?: PluginPropertyItemType;
-  options?: { value: string; displayName: string }[];
-  source?: PluginPropertyTarget;
-  default?: unknown;
-}
-
-export type PluginPropertySchema = Partial<
-  Record<PluginPropertyTarget, PluginPropertyDeclaration[]>
->;
-
-export interface PluginRecord {
-  id: number;
-  /** Host port the plugin publishes; null for legacy rows whose
-   * port could not be read across (migration 044) — registered
-   * but undeliverable. */
-  port: number | null;
-  name: string | null;
-  displayName: string | null;
-  description: string | null;
-  icon: string | null;
-  settingsPort: number | null;
-  settingsPath: string | null;
-  actions: PluginAction[];
-  propertySchema: PluginPropertySchema;
-  createdAt: number;
-}
-
-export interface PluginInfoInput {
-  name?: string;
-  displayName?: string;
-  description?: string;
-  icon?: string;
-  settingsPort?: number;
-  settingsPath?: string;
-  actions?: PluginAction[];
-  propertySchema?: PluginPropertySchema;
-}
-
-/** The stored actions JSON is written by updatePluginInfo from
- * already-sanitized declarations; parsing stays defensive so a
- * hand-edited database cannot break the registry read. */
-function parsePluginActions(raw: string): PluginAction[] {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as PluginAction[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function parsePluginPropertySchema(raw: string): PluginPropertySchema {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as PluginPropertySchema)
-      : {};
-  } catch {
-    return {};
-  }
-}
+import {
+  parsePluginActions,
+  parsePluginPropertySchema,
+  type PluginAction,
+  type PluginInfoInput,
+  type PluginPropertySchema,
+  type PluginRecord,
+} from "./pluginTypes";
+export type {
+  PluginAction,
+  PluginActionParam,
+  PluginActionTarget,
+  PluginInfoInput,
+  PluginPropertyDeclaration,
+  PluginPropertyItemType,
+  PluginPropertySchema,
+  PluginPropertyTarget,
+  PluginPropertyType,
+  PluginRecord,
+} from "./pluginTypes";
 
 /**
  * Guards an ordinary save against the entity's stored plugin
@@ -699,7 +587,7 @@ export class PortalDatabase {
         input.adminWebPort ?? null,
         input.meterEnabled ? 1 : 0,
         nullableText(input.description),
-        nullableText(input.announcement),
+        normalizeAnnouncement(input.announcement),
         normalizeServiceIconReference(input.iconKey),
         serializeProperties(input.properties),
         instructionPropertiesForSave(input) ?? serializeProperties({}),
@@ -756,7 +644,7 @@ export class PortalDatabase {
         // Absent key keeps the stored announcement; explicit
         // null or "" clears it.
         Object.hasOwn(input, "announcement")
-          ? nullableText(input.announcement)
+          ? normalizeAnnouncement(input.announcement)
           : currentDevice.announcement,
         // Absent key keeps the stored icon; explicit null or
         // "" clears it (same shape as the network icon).
@@ -1070,7 +958,7 @@ export class PortalDatabase {
         input.interfaceId ?? null,
         input.petname.trim(),
         nullableText(input.description),
-        nullableText(input.announcement),
+        normalizeAnnouncement(input.announcement),
         input.port,
         input.protocol,
         input.scheme,
@@ -1135,7 +1023,7 @@ export class PortalDatabase {
         input.petname.trim(),
         nullableText(input.description),
         Object.hasOwn(input, "announcement")
-          ? nullableText(input.announcement)
+          ? normalizeAnnouncement(input.announcement)
           : currentService.announcement,
         input.port,
         input.protocol,
@@ -1679,11 +1567,12 @@ export class PortalDatabase {
   listPlugins(): PluginRecord[] {
     const rows = this.database
       .prepare(
-        "SELECT id, port, name, display_name, description, icon, settings_port, settings_path, actions, property_schema, created_at FROM plugins ORDER BY id",
+        "SELECT id, port, socket, name, display_name, description, icon, settings_port, settings_path, actions, property_schema, created_at FROM plugins ORDER BY id",
       )
       .all() as Array<{
       id: number;
       port: number | null;
+      socket: string | null;
       name: string | null;
       display_name: string | null;
       description: string | null;
@@ -1697,6 +1586,7 @@ export class PortalDatabase {
     return rows.map((row) => ({
       id: row.id,
       port: row.port,
+      socket: row.socket,
       name: row.name,
       displayName: row.display_name,
       description: row.description,
@@ -1713,10 +1603,10 @@ export class PortalDatabase {
     return this.listPlugins().find((plugin) => plugin.id === id) ?? null;
   }
 
-  createPlugin(port: number): PluginRecord {
+  createPlugin(port: number | null, socket: string | null = null): PluginRecord {
     const result = this.database
-      .prepare("INSERT INTO plugins (port, created_at) VALUES (?, ?)")
-      .run(port, Date.now());
+      .prepare("INSERT INTO plugins (port, socket, created_at) VALUES (?, ?, ?)")
+      .run(port, socket, Date.now());
     return this.getPlugin(Number(result.lastInsertRowid))!;
   }
 

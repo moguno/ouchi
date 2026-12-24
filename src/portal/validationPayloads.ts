@@ -25,6 +25,11 @@ import {
 } from "./validationFormats";
 import type { PortalDhcpRange } from "./types";
 import { validatePropertiesPayload } from "./validationProperties";
+import {
+  ANNOUNCEMENT_MAX_LINES,
+  ANNOUNCEMENT_MAX_LINE_LENGTH,
+  announcementLines,
+} from "./announcement";
 
 function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
@@ -79,10 +84,19 @@ function announcementIssue(input: Record<string, unknown>): ValidationIssue | nu
   if (typeof input.announcement !== "string") {
     return { path: "announcement", message: "アナウンスが不正です" };
   }
-  if (input.announcement.length > 100) {
+  // Multi-line (2026-12-22): one announcement per non-empty
+  // line, at most five lines of at most 100 characters each.
+  const lines = announcementLines(input.announcement);
+  if (lines.length > ANNOUNCEMENT_MAX_LINES) {
     return {
       path: "announcement",
-      message: "アナウンスは100文字以内で入力してください",
+      message: `アナウンスは${ANNOUNCEMENT_MAX_LINES}行以内で入力してください`,
+    };
+  }
+  if (lines.some((line) => line.length > ANNOUNCEMENT_MAX_LINE_LENGTH)) {
+    return {
+      path: "announcement",
+      message: `アナウンスは1行${ANNOUNCEMENT_MAX_LINE_LENGTH}文字以内で入力してください`,
     };
   }
   return null;

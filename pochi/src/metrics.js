@@ -1,10 +1,10 @@
 // SSH で収集した値の組から、ouchi の構造化 properties
 // （2026-12-05 設計）を作る。純粋関数のみ（項目定義は
-// settings.js から読む）。
-import { SETTING_ITEMS } from "./settings.js";
+// items.js から読む）。
+import { COLLECTION_ITEMS } from "./items.js";
 import { packageUpdatesItems } from "./updates.js";
 
-const ITEM_BY_NAME = new Map(SETTING_ITEMS.map((item) => [item.name, item]));
+const ITEM_BY_NAME = new Map(COLLECTION_ITEMS.map((item) => [item.name, item]));
 
 const GIB = 1024 * 1024 * 1024;
 
@@ -456,7 +456,20 @@ export function buildReportFromValues(
     if (Object.keys(items).length > 0) properties.Storage = { type: "map", items };
   }
 
-  return { properties, percents };
+  // 探索APIのサービスのかけら用に、表示上限（16件）で切る前の
+  // TCP Listen ポート一覧も返す。項目が hidden（収集自体を省く）
+  // または材料が無い場合は null（不明）で、0件（空配列）と区別する。
+  const collectedTcpPorts =
+    on("TCP ports") && Array.isArray(tcpPorts)
+      ? [
+          ...new Set(
+            tcpPorts.filter(
+              (port) => Number.isInteger(port) && port > 0 && port <= 65535,
+            ),
+          ),
+        ].sort((a, b) => a - b)
+      : null;
+  return { properties, percents, tcpPorts: collectedTcpPorts };
 }
 
 // spec として送るキー。OS や型番のような「そのマシンの素性」は
@@ -479,17 +492,16 @@ const SPEC_PROPERTY_KEYS = new Set([
 /**
  * 組み立てた properties をステータス行きと spec 行きに分ける。
  * どれも取れたキーだけを含む（空なら空オブジェクト）。
- * 行き先はキーで固定（設定で動かせない）。settings
- * （src/settings.js）が与えられた場合は、無効な項目を落とし、
- * ステータス項目で重要フラグがオンのものには property へ
- * important: true を付ける（カード表示用。spec には付けない）。
+ * 行き先はキーで固定（設定で動かせない）。送る／送らないは
+ * 収集側（display「なし」で enabled から外す）で決まるので、
+ * ここでは落とさない。ステータス項目で重要フラグがオンの
+ * ものには property へ important: true を付ける（カード表示用。
+ * spec には付けない）。
  */
-export function splitProperties(properties, settings = null) {
+export function splitProperties(properties) {
   const statusProperties = {};
   const specProperties = {};
   for (const [key, value] of Object.entries(properties ?? {})) {
-    const item = settings?.items?.[key];
-    if (item && !item.enabled) continue;
     if (SPEC_PROPERTY_KEYS.has(key)) {
       specProperties[key] = value;
     } else if (ITEM_BY_NAME.get(key)?.defaultImportant) {

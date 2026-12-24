@@ -63,6 +63,7 @@ export type DbOptions = {
   orphanServiceMigrationPath?: string;
   serviceDeviceMigrationPath?: string;
   serviceDeviceRequiredMigrationPath?: string;
+  pluginSocketMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -1206,6 +1207,28 @@ export function applySchemaAndMigrations(
         );
       }
 
+      // Plugin registration gains an optional Unix socket name
+      // (060, 2026-12-22): co-located plugins sharing the socket
+      // directory with ouchi receive events over the socket;
+      // the host port stays as the fallback.
+      const pluginColumnsForSocket = database
+        .prepare("PRAGMA table_info(plugins)")
+        .all() as Array<{ name: string }>;
+      if (
+        pluginColumnsForSocket.length > 0 &&
+        !pluginColumnsForSocket.some((column) => column.name === "socket")
+      ) {
+        const pluginSocketMigrationPath =
+          options.pluginSocketMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "060_plugin_socket.sql",
+          );
+        database.exec(readFileSync(pluginSocketMigrationPath, "utf8"));
+      }
+
       // The seed is a first-run convenience only. Once a ledger has
       // been seeded (or populated), the 'seeded' marker keeps it from
       // ever coming back — even when the user deletes every project
@@ -1235,12 +1258,14 @@ export function applySchemaAndMigrations(
           );
         }
         // The bundled pochi is registered by default in the
-        // initial database (port 8091, 2026-12-12). It is part
-        // of the seed only: existing databases are untouched,
-        // and unregistering it never brings it back.
+        // initial database (port 8091, 2026-12-12; socket
+        // pochi.sock since 2026-12-22, with the port kept as
+        // the fallback). It is part of the seed only: existing
+        // databases are untouched, and unregistering it never
+        // brings it back.
         database
           .prepare(
-            "INSERT INTO plugins (port, created_at) VALUES (8091, ?)",
+            "INSERT INTO plugins (port, socket, created_at) VALUES (8091, 'pochi.sock', ?)",
           )
           .run(Date.now());
         database

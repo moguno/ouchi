@@ -1,0 +1,205 @@
+/* Tips popup (2026-12-24): modeless, bottom right, above the
+   board but below dialogs. Summary is a few lines; detail
+   expands in place and may grow wider for PRE blocks. */
+.ouchi-tips-popup {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 900;
+  width: min(360px, calc(100vw - 36px));
+  max-height: calc(100dvh - 36px);
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #d8d5ee;
+  border-radius: 14px;
+  box-shadow: 0 14px 40px rgba(35, 40, 59, 0.28);
+  padding: 12px 14px;
+  font-size: 14px;
+  color: #23283b;
+}
+
+.ouchi-tips-popup:has(.ouchi-tips-detail) {
+  width: min(560px, calc(100vw - 36px));
+}
+
+.ouchi-tips-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+/* Lightbulb mark: amber, filled, large enough to pick out
+   at a glance; distinct from the purple action buttons. */
+.ouchi-tips-icon {
+  display: inline-flex;
+  flex: none;
+  color: #e8930c;
+}
+
+.ouchi-tips-title {
+  font-weight: 700;
+}
+
+.ouchi-tips-device {
+  color: #6b7194;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Cycle position badge, same pill as the announcement bubble. */
+.ouchi-tips-index {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f0effa;
+  box-shadow: inset 0 0 0 1px rgba(34, 47, 60, 0.12);
+  color: #24313d;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.ouchi-tips-index + .ouchi-tips-close {
+  margin-left: 0;
+}
+
+.ouchi-tips-popup .ouchi-tips-close {
+  margin-left: auto;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: #f0effa;
+  color: #23283b;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.ouchi-tips-summary {
+  margin: 4px 0 8px;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
+.ouchi-tips-item + .ouchi-tips-item {
+  border-top: 1px solid #eceafd;
+  padding-top: 8px;
+  margin-top: 8px;
+}
+
+.ouchi-tips-detail {
+  margin: 8px 0;
+}
+
+.ouchi-tips-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Jump button inside the detail explanation, under the
+   first block it belongs to. */
+.ouchi-tips-detail-actions {
+  margin: 4px 0 10px;
+}
+
+/* Filled purple buttons in both areas: plugin operations
+   (declared actions, ouchi-internal links) and the system
+   詳細/たたむ button. Areas separate them, not styling. */
+.ouchi-tips-popup .ouchi-tips-button {
+  font: inherit;
+  font-size: 13.5px;
+  background: #6259d8;
+  color: #fff;
+  border: none;
+  border-radius: 9px;
+  padding: 7px 16px;
+  cursor: pointer;
+}
+
+/* System area: hairline-separated footer holding only the
+   詳細/たたむ button, at the end of the content it opens
+   and closes — never in the plugin button row. The button
+   itself is the same filled purple design as before. */
+.ouchi-tips-disclosure {
+  border-top: 1px solid #eceafd;
+  margin-top: 10px;
+  padding-top: 8px;
+}
+
+.ouchi-tips-error {
+  color: #c62828;
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+/* PRE copy affordance, shared with report text blocks. */
+.ouchi-report-pre-wrap {
+  position: relative;
+}
+
+.ouchi-report-pre-wrap pre {
+  background: #f5f6fa;
+  color: inherit;
+  border-radius: 10px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ouchi-tips-detail .ouchi-report-pre-wrap pre {
+  background: #23283b;
+  color: #f2f3fa;
+}
+
+.ouchi-report-pre-wrap .ouchi-report-pre-copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font: inherit;
+  font-size: 12.5px;
+  background: #3a4060;
+  color: #fff;
+  border: none;
+  border-radius: 7px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+/* The PRE copy is the copy affordance in Tips detail; the
+   report block copy would duplicate it. */
+.ouchi-tips-detail .ouchi-report-block-copy {
+  display: none;
+}
+
+.ouchi-tips-detail .ouchi-report-text-block {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ouchi-report-pre-wrap {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ouchi-report-pre-wrap pre {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.ouchi-report-pre-wrap .ouchi-report-pre-copy {
+  z-index: 1;
+}
+
+.ouchi-tips-detail .ouchi-report-markdown,
+.ouchi-tips-detail .ouchi-report-text-block,
+.ouchi-tips-detail .ouchi-report-pre-wrap {
+  width: 100%;
+  box-sizing: border-box;
+}

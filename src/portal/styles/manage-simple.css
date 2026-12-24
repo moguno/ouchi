@@ -1013,7 +1013,8 @@
   }
 }
 
-/* Announcement editor (2026-12-20): one line plus its count. */
+/* Announcement editor (2026-12-20, multi-line 2026-12-22):
+   one announcement per line, plus the line count. */
 .ouchi-announcement-input {
   box-sizing: border-box;
   width: 100%;
@@ -1021,6 +1022,8 @@
   border: 1px solid #b9c4ce;
   border-radius: 8px;
   font: inherit;
+  line-height: 1.5;
+  resize: vertical;
 }
 
 .ouchi-announcement-input:focus {

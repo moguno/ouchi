@@ -299,7 +299,8 @@
   cursor: pointer;
 }
 
-.ouchi-report-copy {
+/* Same specificity trap as explore-register: scope past base.css. */
+.ouchi-portal .ouchi-report-copy {
   background: #6259d8;
   border: 1px solid #6259d8;
   color: #fff;

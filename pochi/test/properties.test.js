@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   itemSlug,
   buildPropertySchema,
-  hiddenSpecItemNames,
+  hiddenItemNames,
+  resolveSshUser,
   resolveThresholds,
   resolveSshTimeoutMs,
   thresholdSeedEntries,
@@ -26,12 +27,24 @@ test("itemSlug: ouchi 側の正規化規則（小文字化、英数字以外→-
   assert.equal(itemSlug("  --A__B--  "), "a-b");
 });
 
-test("buildPropertySchema: projects は表示3値、devices はファイル指定としきい値、networks は巡回有効化", () => {
+test("buildPropertySchema: projects はSSHユーザー名と表示3値、devices はファイル指定としきい値、networks は巡回有効化", () => {
   const schema = buildPropertySchema();
+  // 先頭は SSH ユーザー名（string、既定 ouchi）
+  assert.deepEqual(schema.projects[0], {
+    name: "ssh.user",
+    displayName: "SSHユーザー名",
+    type: "string",
+    default: "ouchi",
+    placeholder: "ouchi",
+  });
+  // 環境変数 POCHI_SSH_USER 由来の初期値が既定・placeholder に入る
+  const custom = buildPropertySchema({ sshUserDefault: "monitor" });
+  assert.equal(custom.projects[0].default, "monitor");
+  assert.equal(custom.projects[0].placeholder, "monitor");
   // ステータス13項目＋スペック10項目ぶんの display.*
   // （map / array 項目も全体で1つ）
   assert.deepEqual(
-    schema.projects.map((d) => d.name),
+    schema.projects.slice(1).map((d) => d.name),
     [
       "display.cpu",
       "display.memory",
@@ -74,7 +87,7 @@ test("buildPropertySchema: projects は表示3値、devices はファイル指�
   assert.ok(
     schema.projects.length + schema.devices.length + schema.networks.length <= 64,
   );
-  for (const declaration of schema.projects) {
+  for (const declaration of schema.projects.slice(1)) {
     assert.equal(declaration.type, "select");
     assert.deepEqual(declaration.options, [
       { value: "important", displayName: "重要" },
@@ -85,7 +98,7 @@ test("buildPropertySchema: projects は表示3値、devices はファイル指�
   // default はステータス項目の重要既定を写し、スペック項目は
   // 全て normal（宣言だけで現行表示が変わらない）
   const defaults = Object.fromEntries(
-    schema.projects.map((d) => [d.name, d.default]),
+    schema.projects.slice(1).map((d) => [d.name, d.default]),
   );
   assert.deepEqual(defaults, {
     "display.cpu": "important",
@@ -198,7 +211,7 @@ test("resolveThresholds: 片側だけの指示はもう片側を種で補う", (
   assert.deepEqual(resolveThresholds(entity, SEED).CPU, { warn: 80, err: 99 });
 });
 
-test("thresholdSeedEntries / thresholdSeedDiff: 変わったキーだけを書く", () => {
+test("thresholdSeedEntries / thresholdSeedDiff: キーが無い場合だけ書く", () => {
   const entries = thresholdSeedEntries(SEED);
   assert.equal(entries.length, 10);
   assert.deepEqual(entries[0], {
@@ -208,7 +221,8 @@ test("thresholdSeedEntries / thresholdSeedDiff: 変わったキーだけを書�
   // プラグイン層が空なら全部書く
   assert.equal(thresholdSeedDiff({}, SEED).length, 10);
   assert.equal(thresholdSeedDiff(null, SEED).length, 10);
-  // 一致しているキーは書かない。指示層の値は見ない
+  // 既にあるキーは値が違っても書かない（種の元が変わっても
+  // 既存値を巻き戻さない）。指示層の値は見ない
   const entity = {
     pluginProperties: {
       "pochi.threshold.cpu.warning": "80",
@@ -217,16 +231,12 @@ test("thresholdSeedEntries / thresholdSeedDiff: 変わったキーだけを書�
     instructionProperties: { "pochi.threshold.cpu.warning": "60" },
   };
   const diff = thresholdSeedDiff(entity, SEED);
-  assert.equal(diff.length, 9);
+  assert.equal(diff.length, 8);
   assert.equal(
-    diff.some((entry) => entry.key === "pochi.threshold.cpu.warning"),
+    diff.some((entry) => entry.key.startsWith("pochi.threshold.cpu.")),
     false,
   );
-  assert.deepEqual(
-    diff.find((entry) => entry.key === "pochi.threshold.cpu.err"),
-    { key: "pochi.threshold.cpu.err", value: "90" },
-  );
-  // 全部一致していれば書かない
+  // 全部あれば書かない
   const full = {
     pluginProperties: Object.fromEntries(
       entries.map((entry) => [entry.key, entry.value]),
@@ -235,14 +245,14 @@ test("thresholdSeedEntries / thresholdSeedDiff: 変わったキーだけを書�
   assert.deepEqual(thresholdSeedDiff(full, SEED), []);
 });
 
-test("hiddenSpecItemNames: hidden のスペック項目だけを抑制対象にする", () => {
+test("hiddenItemNames: hidden の項目はステータス／スペック問わず抑制対象", () => {
   const project = {
     instructionProperties: {
       "pochi.display.os": "hidden",
       "pochi.display.cpu-model": "hidden",
       "pochi.display.kernel": "important",
       "pochi.display.hostname": "normal",
-      // ステータス項目は hidden でも対象にしない（ouchi 側が出し分ける）
+      // ステータス項目も hidden なら収集自体を省く（2026-12-22 一本化）
       "pochi.display.cpu": "hidden",
       "pochi.display.top-cpu": "hidden",
       // 不正値は送る側に倒す
@@ -251,21 +261,71 @@ test("hiddenSpecItemNames: hidden のスペック項目だけを抑制対象に�
     },
   };
   assert.deepEqual(
-    [...hiddenSpecItemNames(project)].sort(),
-    ["CPU model", "OS"],
+    [...hiddenItemNames(project)].sort(),
+    ["CPU", "CPU model", "OS", "Top CPU"],
   );
+  // プラグイン層（旧 settings.yaml の移行値）も効く。指示層が優先
+  const migrated = {
+    pluginProperties: { "pochi.display.fans": "hidden" },
+    instructionProperties: { "pochi.display.fans": "normal" },
+  };
+  assert.deepEqual([...hiddenItemNames(migrated)], []);
+  const migratedOnly = {
+    pluginProperties: { "pochi.display.fans": "hidden" },
+  };
+  assert.deepEqual([...hiddenItemNames(migratedOnly)], ["Fans"]);
   // 未設定・空・エンティティ無しは全て送る
-  assert.deepEqual([...hiddenSpecItemNames({})], []);
-  assert.deepEqual([...hiddenSpecItemNames(null)], []);
-  assert.deepEqual([...hiddenSpecItemNames(undefined)], []);
+  assert.deepEqual([...hiddenItemNames({})], []);
+  assert.deepEqual([...hiddenItemNames(null)], []);
+  assert.deepEqual([...hiddenItemNames(undefined)], []);
 });
 
-test("hiddenSpecItemNames: 指示層がプラグイン層に優先する", () => {
+test("resolveSshUser: 指示層＞プラグイン層＞フォールバック＞ouchi、不正値は倒す", () => {
+  assert.equal(
+    resolveSshUser(
+      {
+        instructionProperties: { "pochi.ssh.user": "alice" },
+        pluginProperties: { "pochi.ssh.user": "bob" },
+      },
+      "carol",
+    ),
+    "alice",
+  );
+  assert.equal(
+    resolveSshUser({ pluginProperties: { "pochi.ssh.user": "bob" } }, "carol"),
+    "bob",
+  );
+  assert.equal(resolveSshUser({}, "carol"), "carol");
+  assert.equal(resolveSshUser(null, undefined), "ouchi");
+  assert.equal(resolveSshUser({}, "Bad User!"), "ouchi");
+  // 不正な有効値（指示層が勝つ）はフォールバックへ倒す
+  // （収集は止めない。プラグイン層の移行値には戻らない）
+  assert.equal(
+    resolveSshUser(
+      {
+        instructionProperties: { "pochi.ssh.user": "Bad User!" },
+        pluginProperties: { "pochi.ssh.user": "bob" },
+      },
+      "carol",
+    ),
+    "carol",
+  );
+  // 前後の空白は取り除く
+  assert.equal(
+    resolveSshUser(
+      { instructionProperties: { "pochi.ssh.user": " alice " } },
+      "carol",
+    ),
+    "alice",
+  );
+});
+
+test("hiddenItemNames: 指示層がプラグイン層に優先する", () => {
   const project = {
     pluginProperties: { "pochi.display.os": "hidden" },
     instructionProperties: { "pochi.display.os": "normal" },
   };
-  assert.deepEqual([...hiddenSpecItemNames(project)], []);
+  assert.deepEqual([...hiddenItemNames(project)], []);
 });
 
 test("resolveSshTimeoutMs: 指示層の値を使い、指示層がプラグイン層に優先する", () => {

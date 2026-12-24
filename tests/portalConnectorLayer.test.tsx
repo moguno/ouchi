@@ -100,7 +100,14 @@ describe("PortalConnectorLayer endpoint labels", () => {
   it("shows the relation name at the line midpoint in always mode", () => {
     const { container } = render(
       <PortalConnectorLayer
-        connectors={[connector({ always: true, nameLabel: "PoE" })]}
+        connectors={[
+          connector({
+            always: true,
+            nameLabel: "PoE",
+            startLabel: "",
+            endLabel: "",
+          }),
+        ]}
         handlers={handlers}
       />,
     );
@@ -113,13 +120,51 @@ describe("PortalConnectorLayer endpoint labels", () => {
   it("shows the relation name at the midpoint while selected", () => {
     const { container } = render(
       <PortalConnectorLayer
-        connectors={[connector({ selected: true, nameLabel: "PoE" })]}
+        connectors={[
+          connector({
+            selected: true,
+            nameLabel: "PoE",
+            startLabel: "",
+            endLabel: "",
+          }),
+        ]}
         handlers={handlers}
       />,
     );
     expect(
       container.querySelector(".ouchi-relation-name-label"),
     ).toHaveTextContent("PoE");
+  });
+
+  it("hides the midpoint name in always mode when an endpoint label is set", () => {
+    const { container } = render(
+      <PortalConnectorLayer
+        connectors={[
+          connector({ always: true, nameLabel: "PoE", endLabel: "" }),
+        ]}
+        handlers={handlers}
+      />,
+    );
+    expect(
+      container.querySelector(".ouchi-relation-name-label"),
+    ).not.toBeInTheDocument();
+    // The endpoint label itself stays visible.
+    expect(screen.getByText("PSE")).toBeInTheDocument();
+  });
+
+  it("hides the midpoint name while selected when endpoint labels are set", () => {
+    const { container } = render(
+      <PortalConnectorLayer
+        connectors={[connector({ selected: true, nameLabel: "PoE" })]}
+        handlers={handlers}
+        tooltip={{ id: "r1-0-0", text: "PoE", x: 10, y: 10 }}
+      />,
+    );
+    expect(
+      container.querySelector(".ouchi-relation-name-label"),
+    ).not.toBeInTheDocument();
+    // The relation name is still available on hover, as in rc12.
+    expect(screen.getByRole("tooltip")).toHaveTextContent("PoE");
   });
 
   it("hides the relation name label when neither always nor selected", () => {
@@ -143,6 +188,10 @@ describe("PortalConnectorLayer endpoint labels", () => {
             system: true,
             tooltip: "踏み台",
             nameLabel: "踏み台",
+            // The system relation carries no endpoint labels, so
+            // its midpoint name label stays always-on.
+            startLabel: undefined,
+            endLabel: undefined,
           }),
         ]}
         handlers={handlers}

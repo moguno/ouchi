@@ -132,6 +132,7 @@
 .ouchi-portal-body > .ouchi-ipam-view,
 .ouchi-portal-body > .ouchi-memo-view,
 .ouchi-portal-body > .ouchi-manage-view,
+.ouchi-portal-body > .ouchi-explore-view,
 .ouchi-portal-body > .ouchi-launcher-view {
   flex: 1;
   min-width: 0;

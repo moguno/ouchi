@@ -306,6 +306,7 @@
 }
 
 .ouchi-m3 .ouchi-m3-row-value input[type="text"],
+.ouchi-m3 .ouchi-m3-row-value textarea,
 .ouchi-m3 .ouchi-m3-row-value select {
   width: 100%;
   font-size: 14.5px;
@@ -317,15 +318,24 @@
 }
 
 .ouchi-m3 .ouchi-m3-row-value input[type="text"]:hover,
+.ouchi-m3 .ouchi-m3-row-value textarea:hover,
 .ouchi-m3 .ouchi-m3-row-value select:hover {
   border-color: #ccd3dc;
 }
 
 .ouchi-m3 .ouchi-m3-row-value input[type="text"]:focus,
+.ouchi-m3 .ouchi-m3-row-value textarea:focus,
 .ouchi-m3 .ouchi-m3-row-value select:focus {
   border-color: #6259d8;
   background: #fff;
   outline: none;
+}
+
+.ouchi-m3 .ouchi-m3-row-value textarea {
+  box-sizing: border-box;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
 }
 
 .ouchi-m3 .ouchi-m3-readonly {
@@ -454,11 +464,21 @@
   box-shadow: inset 0 -2px 0 #6259d8;
 }
 
-/* Row icons: device category + unified interface mark */
+/* Row icons: device category + unified interface mark.
+   The label aligns text on the baseline (name + sublabel),
+   so every icon kind must opt out with align-self: center;
+   a baseline-aligned icon floats above the text. The device
+   icon wrapper and the network <img> were missing this. */
 .ouchi-m3 .ouchi-m3-item-label .ouchi-device-category-icon,
 .ouchi-m3 .ouchi-m3-interface-icon {
   width: 26px;
   height: 26px;
+  flex: none;
+  align-self: center;
+}
+
+.ouchi-m3 .ouchi-m3-item-label .ouchi-device-icon,
+.ouchi-m3 .ouchi-m3-item-label > img {
   flex: none;
   align-self: center;
 }

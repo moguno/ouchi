@@ -433,6 +433,34 @@ test("OuchiClient: ネットワーク一覧取得とアクティブIP報告（pl
   });
 });
 
+test("OuchiClient: 探索かけら報告（pluginId 名乗り）", async () => {
+  const calls = [];
+  const client = new OuchiClient("http://ouchi:3000", {
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return { ok: true, status: 200 };
+    },
+  });
+  client.setPluginId(2);
+  await client.reportDiscovery(10, {
+    ttlSeconds: 600,
+    interfaces: [{ ip: "192.168.0.11", route: ["192.168.0.32"] }],
+    services: [
+      { ip: "192.168.0.11", port: 22, protocol: "tcp", route: ["192.168.0.32"] },
+    ],
+  });
+  assert.equal(calls[0].url, "http://ouchi:3000/api/projects/10/discovery");
+  assert.equal(calls[0].init.method, "PUT");
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    ttlSeconds: 600,
+    interfaces: [{ ip: "192.168.0.11", route: ["192.168.0.32"] }],
+    services: [
+      { ip: "192.168.0.11", port: 22, protocol: "tcp", route: ["192.168.0.32"] },
+    ],
+    pluginId: 2,
+  });
+});
+
 test("OuchiClient: postReport は CloudEvents 形式で plugin-events へ投函する", async () => {
   const calls = [];
   const client = new OuchiClient("http://ouchi:3000", {

@@ -378,7 +378,8 @@
   cursor: default;
 }
 
-.ouchi-memo-save {
+/* Same specificity trap as explore-register: scope past base.css. */
+.ouchi-portal .ouchi-memo-save {
   background: #1a5fb4;
   color: #fff;
   border: 1px solid #1a5fb4;

@@ -102,8 +102,9 @@ export interface PortalDevice {
   category: PortalDeviceCategory;
   meterEnabled?: boolean;
   description?: string;
-  /** Human announcement (ledger/26): one line shown as a
-   * speech bubble. Absent/null = none. */
+  /** Human announcement (ledger/26): newline-separated lines,
+   * one announcement per line (max five, 100 chars each),
+   * shown as speech bubbles. Absent/null = none. */
   announcement?: string | null;
   /** Optional device icon (ledger/27); null/absent = the
    * category default derived on the display side. */
@@ -556,7 +557,8 @@ export interface PortalDeviceInput {
   meterEnabled: boolean;
   description?: string | null;
   /** Announcement: omitted keeps the stored value on update;
-   * explicit null or "" clears it. At most 100 characters. */
+   * explicit null or "" clears it. Newline-separated, at most
+   * five non-empty lines of at most 100 characters each. */
   announcement?: string | null;
   /** Device icon: omitted keeps the stored value on update;
    * explicit null or "" clears it. */

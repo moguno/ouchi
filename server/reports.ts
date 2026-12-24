@@ -99,8 +99,12 @@ function optionalText(
   return value.trim() === "" ? null : value;
 }
 
-function blockIssues(block: unknown, index: number): ValidationIssue[] {
-  const path = `data.blocks[${index}]`;
+export function reportBlockIssues(
+  block: unknown,
+  index: number,
+  pathPrefix = "data.blocks",
+): ValidationIssue[] {
+  const path = `${pathPrefix}[${index}]`;
   if (!isRecord(block) || typeof block.type !== "string" || block.type === "") {
     return [{ path, message: "type を持つオブジェクトで指定してください" }];
   }
@@ -248,7 +252,7 @@ export function validateReportData(
   } else {
     blocks = data.blocks as ReportBlock[];
     data.blocks.forEach((block, index) => {
-      issues.push(...blockIssues(block, index));
+      issues.push(...reportBlockIssues(block, index));
     });
   }
   if (issues.length > 0 || pluginId === null || title === null || projectId === null) {

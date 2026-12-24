@@ -14,9 +14,8 @@
 //   だけ巡回する。値はレジストリ2層解決（指示層優先）で読み、
 //   GET /api/networks の応答に含まれる instructionProperties /
 //   pluginProperties から取る。未設定・オフ・不正値は巡回
-//   しない。設定タブの全体オン/オフはマスタースイッチで、
-//   両方オンのネットワークだけ回る（main.js が全体オフで
-//   巡回自体を始めない）。
+//   しない。全体マスタースイッチは無い（2026-12-22 に廃止。
+//   止めるのはネットワークごとの discovery をオフにする）。
 // - 巡回周期は監視周期（60秒）とは別に5分。書き込みの
 //   ttlSeconds は600秒（周期の2倍）で、pochi が止まれば
 //   ouchi 側で stale になり NEW 表示が消える。
@@ -27,21 +26,31 @@
 //   ブロードキャストアドレスを除く。アドレス列挙は生成器で
 //   流し、大きな範囲でも全件をメモリに載せない。
 // - ping は1回・待ち1秒、同時実行は32まで。
-// - MAC アドレスは付けない。pochi は bridge ネットワークの
-//   コンテナで動き、LAN の ARP テーブルは見えない（見えるのは
-//   コンテナ側ネットワークの分だけ）ため、取れる範囲で付ける
-//   と誤った対応付けになりかねない。MAC が要る場合は LAN に
-//   直接居る探索プラグインの仕事とする。
+// - MAC アドレスは、スイープ後に ARP テーブル（/proc/net/arp）
+//   を読み、応答IPに一致する完全エントリがあればインターフェース
+//   かけらに付ける。読めない・一致しない場合は付けない
+//   （MAC なし報告は従来どおり）。active-ips 報告には付けない。
 // - ping 自体が実行できない環境（権限なし等）では、その
 //   ネットワークの書き込み自体をしない。空リストを書くと
 //   前回の結果を消してしまうためで、「探索できなかった」と
 //   「探索して何も無かった」を区別する。
+// - スイープで応答したIPは、探索API（PUT
+//   /api/projects/:id/discovery）へインターフェースのかけら
+//   としても報告する。自分の実NICのネットワーク、ステータス
+//   収集の TCP Listen ポート由来のサービスかけらと合わせて、
+//   プロジェクトごとに全量置換する
+//   （DiscoveryFragmentReporter）。観測経路 route はデバイスID
+//   の列で、pochi が直接見たものは空（IDなし）。自分の管理IPに
+//   一致する台帳デバイスが一意にあれば、そのIDを観測デバイス
+//   とする。サービスは踏み台チェイン＋対象デバイスID。
 // - 失敗（ouchi 到達不可・PUT 失敗）はログに残すだけで、
 //   監視本体は止めない。
 // - active-ips の PUT は pluginId 必須（送信元ごとにスロットが
 //   分かれるため）。connect / tick で自分の pluginId を知る前は
 //   書いても 400 になるので、巡回自体をスキップしてログに残す。
+import { readFileSync } from "node:fs";
 import { effectiveRegistryValue } from "./files.js";
+import { ownInterfaces } from "./initial-setup.js";
 
 /** 巡回周期の既定値（秒）。監視周期とは別に長めに取る。 */
 export const DISCOVERY_INTERVAL_SECONDS = 300;
@@ -54,6 +63,33 @@ export const DISCOVERY_CONCURRENCY = 32;
 
 /** ネットワークのレジストリで巡回有効化を読むキー。 */
 export const DISCOVERY_REGISTRY_KEY = "pochi.discovery";
+
+/**
+ * 探索API（PUT /api/projects/:id/discovery）へのかけら報告の
+ * ttlSeconds。巡回周期（5分）の2倍で、active-ips と揃える。
+ * スロットはプロジェクト＋プラグインごとの全量置換で、
+ * ネットワーク（自分の実NIC、巡回周期）・インターフェース
+ * （巡回、5分周期）・サービス（収集、60秒周期）の3種を1つの
+ * スロットに載せるため、直近の3種を保持して合わせて報告する
+ * （片方の更新で他方を消さない）。
+ */
+export const FRAGMENT_TTL_SECONDS = 600;
+
+/** かけら1種の上限（探索APIの契約）。 */
+const FRAGMENT_MAX_PER_KIND = 4096;
+
+/**
+ * ネットワーク／インターフェースのかけらの保持期限（ms）。
+ * 巡回で更新されなければ、ttl と同じ600秒で落とす（報告の
+ * たびに古い観測を新鮮に見せない）。
+ */
+const INTERFACE_FRAGMENT_EXPIRY_MS = FRAGMENT_TTL_SECONDS * 1000;
+
+/**
+ * サービスのかけらの保持期限の既定（ms）。収集周期60秒の
+ * 3周期分。収集が止まったデバイスのかけらはこれで落ちる。
+ */
+const SERVICE_FRAGMENT_EXPIRY_MS = 180 * 1000;
 
 /**
  * ネットワークで巡回が有効化されているか。レジストリ2層解決
@@ -162,6 +198,425 @@ export async function sweepNetwork(addresses, ping, { concurrency = DISCOVERY_CO
   return { addresses: found };
 }
 
+const MAC_PATTERN = /^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$/;
+
+/**
+ * /proc/net/arp の中身を IP -> MAC（小文字コロン形）の Map に
+ * する。完全エントリ（Flags の 0x2）だけを採用し、未解決
+ * （00:00:00:00:00:00）は落とす。
+ */
+export function parseArpTable(text) {
+  const byIp = new Map();
+  for (const line of String(text ?? "").split("\n").slice(1)) {
+    const fields = line.trim().split(/\s+/);
+    if (fields.length < 4) continue;
+    const [ip, , flags, mac] = fields;
+    if (ipv4ToInt(ip) === null) continue;
+    if ((Number.parseInt(flags, 16) & 0x2) === 0) continue;
+    if (!MAC_PATTERN.test(mac)) continue;
+    const normalized = mac.toLowerCase();
+    if (normalized === "00:00:00:00:00:00") continue;
+    byIp.set(ip, normalized);
+  }
+  return byIp;
+}
+
+/** ARP テーブルを読む。読めなければ空の Map（MAC なしで報告）。 */
+export function readArpTable(path = "/proc/net/arp") {
+  try {
+    return parseArpTable(readFileSync(path, "utf8"));
+  } catch {
+    return new Map();
+  }
+}
+
+function isValidProjectId(value) {
+  return Number.isInteger(value) && value > 0;
+}
+
+/**
+ * 探索APIへネットワーク／インターフェース／サービスのかけら
+ * を報告する保持係。
+ *
+ * - ネットワーク: 自分の実NICのCIDR。全プロジェクトへ同じ
+ *   一式を報告する（プラグインはプロジェクトに紐付かない）。
+ * - インターフェース: 巡回で応答したIP。ネットワークごとに
+ *   直近の結果を保持し、所属プロジェクトへ集約する。
+ * - サービス: ステータス収集で取得した TCP Listen ポート。
+ *   デバイスごとに直近の結果を保持し、所属プロジェクトへ
+ *   集約する。IPはデバイスの管理IP、protocol は tcp。
+ *   scheme は付けない: ポート番号だけでは HTTP/HTTPS とは
+ *   特定できず（名前解決もしない決め）、推測で付けない。
+ * - 観測経路 route はデバイスIDの列（末尾が観測デバイス、
+ *   手前が踏み台チェイン）。pochi が直接見たものは空（IDなし）
+ *   が原則で、自分の実NICアドレスが台帳デバイスの管理IPに
+ *   一意に一致するプロジェクトでは、そのデバイスIDを観測
+ *   デバイスとする（管理IP以外のアドレスでは同定しない）。
+ *   サービスは踏み台ホップのデバイスID列＋対象デバイスID。
+ *   ホップのデバイスIDが取れない経路は組み立てられないので、
+ *   そのデバイスのサービスかけらは報告しない。
+ * - 報告前にデバイス一覧で経路を検証し、管理IPの無い（＝
+ *   管理IPから観測したと認められない）デバイスを含むかけらは
+ *   落とす。デバイス一覧が取れない周期は報告自体を送らない
+ *   （保持は続ける）。
+ * - 報告はプロジェクトごとに1回で、直近の3種を合わせて
+ *   全量置換する。以前報告したプロジェクトが空になったら
+ *   空の報告を1回送ってスロットを消す。
+ * - 保持期限を過ぎた観測は報告から落とす（ネットワーク／
+ *   インターフェース600秒、サービスは収集周期の3倍が目安）。
+ *   pochi 自体が止まれば ttlSeconds（600秒）で ouchi 側が
+ *   stale にする。
+ * - 失敗はログに残すだけで、監視・巡回は止めない。
+ */
+export class DiscoveryFragmentReporter {
+  constructor({
+    client,
+    log,
+    logError,
+    ownInterfacesFn = () => ownInterfaces(),
+    now = () => Date.now(),
+    serviceExpiryMs = SERVICE_FRAGMENT_EXPIRY_MS,
+  }) {
+    this.client = client;
+    this.log = log;
+    this.logError = logError;
+    this.ownInterfacesFn = ownInterfacesFn;
+    this.now = now;
+    this.serviceExpiryMs = serviceExpiryMs;
+    // projectId -> {cidrs, updatedAtMs}（自分の実NIC）
+    this.networksByProject = new Map();
+    // networkId -> {projectId, addresses, updatedAtMs}
+    this.interfacesByNetwork = new Map();
+    // deviceId -> {projectId, ip, ports, jumpRoute, updatedAtMs}
+    this.servicesByDevice = new Map();
+    // 空になったプロジェクトへ消去報告を送るための記録。
+    this.reportedProjects = new Set();
+    // 報告の直列化（巡回と収集が並行に flush しても混ざらない）。
+    this.chain = Promise.resolve();
+  }
+
+  /**
+   * 自分の実NICのネットワークを全プロジェクト分差し替える。
+   * projectIds は現在のプロジェクト一覧で、消えた
+   * プロジェクトの保持は落とす（空報告の対象には残す）。
+   */
+  updateOwnNetworks(projectIds) {
+    let own = [];
+    try {
+      own = this.ownInterfacesFn() ?? [];
+    } catch {
+      own = [];
+    }
+    const cidrs = [
+      ...new Set(
+        own
+          .map((iface) => iface?.cidr)
+          .filter((cidr) => parseCidr(cidr ?? "") !== null),
+      ),
+    ].sort();
+    const current = new Set();
+    for (const projectId of projectIds ?? []) {
+      if (!isValidProjectId(projectId)) continue;
+      current.add(projectId);
+      this.networksByProject.set(projectId, {
+        cidrs,
+        updatedAtMs: this.now(),
+      });
+    }
+    for (const projectId of [...this.networksByProject.keys()]) {
+      if (!current.has(projectId)) this.networksByProject.delete(projectId);
+    }
+  }
+
+  /**
+   * 巡回の結果をネットワーク単位で差し替える。addresses は
+   * IP 文字列、または ARP で引けた MAC 付きの {ip, mac}。
+   */
+  updateInterfaces(network, addresses) {
+    if (!network || !Number.isInteger(network.id)) return;
+    if (!isValidProjectId(network.projectId)) return;
+    const byIp = new Map();
+    for (const entry of addresses ?? []) {
+      const ip = typeof entry === "string" ? entry : entry?.ip;
+      if (!ip || byIp.has(ip)) continue;
+      const mac =
+        typeof entry === "object" && MAC_PATTERN.test(entry?.mac ?? "")
+          ? entry.mac.toLowerCase()
+          : undefined;
+      byIp.set(ip, mac ? { ip, mac } : { ip });
+    }
+    this.interfacesByNetwork.set(network.id, {
+      projectId: network.projectId,
+      addresses: [...byIp.values()],
+      updatedAtMs: this.now(),
+    });
+  }
+
+  /**
+   * 巡回対象（有効化されたネットワーク）から外れたネットワーク
+   * のかけらを落とす。ネットワーク一覧が取れた巡回でのみ呼ぶ。
+   */
+  retainInterfaceNetworks(networkIds) {
+    for (const id of [...this.interfacesByNetwork.keys()]) {
+      if (!networkIds.has(id)) this.interfacesByNetwork.delete(id);
+    }
+  }
+
+  /**
+   * デバイスの TCP Listen ポートを差し替える。ports が null
+   * （項目 hidden で収集を省いた）はそのデバイス分を消す。
+   * undefined（不明）は直近を保持し、期限切れで落とす。
+   */
+  updateServices({ deviceId, projectId, ip, ports, jumpRoute }) {
+    if (deviceId == null) return;
+    if (ports === null) {
+      this.servicesByDevice.delete(deviceId);
+      return;
+    }
+    if (!Array.isArray(ports)) return;
+    if (!isValidProjectId(projectId) || ipv4ToInt(ip ?? "") === null) {
+      // プロジェクトが特定できない周期（レジストリ取得失敗等）は
+      // 直近を保持し、期限切れで落とす。
+      return;
+    }
+    this.servicesByDevice.set(deviceId, {
+      projectId,
+      ip,
+      ports: [
+        ...new Set(
+          ports.filter(
+            (port) => Number.isInteger(port) && port > 0 && port <= 65535,
+          ),
+        ),
+      ].sort((a, b) => a - b),
+      jumpRoute: Array.isArray(jumpRoute) ? jumpRoute : null,
+      updatedAtMs: this.now(),
+    });
+  }
+
+  /** 情報取得対象から外れたデバイスのサービスかけらを落とす。 */
+  retainServiceDevices(deviceIds) {
+    for (const id of [...this.servicesByDevice.keys()]) {
+      if (!deviceIds.has(id)) this.servicesByDevice.delete(id);
+    }
+  }
+
+  /**
+   * プロジェクトごとの報告ペイロードを組み立てる（期限切れは
+   * 落とす）。devices は台帳のデバイス一覧（管理IP付き）で、
+   * 経路のデバイスが同一プロジェクトで管理IPを持つことの
+   * 検証と、pochi 自身の同定に使う。devices が null の場合は
+   * 検証できないため何も組み立てない（null を返す）。
+   */
+  buildReports(devices) {
+    if (!Array.isArray(devices)) return null;
+    const nowMs = this.now();
+    let own = [];
+    try {
+      own = this.ownInterfacesFn() ?? [];
+    } catch {
+      own = [];
+    }
+    const ownAddresses = new Set(
+      own.map((iface) => iface?.address).filter(Boolean),
+    );
+    // 管理IPのあるデバイスだけが経路の要素になれる。
+    const managementIpByDevice = new Map();
+    const deviceById = new Map();
+    for (const device of devices) {
+      if (!device || !Number.isInteger(device.id)) continue;
+      deviceById.set(device.id, device);
+      const management = (device.interfaces ?? []).find(
+        (iface) => iface?.id === device.managementInterfaceId,
+      );
+      if (management?.ip && ipv4ToInt(management.ip) !== null) {
+        managementIpByDevice.set(device.id, management.ip);
+      }
+    }
+    const routeDeviceValid = (projectId, deviceId) =>
+      managementIpByDevice.has(deviceId) &&
+      deviceById.get(deviceId)?.projectId === projectId;
+    // pochi 自身の同定: 自分の実NICアドレスが管理IPに一致する
+    // デバイスがプロジェクト内に一意にある場合だけ。
+    const selfDeviceByProject = new Map();
+    const selfCandidates = new Map();
+    for (const [deviceId, ip] of managementIpByDevice) {
+      if (!ownAddresses.has(ip)) continue;
+      const projectId = deviceById.get(deviceId).projectId;
+      const list = selfCandidates.get(projectId) ?? [];
+      list.push(deviceId);
+      selfCandidates.set(projectId, list);
+    }
+    for (const [projectId, list] of selfCandidates) {
+      if (list.length === 1) selfDeviceByProject.set(projectId, list[0]);
+    }
+    const directRoute = (projectId) => {
+      const selfId = selfDeviceByProject.get(projectId);
+      return selfId ? [selfId] : [];
+    };
+
+    const byProject = new Map();
+    const slotFor = (projectId) => {
+      let slot = byProject.get(projectId);
+      if (!slot) {
+        slot = {
+          networks: new Map(),
+          interfaces: new Map(),
+          services: new Map(),
+        };
+        byProject.set(projectId, slot);
+      }
+      return slot;
+    };
+    for (const [projectId, entry] of [...this.networksByProject]) {
+      if (nowMs - entry.updatedAtMs > INTERFACE_FRAGMENT_EXPIRY_MS) {
+        this.networksByProject.delete(projectId);
+        continue;
+      }
+      if (entry.cidrs.length === 0) continue;
+      const route = directRoute(projectId);
+      const slot = slotFor(projectId);
+      for (const cidr of entry.cidrs) {
+        slot.networks.set(`${route.join(">")}|${cidr}`, {
+          cidr,
+          route: [...route],
+        });
+      }
+    }
+    for (const [networkId, entry] of [...this.interfacesByNetwork]) {
+      if (nowMs - entry.updatedAtMs > INTERFACE_FRAGMENT_EXPIRY_MS) {
+        this.interfacesByNetwork.delete(networkId);
+        continue;
+      }
+      const route = directRoute(entry.projectId);
+      const slot = slotFor(entry.projectId);
+      for (const address of entry.addresses) {
+        const fragment = { ip: address.ip, route: [...route] };
+        if (address.mac) fragment.mac = address.mac;
+        slot.interfaces.set(`${route.join(">")}|${address.ip}`, fragment);
+      }
+    }
+    for (const [deviceId, entry] of [...this.servicesByDevice]) {
+      if (nowMs - entry.updatedAtMs > this.serviceExpiryMs) {
+        this.servicesByDevice.delete(deviceId);
+        continue;
+      }
+      // 経路は踏み台ホップのデバイスID列＋対象デバイスID。
+      // ホップのIDが欠ける・管理IPが無い経路は組み立てない。
+      const hops = entry.jumpRoute ?? [];
+      const hopIds = hops.map((hop) => hop?.deviceId);
+      if (
+        hopIds.some((id) => !Number.isInteger(id) || id <= 0) ||
+        !routeDeviceValid(entry.projectId, deviceId) ||
+        hopIds.some((id) => !routeDeviceValid(entry.projectId, id))
+      ) {
+        continue;
+      }
+      const route = [...hopIds, deviceId];
+      if (new Set(route).size !== route.length) continue;
+      const slot = slotFor(entry.projectId);
+      for (const port of entry.ports) {
+        slot.services.set(`${route.join(">")}|${entry.ip}|${port}|tcp`, {
+          ip: entry.ip,
+          port,
+          protocol: "tcp",
+          route: [...route],
+        });
+      }
+    }
+    const reports = new Map();
+    for (const [projectId, slot] of byProject) {
+      reports.set(projectId, {
+        ttlSeconds: FRAGMENT_TTL_SECONDS,
+        networks: [...slot.networks.values()]
+          .sort((a, b) => a.cidr.localeCompare(b.cidr))
+          .slice(0, FRAGMENT_MAX_PER_KIND),
+        interfaces: [...slot.interfaces.values()]
+          .sort((a, b) => ipv4ToInt(a.ip) - ipv4ToInt(b.ip))
+          .slice(0, FRAGMENT_MAX_PER_KIND),
+        services: [...slot.services.values()]
+          .sort(
+            (a, b) =>
+              ipv4ToInt(a.ip) - ipv4ToInt(b.ip) || a.port - b.port,
+          )
+          .slice(0, FRAGMENT_MAX_PER_KIND),
+      });
+    }
+    return reports;
+  }
+
+  /**
+   * 直近の3種をプロジェクトごとに報告する。pluginId 未判明・
+   * クライアント未対応の間は送らない（保持は続ける）。
+   * 例外は外へ出さない。
+   */
+  flush() {
+    this.chain = this.chain.then(() => this.flushOnce());
+    return this.chain;
+  }
+
+  async flushOnce() {
+    if (
+      !this.client?.pluginId ||
+      typeof this.client.reportDiscovery !== "function"
+    ) {
+      return;
+    }
+    // 経路のデバイスIDは台帳で検証してから送る。デバイス一覧が
+    // 取れない周期は送らない（保持は続け、次周期に再送する）。
+    let devices = null;
+    if (typeof this.client.fetchDevices === "function") {
+      try {
+        devices = await this.client.fetchDevices();
+      } catch {
+        devices = null;
+      }
+    }
+    const reports = this.buildReports(devices);
+    if (!reports) {
+      return;
+    }
+    // 以前報告して空になったプロジェクトは、空の報告で消す。
+    for (const projectId of this.reportedProjects) {
+      if (!reports.has(projectId)) {
+        reports.set(projectId, {
+          ttlSeconds: FRAGMENT_TTL_SECONDS,
+          networks: [],
+          interfaces: [],
+          services: [],
+        });
+      }
+    }
+    for (const [projectId, report] of reports) {
+      try {
+        const response = await this.client.reportDiscovery(projectId, report);
+        if (!response?.ok) {
+          this.logError(
+            `探索かけらの報告に失敗しました (project ${projectId}): HTTP ${response?.status}`,
+          );
+          continue;
+        }
+        if (
+          report.networks.length === 0 &&
+          report.interfaces.length === 0 &&
+          report.services.length === 0
+        ) {
+          this.reportedProjects.delete(projectId);
+        } else {
+          this.reportedProjects.add(projectId);
+        }
+        this.log(
+          `探索かけらを報告しました (project ${projectId}): ネットワーク ${report.networks.length} 件 / インターフェース ${report.interfaces.length} 件 / サービス ${report.services.length} 件`,
+        );
+      } catch (error) {
+        this.logError(
+          `探索かけらの報告に失敗しました (project ${projectId}): ${error instanceof Error ? error.message : error}`,
+        );
+      }
+    }
+  }
+}
+
 /**
  * 巡回を1回行う: ネットワーク一覧を取得し、巡回が有効化され
  * CIDR のあるものごとにスイープして active-ips へ書き込む。
@@ -170,7 +625,7 @@ export async function sweepNetwork(addresses, ping, { concurrency = DISCOVERY_CO
  * 出さない。戻り値は
  * {networks: 書き込んだ件数, skipped: スキップした件数}。
  */
-export async function runDiscovery({ client, ping, log, logError }) {
+export async function runDiscovery({ client, ping, log, logError, fragments, arpTableFn = readArpTable }) {
   if (!client.pluginId) {
     log(
       "ネットワーク巡回: 自分の pluginId が未判明のためスキップします（active-ips の書き込みには pluginId が必須です）",
@@ -185,6 +640,34 @@ export async function runDiscovery({ client, ping, log, logError }) {
       `ネットワーク巡回: ネットワーク一覧の取得に失敗しました: ${error instanceof Error ? error.message : error}`,
     );
     return { networks: 0, skipped: 0 };
+  }
+  // 巡回対象から外れたネットワークのインターフェースかけらは
+  // 落とす（一覧が取れた巡回でのみ。取得失敗時は直近を保持）。
+  if (fragments) {
+    // 自分の実NICのネットワークは全プロジェクトへ報告する。
+    // プロジェクト一覧が取れない場合は保持を更新しない
+    // （直近を期限切れまで残す）。
+    if (typeof client.fetchProjects === "function") {
+      try {
+        const projects = await client.fetchProjects();
+        if (Array.isArray(projects)) {
+          fragments.updateOwnNetworks(
+            projects.map((project) => project?.id),
+          );
+        }
+      } catch {
+        // 保持を更新しないだけ。巡回は続ける。
+      }
+    }
+    const enabledIds = new Set(
+      (Array.isArray(networks) ? networks : [])
+        .filter(
+          (network) =>
+            network && Number.isInteger(network.id) && isDiscoveryEnabled(network),
+        )
+        .map((network) => network.id),
+    );
+    fragments.retainInterfaceNetworks(enabledIds);
   }
   let written = 0;
   let skipped = 0;
@@ -214,6 +697,23 @@ export async function runDiscovery({ client, ping, log, logError }) {
       logError(`ネットワーク巡回: ${label} を探索できません: ${sweep.unavailable}`);
       continue;
     }
+    // 応答IPはインターフェースのかけらとしても保持する
+    // （active-ips 報告の成否とは独立。観測自体は済んでいる）。
+    // スイープ直後の ARP テーブルで引けた MAC を付ける。
+    if (fragments) {
+      let arp = new Map();
+      try {
+        arp = arpTableFn() ?? new Map();
+      } catch {
+        arp = new Map();
+      }
+      fragments.updateInterfaces(
+        network,
+        sweep.addresses.map((ip) =>
+          arp.has(ip) ? { ip, mac: arp.get(ip) } : ip,
+        ),
+      );
+    }
     try {
       const response = await client.reportActiveIps(
         network.id,
@@ -238,5 +738,7 @@ export async function runDiscovery({ client, ping, log, logError }) {
       );
     }
   }
+  // 直近のサービスかけらと合わせてプロジェクトごとに報告する。
+  if (fragments) await fragments.flush();
   return { networks: written, skipped };
 }

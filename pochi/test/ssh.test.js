@@ -1708,3 +1708,4 @@ test("全SSH接続でホスト鍵確認を無視し、HostKeyAlias は使わな�
   }
   assert.ok(!files.args.some((arg) => arg.includes("HostKeyAlias")));
 });
+

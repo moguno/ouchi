@@ -169,10 +169,23 @@ export function MarkdownText({ text }: { text: string }) {
   for (const line of lines) {
     if (code !== null) {
       if (line.startsWith("```")) {
+        const preText = code.join("\n");
         blocks.push(
-          <pre key={`pre-${blocks.length}`}>
-            <code>{code.join("\n")}</code>
-          </pre>,
+          <div className="ouchi-report-pre-wrap" key={`pre-${blocks.length}`}>
+            <pre>
+              <code>{preText}</code>
+            </pre>
+            <button
+              aria-label="このコードをコピー"
+              className="ouchi-report-pre-copy"
+              onClick={() => {
+                void navigator.clipboard.writeText(preText).catch(() => {});
+              }}
+              type="button"
+            >
+              コピー
+            </button>
+          </div>,
         );
         code = null;
       } else {
@@ -217,10 +230,23 @@ export function MarkdownText({ text }: { text: string }) {
     }
   }
   if (code !== null) {
+    const preText = code.join("\n");
     blocks.push(
-      <pre key={`pre-${blocks.length}`}>
-        <code>{code.join("\n")}</code>
-      </pre>,
+      <div className="ouchi-report-pre-wrap" key={`pre-${blocks.length}`}>
+        <pre>
+          <code>{preText}</code>
+        </pre>
+        <button
+          aria-label="このコードをコピー"
+          className="ouchi-report-pre-copy"
+          onClick={() => {
+            void navigator.clipboard.writeText(preText).catch(() => {});
+          }}
+          type="button"
+        >
+          コピー
+        </button>
+      </div>,
     );
   }
   flushParagraph();
@@ -228,7 +254,7 @@ export function MarkdownText({ text }: { text: string }) {
   return <div className="ouchi-report-markdown">{blocks}</div>;
 }
 
-function ReportBlockView({
+export function ReportBlockView({
   block,
   onCopyError,
 }: {

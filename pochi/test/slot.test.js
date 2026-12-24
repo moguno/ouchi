@@ -42,14 +42,24 @@ const JOIN = {
   name: "pochi",
   displayName: "pochi.local",
   description: "デバイスの死活監視と情報収集を行うプラグイン",
-  settings: { port: 8091, path: "/" },
+  // 設定画面は無い。ポートだけの発表はファイル／ログ
+  // コールバック先の名乗り（path を送らない）
+  settings: { port: 8091 },
   actions: [
-    { id: "send-public-key", label: "デバイス監視用のSSH公開鍵を入手", presentation: "button" },
+    { id: "send-public-key", label: "デバイス監視用のSSH公開鍵を入手", presentation: "button" }
   ],
   propertySchema: {
     // 表示3値はプロジェクト単位。ステータス項目の default は重要
     // 既定を写し、スペック項目は全て normal
     projects: [
+      // SSH ユーザー名はプロジェクト単位（既定 ouchi）
+      {
+        name: "ssh.user",
+        displayName: "SSHユーザー名",
+        type: "string",
+        default: "ouchi",
+        placeholder: "ouchi",
+      },
       displayDeclaration("CPU", "cpu", "important"),
       displayDeclaration("Memory", "memory", "important"),
       displayDeclaration("Swap", "swap", "normal"),
@@ -279,7 +289,7 @@ test("createPochi: connect を受けるとクライアントのベース URL が
       dataDir: "data",
       sshUser: "ouchi",
       webPort: 0,
-      slotSettingsPort: 8091,
+      callbackPort: 8091,
     },
     {
       client,
@@ -309,8 +319,6 @@ test("POST /events は tick 応答 JSON を返し、cycleDue を応答後に通�
   const slot = new MailSlot({ ticksPerCycle: 12 });
   let cycleDueCount = 0;
   const server = createWebServer({
-    publicKey: "ssh-ed25519 AAAA test",
-    fingerprint: "SHA256:xyz",
     slotHandler: (body) => slot.handleEvent(body),
     onCycleDue: () => {
       cycleDueCount += 1;
@@ -330,9 +338,9 @@ test("POST /events は tick 応答 JSON を返し、cycleDue を応答後に通�
     // 不正な JSON は 400
     const bad = await fetch(`${base}/events`, { method: "POST", body: "not-json" });
     assert.equal(bad.status, 400);
-    // 静的ページは従来どおり
+    // 設定画面は廃止済み（案内ページは 404）
     const page = await fetch(`${base}/`);
-    assert.equal(page.status, 200);
+    assert.equal(page.status, 404);
   } finally {
     server.close();
   }
@@ -381,6 +389,11 @@ test("createPochi: アクション実行でSSHユーザー名と公開鍵と監�
     async fetchTargets() {
       return { reachability: [], info: [], timeoutSeconds: 300, reportTemplates: {} };
     },
+    // SSH ユーザー名はプロジェクトの指示層 pochi.ssh.user
+    async fetchProject(projectId) {
+      assert.equal(projectId, 3);
+      return { id: 3, instructionProperties: { "pochi.ssh.user": "monitor" } };
+    },
   };
   const pochi = createPochi(
     {
@@ -392,7 +405,7 @@ test("createPochi: アクション実行でSSHユーザー名と公開鍵と監�
       dataDir: "data",
       sshUser: "ouchi",
       webPort: 0,
-      slotSettingsPort: 8091,
+      callbackPort: 8091,
     },
     {
       client,
@@ -403,10 +416,6 @@ test("createPochi: アクション実行でSSHユーザー名と公開鍵と監�
         fingerprint: "SHA256:xyz",
       },
       loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
-      loadSettings: async () => ({
-        settings: { items: {}, thresholds: {}, sshUser: "monitor", networkDiscovery: false },
-        error: null,
-      }),
     },
   );
   pochi.handleSlotEvent({
@@ -422,7 +431,7 @@ test("createPochi: アクション実行でSSHユーザー名と公開鍵と監�
   assert.equal(reports[0].id, "send-public-key-req-9");
   assert.equal(reports[0].projectId, 3);
   assert.equal(reports[0].level, "info");
-  // SSHユーザー名は設定値、公開鍵は単体の text ブロック（鍵だけコピー用）
+  // SSHユーザー名はプロジェクトの pochi.ssh.user、公開鍵は単体の text ブロック（鍵だけコピー用）
   assert.equal(reports[0].blocks.length, 3);
   assert.deepEqual(reports[0].blocks[0], {
     type: "key-value",
@@ -432,7 +441,7 @@ test("createPochi: アクション実行でSSHユーザー名と公開鍵と監�
     type: "text",
     text: "ssh-ed25519 AAAAPUBLIC pochi@ouchi-pochi",
   });
-  // 監視開始手順は別ブロックで、設定値のユーザー名が反映される
+  // 監視開始手順は別ブロックで、解決したユーザー名が反映される
   const guide = reports[0].blocks[2];
   assert.equal(guide.type, "text");
   assert.match(guide.text, /sudo useradd -m -s \/bin\/sh monitor/);
@@ -446,3 +455,4 @@ test("createPochi: アクション実行でSSHユーザー名と公開鍵と監�
   // 秘密鍵らしきものはどこにも入らない
   assert.doesNotMatch(JSON.stringify(reports[0]), /PRIVATE|id_ed25519(?!-)/);
 });
+

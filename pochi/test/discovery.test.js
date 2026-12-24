@@ -8,6 +8,9 @@ import {
   runDiscovery,
   isDiscoveryEnabled,
   DISCOVERY_TTL_SECONDS,
+  DiscoveryFragmentReporter,
+  parseArpTable,
+  FRAGMENT_TTL_SECONDS,
 } from "../src/discovery.js";
 
 /** 巡回が有効化されたネットワークのフィクスチャ。 */
@@ -230,4 +233,369 @@ test("runDiscovery: 一覧取得の失敗・PUT 失敗でも例外を出さず�
   const result = await runDiscovery({ client, ping, ...silent });
   assert.deepEqual(result, { networks: 1, skipped: 2 });
   assert.equal(client.reports.length, 3);
+});
+
+function ledgerDevice(id, projectId, ip) {
+  return {
+    id,
+    projectId,
+    managementInterfaceId: id * 100,
+    interfaces: ip ? [{ id: id * 100, ip }] : [],
+  };
+}
+
+const LEDGER_DEVICES = [
+  ledgerDevice(2, 10, "192.168.0.11"),
+  ledgerDevice(3, 20, "192.168.0.12"),
+  ledgerDevice(5, 10, "10.0.0.5"),
+];
+
+function fakeFragmentClient({
+  pluginId = 2,
+  devices = LEDGER_DEVICES,
+  devicesError = null,
+} = {}) {
+  const reports = [];
+  return {
+    reports,
+    pluginId,
+    async fetchDevices() {
+      if (devicesError) throw devicesError;
+      return devices;
+    },
+    async reportDiscovery(projectId, report) {
+      reports.push({ projectId, report });
+      return { ok: true, status: 200 };
+    },
+  };
+}
+
+const OWN = [{ name: "eth0", address: "192.168.0.32", cidr: "192.168.0.0/24" }];
+
+function fragmentReporter(client, extra = {}) {
+  return new DiscoveryFragmentReporter({
+    client,
+    ...silent,
+    ownInterfacesFn: () => OWN,
+    ...extra,
+  });
+}
+
+test("かけら報告: インターフェースとサービスをプロジェクトごとに合わせて全量置換する", async () => {
+  const client = fakeFragmentClient();
+  const fragments = fragmentReporter(client);
+  fragments.updateInterfaces(
+    { id: 1, projectId: 10 },
+    ["192.168.0.11", "192.168.0.1", "192.168.0.11"],
+  );
+  fragments.updateServices({
+    deviceId: 2,
+    projectId: 10,
+    ip: "192.168.0.11",
+    ports: [443, 22, 443],
+    jumpRoute: null,
+  });
+  fragments.updateServices({
+    deviceId: 3,
+    projectId: 20,
+    ip: "192.168.0.12",
+    ports: [80],
+    jumpRoute: null,
+  });
+  await fragments.flush();
+  assert.deepEqual(client.reports, [
+    {
+      projectId: 10,
+      report: {
+        ttlSeconds: FRAGMENT_TTL_SECONDS,
+        networks: [],
+        // pochi 自身に一致する台帳デバイスが無いので直接観測は
+        // IDなし（空の経路）
+        interfaces: [
+          { ip: "192.168.0.1", route: [] },
+          { ip: "192.168.0.11", route: [] },
+        ],
+        // scheme はポート番号だけでは特定できないので付けない。
+        // 経路は対象デバイスID。
+        services: [
+          { ip: "192.168.0.11", port: 22, protocol: "tcp", route: [2] },
+          { ip: "192.168.0.11", port: 443, protocol: "tcp", route: [2] },
+        ],
+      },
+    },
+    {
+      projectId: 20,
+      report: {
+        ttlSeconds: FRAGMENT_TTL_SECONDS,
+        networks: [],
+        interfaces: [],
+        services: [
+          { ip: "192.168.0.12", port: 80, protocol: "tcp", route: [3] },
+        ],
+      },
+    },
+  ]);
+  // サービスだけ更新してもインターフェースは消えない（直近を保持）
+  fragments.updateServices({
+    deviceId: 2,
+    projectId: 10,
+    ip: "192.168.0.11",
+    ports: [22],
+    jumpRoute: null,
+  });
+  await fragments.flush();
+  const last = client.reports.filter((r) => r.projectId === 10).at(-1);
+  assert.equal(last.report.interfaces.length, 2);
+  assert.deepEqual(last.report.services.map((s) => s.port), [22]);
+});
+
+test("かけら報告: 踏み台経由のサービスは経路にホップのデバイスIDを並べる", async () => {
+  const client = fakeFragmentClient({
+    devices: [ledgerDevice(3, 10, "192.168.0.12"), ledgerDevice(5, 10, "10.0.0.5")],
+  });
+  const fragments = fragmentReporter(client);
+  fragments.updateServices({
+    deviceId: 5,
+    projectId: 10,
+    ip: "10.0.0.5",
+    ports: [22],
+    jumpRoute: [{ deviceId: 3, deviceName: "jump", ip: "192.168.0.12" }],
+  });
+  await fragments.flush();
+  assert.deepEqual(client.reports[0].report.services, [
+    {
+      ip: "10.0.0.5",
+      port: 22,
+      protocol: "tcp",
+      route: [3, 5],
+    },
+  ]);
+});
+
+test("かけら報告: 空になったプロジェクトへは空の報告を1回送って消す", async () => {
+  const client = fakeFragmentClient();
+  const fragments = fragmentReporter(client);
+  fragments.updateServices({
+    deviceId: 2,
+    projectId: 10,
+    ip: "192.168.0.11",
+    ports: [22],
+    jumpRoute: null,
+  });
+  await fragments.flush();
+  // 項目 hidden（ports: null）でそのデバイス分を消す
+  fragments.updateServices({
+    deviceId: 2,
+    projectId: 10,
+    ip: "192.168.0.11",
+    ports: null,
+    jumpRoute: null,
+  });
+  await fragments.flush();
+  assert.deepEqual(client.reports.at(-1), {
+    projectId: 10,
+    report: {
+      ttlSeconds: FRAGMENT_TTL_SECONDS,
+      networks: [],
+      interfaces: [],
+      services: [],
+    },
+  });
+  const count = client.reports.length;
+  await fragments.flush();
+  assert.equal(client.reports.length, count);
+});
+
+test("かけら報告: 保持期限を過ぎた観測は落とす", async () => {
+  const client = fakeFragmentClient();
+  let nowMs = 1_000_000;
+  const fragments = fragmentReporter(client, { now: () => nowMs });
+  fragments.updateInterfaces({ id: 1, projectId: 10 }, ["192.168.0.11"]);
+  fragments.updateServices({
+    deviceId: 2,
+    projectId: 10,
+    ip: "192.168.0.11",
+    ports: [22],
+    jumpRoute: null,
+  });
+  // サービスの期限（180秒）だけ過ぎる
+  nowMs += 181 * 1000;
+  await fragments.flush();
+  assert.equal(client.reports.at(-1).report.interfaces.length, 1);
+  assert.equal(client.reports.at(-1).report.services.length, 0);
+  // インターフェースの期限（600秒）も過ぎる
+  nowMs += 600 * 1000;
+  await fragments.flush();
+  assert.deepEqual(client.reports.at(-1).report, {
+    ttlSeconds: FRAGMENT_TTL_SECONDS,
+    networks: [],
+    interfaces: [],
+    services: [],
+  });
+});
+
+test("かけら報告: pluginId 未判明の間は送らない", async () => {
+  const client = fakeFragmentClient({ pluginId: null });
+  const fragments = fragmentReporter(client);
+  fragments.updateInterfaces({ id: 1, projectId: 10 }, ["192.168.0.11"]);
+  await fragments.flush();
+  assert.equal(client.reports.length, 0);
+});
+
+test("runDiscovery: スイープ結果をインターフェースかけらとしても報告する", async () => {
+  const client = fakeDiscoveryClient({
+    networks: [
+      enabledNetwork({ id: 1, projectId: 10, name: "おうちLAN", cidr: "192.168.0.0/30" }),
+    ],
+  });
+  const fragmentReports = [];
+  client.fetchProjects = async () => [{ id: 10 }, { id: 20 }];
+  client.fetchDevices = async () => LEDGER_DEVICES;
+  client.reportDiscovery = async (projectId, report) => {
+    fragmentReports.push({ projectId, report });
+    return { ok: true, status: 200 };
+  };
+  const fragments = fragmentReporter(client);
+  const ping = async (ip) => ({
+    kind: "result",
+    lossPercent: ip === "192.168.0.1" ? 0 : 100,
+  });
+  const result = await runDiscovery({ client, ping, ...silent, fragments });
+  assert.deepEqual(result, { networks: 1, skipped: 0 });
+  assert.equal(client.reports.length, 1);
+  // 自分の実NICのネットワークは全プロジェクトへ、スイープ結果は
+  // 所属プロジェクトへ、合わせて1回で報告する
+  assert.deepEqual(fragmentReports, [
+    {
+      projectId: 10,
+      report: {
+        ttlSeconds: FRAGMENT_TTL_SECONDS,
+        networks: [{ cidr: "192.168.0.0/24", route: [] }],
+        interfaces: [{ ip: "192.168.0.1", route: [] }],
+        services: [],
+      },
+    },
+    {
+      projectId: 20,
+      report: {
+        ttlSeconds: FRAGMENT_TTL_SECONDS,
+        networks: [{ cidr: "192.168.0.0/24", route: [] }],
+        interfaces: [],
+        services: [],
+      },
+    },
+  ]);
+});
+
+test("かけら報告: 自分の管理IPに一致するデバイスがあれば観測デバイスとして同定する", async () => {
+  const client = fakeFragmentClient({
+    devices: [...LEDGER_DEVICES, ledgerDevice(9, 10, "192.168.0.32")],
+  });
+  const fragments = fragmentReporter(client);
+  fragments.updateOwnNetworks([10, 20]);
+  fragments.updateInterfaces({ id: 1, projectId: 10 }, ["192.168.0.11"]);
+  await fragments.flush();
+  const project10 = client.reports.find((r) => r.projectId === 10).report;
+  assert.deepEqual(project10.networks, [
+    { cidr: "192.168.0.0/24", route: [9] },
+  ]);
+  assert.deepEqual(project10.interfaces, [
+    { ip: "192.168.0.11", route: [9] },
+  ]);
+  // 一致するデバイスの無いプロジェクトではIDなしのまま
+  const project20 = client.reports.find((r) => r.projectId === 20).report;
+  assert.deepEqual(project20.networks, [
+    { cidr: "192.168.0.0/24", route: [] },
+  ]);
+});
+
+test("かけら報告: 管理IPの無いデバイス・IDの無いホップのサービスは落とす", async () => {
+  const client = fakeFragmentClient({
+    devices: [
+      ledgerDevice(2, 10, null),
+      ledgerDevice(5, 10, "10.0.0.5"),
+      ledgerDevice(6, 10, "10.0.0.6"),
+    ],
+  });
+  const fragments = fragmentReporter(client);
+  // 対象デバイスに管理IPが無い
+  fragments.updateServices({
+    deviceId: 2,
+    projectId: 10,
+    ip: "192.168.0.11",
+    ports: [22],
+    jumpRoute: null,
+  });
+  // ホップのデバイスIDが取れない
+  fragments.updateServices({
+    deviceId: 5,
+    projectId: 10,
+    ip: "10.0.0.5",
+    ports: [22],
+    jumpRoute: [{ deviceName: "jump", ip: "192.168.0.12" }],
+  });
+  // 正常なものだけ残る
+  fragments.updateServices({
+    deviceId: 6,
+    projectId: 10,
+    ip: "10.0.0.6",
+    ports: [80],
+    jumpRoute: null,
+  });
+  await fragments.flush();
+  assert.deepEqual(client.reports[0].report.services, [
+    { ip: "10.0.0.6", port: 80, protocol: "tcp", route: [6] },
+  ]);
+});
+
+test("かけら報告: デバイス一覧が取れない周期は送らない", async () => {
+  const client = fakeFragmentClient({
+    devicesError: new Error("接続できません"),
+  });
+  const fragments = fragmentReporter(client);
+  fragments.updateInterfaces({ id: 1, projectId: 10 }, ["192.168.0.11"]);
+  await fragments.flush();
+  assert.equal(client.reports.length, 0);
+});
+
+test("parseArpTable: 完全エントリだけを IP -> MAC にする", () => {
+  const arp = parseArpTable(
+    [
+      "IP address       HW type     Flags       HW address            Mask     Device",
+      "192.168.0.1      0x1         0x2         B8:27:EB:12:34:56     *        eth0",
+      "192.168.0.2      0x1         0x0         00:00:00:00:00:00     *        eth0",
+      "192.168.0.3      0x1         0x2         not-a-mac             *        eth0",
+      "bogus            0x1         0x2         aa:bb:cc:dd:ee:ff     *        eth0",
+    ].join("\n"),
+  );
+  assert.deepEqual([...arp.entries()], [["192.168.0.1", "b8:27:eb:12:34:56"]]);
+  assert.equal(parseArpTable("").size, 0);
+  assert.equal(parseArpTable(null).size, 0);
+});
+
+test("runDiscovery: ARP で引けた MAC をインターフェースかけらに付ける", async () => {
+  const client = fakeDiscoveryClient({
+    networks: [
+      enabledNetwork({ id: 1, projectId: 10, name: "おうちLAN", cidr: "192.168.0.0/30" }),
+    ],
+  });
+  const fragmentReports = [];
+  client.fetchProjects = async () => [{ id: 10 }];
+  client.fetchDevices = async () => LEDGER_DEVICES;
+  client.reportDiscovery = async (projectId, report) => {
+    fragmentReports.push({ projectId, report });
+    return { ok: true, status: 200 };
+  };
+  const fragments = fragmentReporter(client);
+  const ping = async (ip) => ({
+    kind: "result",
+    lossPercent: ip === "192.168.0.1" || ip === "192.168.0.2" ? 0 : 100,
+  });
+  const arpTableFn = () =>
+    new Map([["192.168.0.1", "b8:27:eb:12:34:56"]]);
+  await runDiscovery({ client, ping, ...silent, fragments, arpTableFn });
+  assert.deepEqual(fragmentReports[0].report.interfaces, [
+    { ip: "192.168.0.1", mac: "b8:27:eb:12:34:56", route: [] },
+    { ip: "192.168.0.2", route: [] },
+  ]);
 });

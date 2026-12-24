@@ -23,6 +23,20 @@ export type OutboundEvent =
   /** The ouchi tick (published every 5 seconds by the tick source). */
   | { type: "tick" }
   | { type: "targets-changed" }
+  /** Initial setup (2026-12-23): the user pressed 初期セットアップ
+   * on the empty-project tutorial. Broadcast to every registered
+   * plugin; the bundled pochi answers by drawing the network,
+   * device and service ouchi itself runs on into the project.
+   * hostname/port are the outward address the browser opened the
+   * portal on (window.location), projectId the tutorial's
+   * project. The outcome returns as a report echoing requestId. */
+  | {
+      type: "initial-setup";
+      requestId: string;
+      projectId: number;
+      hostname: string;
+      port: number;
+    }
   | { type: "commit-request"; requestId: string }
   /** A user pressed one of the plugin's declared actions in the
    * portal (2026-12-08). Targeted at that plugin only. projectId

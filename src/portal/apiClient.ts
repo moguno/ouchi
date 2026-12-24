@@ -353,10 +353,112 @@ export async function fetchActiveMacs(
   );
 }
 
+/** Volatile discovery fragments of one project (2026-12-22,
+ * route redesigned 2026-12-23): network / interface / service
+ * pieces a discovery plugin observed, memory-only on the
+ * server, slotted per reporting plugin. The observation route
+ * is a list of device IDs in connection order (last = the
+ * observing device, earlier = jump devices; empty = the
+ * reporter's own direct observation). Reads return fresh
+ * reporters' fragments with rows kept separate per reporter
+ * and observation route; ledger matching is computed in the
+ * portal. */
+export interface DiscoverySourceView {
+  pluginId: number;
+  pluginName: string | null;
+  updatedAt: string;
+  ttlSeconds: number;
+  stale: boolean;
+  count: number;
+}
+
+export interface DiscoveryNetworkFragment {
+  cidr: string;
+  route: number[];
+  pluginId: number;
+}
+
+export interface DiscoveryInterfaceFragment {
+  ip: string;
+  /** MAC observed for this address, when the reporter could
+   * see one (normalized lowercase colon form). */
+  mac?: string;
+  route: number[];
+  pluginId: number;
+}
+
+export interface DiscoveryServiceFragment {
+  ip: string;
+  port: number;
+  protocol: "tcp" | "udp";
+  scheme?: "http" | "https";
+  route: number[];
+  pluginId: number;
+}
+
+export interface DiscoveryView {
+  projectId: number;
+  updatedAt: string | null;
+  stale: boolean;
+  sources: DiscoverySourceView[];
+  networks: DiscoveryNetworkFragment[];
+  interfaces: DiscoveryInterfaceFragment[];
+  services: DiscoveryServiceFragment[];
+}
+
+export async function fetchDiscovery(
+  apiBaseUrl: string,
+  projectId: number,
+): Promise<DiscoveryView> {
+  return request<DiscoveryView>(
+    apiBaseUrl,
+    `/api/projects/${projectId}/discovery`,
+  );
+}
+
+/** Volatile Tips of one project (2026-12-24): per-device hints
+ * a plugin reports, memory-only on the server, slotted per
+ * reporting plugin like discovery. Detail reuses the report
+ * block language; buttons reference declared plugin actions
+ * or an in-ouchi jump target (link) only, never a URL. */
+export interface TipLinkRefView {
+  kind: "device";
+  deviceId: number;
+}
+
+export type TipActionRefView =
+  | { actionId: string; label?: string }
+  | { link: TipLinkRefView; label?: string };
+
+export interface TipViewData {
+  deviceId: number;
+  id?: string;
+  summary: string;
+  detail?: ReportBlock[];
+  actions?: TipActionRefView[];
+  pluginId: number;
+  pluginName: string | null;
+}
+
+export interface TipsView {
+  projectId: number;
+  updatedAt: string | null;
+  stale: boolean;
+  sources: DiscoverySourceView[];
+  tips: TipViewData[];
+}
+
+export async function fetchTips(
+  apiBaseUrl: string,
+  projectId: number,
+): Promise<TipsView> {
+  return request<TipsView>(apiBaseUrl, `/api/projects/${projectId}/tips`);
+}
+
 export interface PluginActionParamView {
   name: string;
   label: string;
-  type: "string" | "number" | "boolean" | "select";
+  type: "string" | "number" | "boolean" | "select" | "password";
   default?: string | number | boolean;
   options?: string[];
 }
@@ -434,6 +536,7 @@ export type PluginPropertySchemaView = Partial<
 export interface PluginViewData {
   id: number;
   port: number | null;
+  socket: string | null;
   name: string | null;
   displayName: string | null;
   description: string | null;
@@ -503,6 +606,27 @@ export async function firePluginAction(
     apiBaseUrl,
     `/api/plugins/${id}/actions/${encodeURIComponent(actionId)}`,
     { method: "POST", body: JSON.stringify(input) },
+  );
+  return data.requestId;
+}
+
+/** Initial setup (2026-12-23): ask the registered plugins to
+ * draw the network / device / service ouchi runs on into the
+ * project. hostname/port are the outward address the browser
+ * opened the portal on. The outcome arrives as a report. */
+export async function requestInitialSetup(
+  projectId: number,
+  hostname: string,
+  port: number,
+  apiBaseUrl = "",
+): Promise<string> {
+  const data = await request<{ requestId: string }>(
+    apiBaseUrl,
+    `/api/projects/${projectId}/initial-setup`,
+    {
+      method: "POST",
+      body: JSON.stringify({ hostname, port }),
+    },
   );
   return data.requestId;
 }

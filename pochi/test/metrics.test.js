@@ -10,7 +10,6 @@ import {
   applyAlarms,
   describeReport,
 } from "../src/metrics.js";
-import { defaultSettings } from "../src/settings.js";
 
 test("cpuUsagePercent: idle 差分から使用率を出す", () => {
   const before = { total: 2600, idle: 2000 };
@@ -347,7 +346,6 @@ test("splitProperties: 空でも落ちない", () => {
 });
 
 test("splitProperties: important フラグは項目の重要既定に基づき付く（移行期間）", () => {
-  const settings = defaultSettings();
   const { properties } = buildReportFromValues({
     cpuUsage: 12.3,
     memTotalBytes: 16 * 1024 * 1024 * 1024,
@@ -355,7 +353,7 @@ test("splitProperties: important フラグは項目の重要既定に基づき�
     fans: [{ label: "fan1", rpm: 1200 }],
     hostname: "somehost.example.jp",
   });
-  const { statusProperties, specProperties } = splitProperties(properties, settings);
+  const { statusProperties, specProperties } = splitProperties(properties);
   // 重要既定の項目（CPU / Memory）には付く
   assert.equal(statusProperties.CPU.important, true);
   assert.equal(statusProperties.Memory.important, true);
@@ -366,20 +364,6 @@ test("splitProperties: important フラグは項目の重要既定に基づき�
   assert.equal(specProperties.Hostname.important, undefined);
   // 元の property オブジェクトは書き換えない
   assert.equal(properties.Memory.important, undefined);
-});
-
-test("splitProperties: 無効な項目はどちらの送り先にも入らない", () => {
-  const settings = defaultSettings();
-  settings.items.Memory.enabled = false;
-  settings.items.Hostname.enabled = false;
-  const { properties } = buildReportFromValues({
-    memTotalBytes: 16 * 1024 * 1024 * 1024,
-    memAvailableBytes: 8 * 1024 * 1024 * 1024,
-    hostname: "somehost.example.jp",
-  });
-  const { statusProperties, specProperties } = splitProperties(properties, settings);
-  assert.equal(statusProperties.Memory, undefined);
-  assert.equal(specProperties.Hostname, undefined);
 });
 
 test("buildReportFromValues: 温度は Temp の range-map-int、ファンは Fans の map にする", () => {
@@ -706,9 +690,7 @@ test("applyAlarms: トップレベルと range-map 要素に付け、important �
   assert.equal(properties.Disks.value[0].alarm, undefined);
 });
 
-test("splitProperties: 行き先はキーで固定で、設定では動かせない。無効な項目は落とす", () => {
-  const settings = defaultSettings();
-  settings.items.Fans.enabled = false;
+test("splitProperties: 行き先はキーで固定で、設定では動かせない", () => {
   const properties = {
     CPU: { type: "range-double", current: 1, max: 100, unit: "%" },
     OS: { type: "long-string", value: "Debian" },
@@ -716,10 +698,10 @@ test("splitProperties: 行き先はキーで固定で、設定では動かせな
     Fans: { type: "map", items: {} },
     FutureKey: { type: "int", value: 1 },
   };
-  const { statusProperties, specProperties } = splitProperties(properties, settings);
-  // OS / Hostname は spec 固定、設定に無いキーは status へ倒れる。
+  const { statusProperties, specProperties } = splitProperties(properties);
+  // OS / Hostname は spec 固定、項目定義に無いキーは status へ倒れる。
   // CPU は重要フラグの既定がオンなので important: true が付く
-  assert.deepEqual(Object.keys(statusProperties).sort(), ["CPU", "FutureKey"]);
+  assert.deepEqual(Object.keys(statusProperties).sort(), ["CPU", "Fans", "FutureKey"]);
   assert.equal(statusProperties.CPU.important, true);
   assert.deepEqual(Object.keys(specProperties).sort(), ["Hostname", "OS"]);
 });

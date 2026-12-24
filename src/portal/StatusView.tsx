@@ -44,192 +44,18 @@ import {
 } from "./urls";
 
 
-/** A text-height segmented meter (2026-12-09): five segments of
- * 20% each, the current segment filled partway. It sits at the
- * right edge of the card line instead of a full-width bar, so a
- * gauged line stays one row tall. */
-function SegmentMeter({ ratio }: { ratio: number }) {
-  const percent = Math.min(100, Math.max(0, ratio * 100));
-  // The whole gauge takes the usage band's colour (2026-12-13
-  // user decision): under 20% black, then blue, green, yellow,
-  // and red from 80%. An unknown ratio keeps the CSS colour.
-  const color = !Number.isFinite(ratio)
-    ? undefined
-    : percent < 20
-      ? "#222222"
-      : percent < 40
-        ? "#2f6fd0"
-        : percent < 60
-          ? "#3d9b4f"
-          : percent < 80
-            ? "#e8c832"
-            : "#d43a2f";
-  return (
-    <span aria-hidden="true" className="ouchi-status-segmeter">
-      {[0, 1, 2, 3, 4].map((index) => {
-        const fill = Math.min(
-          100,
-          Math.max(0, (percent - index * 20) * 5),
-        );
-        return (
-          <span className="ouchi-status-segmeter-seg" key={index}>
-            <span
-              className="ouchi-status-segmeter-fill"
-              style={{ height: `${fill}%`, background: color }}
-            />
-          </span>
-        );
-      })}
-    </span>
-  );
-}
-
-/** A range-map folded (2026-12-13): the element gauges stand
- * in a row, right-aligned — the card form, and the detail
- * popup's folded form. */
-function RangeMapGauges({ value }: { value: StatusPropertyValue }) {
-  if (!isRangeMapValue(value)) {
-    return null;
-  }
-  return (
-    <span className="ouchi-status-range-map-gauges">
-      {value.value.map((element, index) => (
-        <SegmentMeter
-          key={`${element.label}-${index}`}
-          ratio={element.max > 0 ? element.current / element.max : NaN}
-        />
-      ))}
-    </span>
-  );
-}
-
-/** One property value as display lines: scalars are one line,
- * arrays stack one labelled line per element (sda / sdb / …).
- * Every line is one row (2026-12-09, cards and detail alike):
- * label, right-aligned value, and a text-height segmented meter
- * at the right edge; lines of a property without a ratio reserve
- * the meter's slot when a sibling line has one, so the values
- * stay in one column. Long strings wrap to two lines
- * (long-string) or truncate with an ellipsis on cards, and read
- * in full via the tooltip; the detail popup unwraps them via
- * its own overrides. */
-/** The icon a string property may carry (an ouchi icon
- * identifier, e.g. an OS logo): rendered small beside the text.
- * Anything that does not resolve to an Iconify image renders
- * nothing — a metric row never shows a placeholder. */
-function MetricIcon({ icon }: { icon: string }) {
-  const parsed = parseIconReference(icon);
-  const src = parsed.kind === "iconify" ? iconifyIconUrl(parsed.id) : null;
-  if (!src) {
-    return null;
-  }
-  return (
-    <img
-      alt=""
-      className="ouchi-status-metric-icon"
-      onError={(event) => {
-        event.currentTarget.style.display = "none";
-      }}
-      src={src}
-    />
-  );
-}
-
-function PropertyValueLines({ value }: { value: StatusPropertyValue }) {
-  if (isRangeMapValue(value)) {
-    return (
-      <span className="ouchi-status-metric-value">
-        <span className="ouchi-status-metric-line">
-          <RangeMapGauges value={value} />
-        </span>
-      </span>
-    );
-  }
-  const rows = statusPropertyRows(value);
-  const anyRatio = rows.some((row) => row.ratio !== undefined);
-  return (
-    <span className="ouchi-status-metric-value">
-      {rows.map((row, index) => (
-        <span
-          className={`ouchi-status-metric-item${
-            alarmClass(row.alarmLevel)
-              ? ` ${alarmClass(row.alarmLevel)}`
-              : ""
-          }`}
-          key={row.label ?? index}
-        >
-          <span className="ouchi-status-metric-line">
-            {row.label && (
-              <span
-                className="ouchi-status-metric-label"
-                title={row.label}
-              >
-                {row.label}
-              </span>
-            )}
-            <span
-              className={
-                row.wrap
-                  ? "ouchi-status-metric-text ouchi-status-metric-text--long"
-                  : "ouchi-status-metric-text"
-              }
-              title={row.text}
-            >
-              {row.icon && <MetricIcon icon={row.icon} />}
-              {row.text}
-            </span>
-            {row.ratio !== undefined ? (
-              <SegmentMeter ratio={row.ratio} />
-            ) : anyRatio ? (
-              <span
-                aria-hidden="true"
-                className="ouchi-status-segmeter ouchi-status-segmeter--empty"
-              />
-            ) : null}
-          </span>
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** The tint class for an alarmed property's value area. */
-function alarmClass(level?: string): string | undefined {
-  const variant = alarmVariant(level);
-  return variant ? `ouchi-status-metric-alarm--${variant}` : undefined;
-}
-
-function MetricValue({
-  entry,
-  propertyKey,
-}: {
-  entry: StatusEntryView | undefined;
-  propertyKey: string;
-}) {
-  const value = entry?.properties?.[propertyKey];
-  if (!entry || entry.timedOut || !value) {
-    return <span className="ouchi-status-metric-value">—</span>;
-  }
-  return <PropertyValueLines value={value} />;
-}
-
-/**
- * The status view (2026-12-05 design): an overview of device cards
- * for comparing reported metrics side by side — which machine has
- * room for the next service. Cards are devices; metrics run down
- * the card so the same row can be compared across cards.
- * Read-only; statuses are volatile. Clicking a card opens the
- * detail popup with the full, untruncated status and spec
- * (2026-12-06) — the earlier below-the-grid profile stays gone.
- */
+import { MetricValue, PropertyValueLines, RangeMapGauges, SegmentMeter, alarmClass } from "./StatusMetric";
 export function StatusView({
   data,
   display,
   status,
   onEditDevice,
   onEditDeviceAnnouncement,
+  onDetailDeviceChange,
 }: {
   onEditDevice?: (deviceId: string) => void;
+  /** Selection for the Tips popup; mirrors the detail device. */
+  onDetailDeviceChange?: (deviceId: string | null) => void;
   onEditDeviceAnnouncement?: (deviceId: string) => void;
   data: PortalDataV2;
   /** display.* resolution inputs (project instruction layer +
@@ -240,6 +66,14 @@ export function StatusView({
   const [detailDeviceId, setDetailDeviceId] = useState<string | null>(
     null,
   );
+  // Selection outlives the detail popup so the modeless Tips
+  // popup stays usable after the detail is closed.
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(
+    null,
+  );
+  useEffect(() => {
+    onDetailDeviceChange?.(selectedDeviceId);
+  }, [selectedDeviceId, onDetailDeviceChange]);
   const deviceEntries = new Map(
     (status?.devices ?? []).map((entry) => [entry.id, entry]),
   );
@@ -290,7 +124,8 @@ export function StatusView({
 
   // The connect button's URLs for one device against one of its
   // interfaces (the card's section interface, or the detail
-  // popup's primary interface). Null hides the button.
+  // popup's primary interface). Null means no maintenance
+  // items; the button still shows for edit / announcement.
   const connectUrlsFor = (
     device: PortalDevice,
     iface: (typeof data.interfaces)[number] | undefined,
@@ -375,7 +210,7 @@ export function StatusView({
           device.monitorEnabled === false ? " is-unmonitored" : ""
         }`}
         key={device.id}
-        onClick={() => setDetailDeviceId(device.id)}
+        onClick={() => { setSelectedDeviceId(device.id); setDetailDeviceId(device.id); }}
       >
         {/* The map view's alarm bubble, shared as-is (2026-12-14):
             warning yellow, err+ red, timeout purple, several
@@ -389,26 +224,20 @@ export function StatusView({
             size={20}
           />
           <h3>{deviceName(device)}</h3>
-          <PluginActionMenuButton
-            label={`${deviceName(device)}へのプラグインアクション`}
+          <DeviceConnectButton
+            deviceId={Number(device.id)}
+            deviceName={deviceName(device)}
             menuAlign="right"
-            target={{ type: "device", deviceId: Number(device.id) }}
+            onEdit={
+              onEditDevice ? () => onEditDevice(device.id) : undefined
+            }
+            onEditAnnouncement={
+              onEditDeviceAnnouncement
+                ? () => onEditDeviceAnnouncement(device.id)
+                : undefined
+            }
+            targets={connect}
           />
-          {connect && (
-            <DeviceConnectButton
-              deviceName={deviceName(device)}
-              menuAlign="right"
-              onEdit={
-                onEditDevice ? () => onEditDevice(device.id) : undefined
-              }
-              onEditAnnouncement={
-                onEditDeviceAnnouncement
-                  ? () => onEditDeviceAnnouncement(device.id)
-                  : undefined
-              }
-              targets={connect}
-            />
-          )}
         </header>
         {deviceNetworks.length > 0 && (
           <p className="ouchi-status-card-networks">
@@ -652,9 +481,11 @@ function FileRow({
  * else. The body is the content with line numbers, one colour
  * throughout, in a monospace face. The content is not part of
  * the report: opening the viewer fetches it from the reporting
- * plugin (its announced port on the current host, plus the
- * file's callback path), and a plugin that is down or has
- * dropped the file leaves the viewer in its error state.
+ * plugin through ouchi's callback proxy (2026-12-22; the
+ * browser no longer calls the plugin's published port, so a
+ * socket-only plugin needs no published port), and a plugin
+ * that is down or has dropped the file leaves the viewer in
+ * its error state.
  * Logfiles are tailed while the viewer follows: the same fetch
  * repeats every three seconds and the view keeps the newest
  * line in sight, until the reader scrolls up or toggles the
@@ -683,8 +514,8 @@ function FileViewerDialog({
   const [following, setFollowing] = useState(isLog);
   const followingRef = useRef(following);
   followingRef.current = following;
-  const url = reporter?.port
-    ? `${window.location.protocol}//${window.location.hostname}:${reporter.port}${file.path}`
+  const url = reporter
+    ? `/api/plugins/${reporter.pluginId}/callback${file.path}`
     : null;
   const loadRef = useRef<() => void>(() => {});
   loadRef.current = () => {
@@ -722,7 +553,7 @@ function FileViewerDialog({
     setFailed(false);
     setFollowing(isLog);
     loadRef.current();
-  }, [file.path, reporter?.port, isLog]);
+  }, [file.path, reporter?.pluginId, isLog]);
   useEffect(() => {
     if (!isLog || !following) {
       return;
@@ -849,8 +680,11 @@ function DeviceDetailDialog({
   onClose,
   onEditDevice,
   onEditDeviceAnnouncement,
+  onDetailDeviceChange,
 }: {
   onEditDevice?: (deviceId: string) => void;
+  /** Selection for the Tips popup; mirrors the detail device. */
+  onDetailDeviceChange?: (deviceId: string | null) => void;
   onEditDeviceAnnouncement?: (deviceId: string) => void;
   /** The bubble of the card this popup was opened from. The
    * integrated band under the header mirrors it exactly — same
@@ -1059,23 +893,18 @@ function DeviceDetailDialog({
         role="dialog"
       >
         <header className="ouchi-status-detail-head">
-          {connectUrls && (
-            <DeviceConnectButton
-              deviceName={deviceName(device)}
-              onEdit={
-                onEditDevice ? () => onEditDevice(device.id) : undefined
-              }
-              onEditAnnouncement={
-                onEditDeviceAnnouncement
-                  ? () => onEditDeviceAnnouncement(device.id)
-                  : undefined
-              }
-              targets={connectUrls}
-            />
-          )}
-          <PluginActionMenuButton
-            label={`${deviceName(device)}へのプラグインアクション`}
-            target={{ type: "device", deviceId: Number(device.id) }}
+          <DeviceConnectButton
+            deviceId={Number(device.id)}
+            deviceName={deviceName(device)}
+            onEdit={
+              onEditDevice ? () => onEditDevice(device.id) : undefined
+            }
+            onEditAnnouncement={
+              onEditDeviceAnnouncement
+                ? () => onEditDeviceAnnouncement(device.id)
+                : undefined
+            }
+            targets={connectUrls}
           />
           <div className="ouchi-status-detail-title">
             <h3 id="ouchi-status-detail-title">{deviceName(device)}</h3>

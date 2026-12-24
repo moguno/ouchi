@@ -339,6 +339,30 @@ describe("Manage3Pane", () => {
     );
   });
 
+  it("hides the settings button when the plugin announces only a callback port", async () => {
+    api.fetchPlugins.mockResolvedValue([
+      {
+        id: 2,
+        port: 8091,
+        name: "pochi.local",
+        description: "収集役",
+        icon: null,
+        settingsPort: 8091,
+        settingsPath: null,
+        actions: [],
+        createdAt: 0,
+        lastOkAt: null,
+        lastAttemptAt: null,
+      },
+    ]);
+    renderPane();
+    fireEvent.click(screen.getByRole("tab", { name: "プラグイン" }));
+    await waitFor(() =>
+      expect(screen.getByText("pochi.local")).toBeTruthy(),
+    );
+    expect(screen.queryByText("設定画面を開く")).toBeNull();
+  });
+
   it("adds a relation from the relations tab with the first relation name", async () => {
     renderPane();
     api.createRelation.mockResolvedValue({ id: 9 });

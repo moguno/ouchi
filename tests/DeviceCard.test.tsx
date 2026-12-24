@@ -161,6 +161,63 @@ describe("DeviceCard connect button", () => {
   });
 });
 
+describe("DeviceCard connect button without maintenance targets", () => {
+  const noIpIface: PortalInterface = { ...iface, ip: "" };
+
+  it("IPなしでも編集／アナウンスがあればハンバーガーを出す", () => {
+    const onEditDevice = vi.fn();
+    const onEditDeviceAnnouncement = vi.fn();
+    render(
+      <DeviceCard
+        allowRemoteIcons
+        demoMode={false}
+        device={device}
+        iconBaseUrl=""
+        iface={noIpIface}
+        onDemoServiceClick={() => undefined}
+        onEditDevice={onEditDevice}
+        onEditDeviceAnnouncement={onEditDeviceAnnouncement}
+        onSelect={() => undefined}
+        onSelectService={() => undefined}
+        sameDevice={false}
+        services={[]}
+        visual={{ mode: "neutral" }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "門番のメニュー" }));
+    const menu = screen.getByRole("menu");
+    const labels = [...menu.children].map((node) =>
+      node.textContent?.trim(),
+    );
+    expect(labels).toEqual(["デバイスを編集", "アナウンスを設定"]);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "アナウンスを設定" }),
+    );
+    expect(onEditDeviceAnnouncement).toHaveBeenCalledWith(device.id);
+  });
+
+  it("編集もアナウンスも保守項目も無ければ出さない", () => {
+    render(
+      <DeviceCard
+        allowRemoteIcons
+        demoMode={false}
+        device={device}
+        iconBaseUrl=""
+        iface={noIpIface}
+        onDemoServiceClick={() => undefined}
+        onSelect={() => undefined}
+        onSelectService={() => undefined}
+        sameDevice={false}
+        services={[]}
+        visual={{ mode: "neutral" }}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "門番のメニュー" }),
+    ).toBeNull();
+  });
+});
+
 describe("DeviceCard service menu", () => {
   it("サービスを編集 in the service hamburger hands the service id to onEditService", () => {
     const onEditService = vi.fn();
@@ -303,5 +360,111 @@ describe("StatusBubble announcement", () => {
     expect(
       screen.getByRole("img", { name: "アナウンス：明日22時に止めます" }),
     ).toBeTruthy();
+  });
+
+  it("cycles each announcement line ahead of the alarms", () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <StatusBubble
+        announcement={"明日22時に止めます\n\n再開は明朝"}
+        info={{
+          kind: "warning",
+          alarms: [{ key: "Disk", level: "warning", message: "ディスク 88.0%" }],
+        }}
+      />,
+    );
+    const badge = () =>
+      container.querySelector(".ouchi-status-bubble-index")?.textContent;
+    // Two announcement lines (the empty line is discarded)
+    // plus one alarm: 1/3 and 2/3 are the announcements.
+    expect(
+      screen.getByRole("img", { name: "アナウンス：明日22時に止めます" }),
+    ).toBeTruthy();
+    expect(badge()).toBe("1/3");
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(
+      screen.getByRole("img", { name: "アナウンス：再開は明朝" }),
+    ).toBeTruthy();
+    expect(badge()).toBe("2/3");
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(
+      screen.getByRole("img", { name: "警告ステータス：ディスク 88.0%" }),
+    ).toBeTruthy();
+    expect(badge()).toBe("3/3");
+  });
+
+  it("shows the cycle position badge inside the bubble while cycling", () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <StatusBubble
+        announcement="週末に再起動します"
+        info={{
+          kind: "alert",
+          alarms: [
+            { key: "Disk", level: "warning", message: "ディスク 98.0%" },
+            { key: "Temp", level: "alert", message: "温度 92℃" },
+          ],
+        }}
+      />,
+    );
+    const badge = () =>
+      container.querySelector(".ouchi-status-bubble-index")?.textContent;
+    expect(badge()).toBe("1/3");
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(badge()).toBe("2/3");
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(badge()).toBe("3/3");
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(badge()).toBe("1/3");
+  });
+
+  it("shows no badge for a single slot", () => {
+    const announcementOnly = render(
+      <StatusBubble announcement="週末に再起動します" />,
+    );
+    expect(
+      announcementOnly.container.querySelector(
+        ".ouchi-status-bubble-index",
+      ),
+    ).toBeNull();
+    announcementOnly.unmount();
+    const alarmOnly = render(
+      <StatusBubble
+        info={{
+          kind: "warning",
+          alarms: [{ key: "Disk", level: "warning", message: "ディスク 88.0%" }],
+        }}
+      />,
+    );
+    expect(
+      alarmOnly.container.querySelector(".ouchi-status-bubble-index"),
+    ).toBeNull();
+  });
+
+  it("shows the badge on the small tile bubble too", () => {
+    const { container } = render(
+      <StatusBubble
+        announcement="応答なし"
+        info={{
+          kind: "alert",
+          alarms: [{ key: "Down", level: "alert", message: "応答なし" }],
+        }}
+        small
+      />,
+    );
+    const bubble = container.querySelector(".ouchi-status-bubble--small");
+    expect(
+      bubble?.querySelector(".ouchi-status-bubble-index")?.textContent,
+    ).toBe("1/2");
   });
 });

@@ -165,6 +165,51 @@ describe("announcement （アナウンス）", () => {
     ).toBe(400);
   });
 
+  it("accepts multiple lines, discards empty lines, caps lines", async () => {
+    // One announcement per line; empty lines and surrounding
+    // whitespace are discarded on save.
+    const created = await json<any>(
+      await post("/api/devices", {
+        hostname: "announce-multi",
+        category: "physical",
+        meterEnabled: false,
+        announcement: " 明日22時に止めます \n\n再開は明朝\n",
+      }),
+    );
+    expect(created.announcement).toBe("明日22時に止めます\n再開は明朝");
+
+    const { id, interfaces, announcement, ...rest } = created;
+    // Five lines of 100 characters each are fine (the old
+    // whole-string 100-character cap no longer applies).
+    const five = Array.from({ length: 5 }, () => "あ".repeat(100)).join("\n");
+    const updated = await json<any>(
+      await put(`/api/devices/${id}`, { ...rest, announcement: five }),
+    );
+    expect(updated.announcement).toBe(five);
+    // Six lines, or one line over 100, is a 400.
+    expect(
+      (
+        await put(`/api/devices/${id}`, {
+          ...rest,
+          announcement: "1\n2\n3\n4\n5\n6",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await put(`/api/devices/${id}`, {
+          ...rest,
+          announcement: `ok\n${"あ".repeat(101)}`,
+        })
+      ).status,
+    ).toBe(400);
+    // Only empty lines clears, like the empty string.
+    const cleared = await json<any>(
+      await put(`/api/devices/${id}`, { ...rest, announcement: "\n \n" }),
+    );
+    expect(cleared.announcement).toBeNull();
+  });
+
   it("round-trips through ledger/26, omits when null, imports /25", async () => {
     const device = await json<any>(
       await post("/api/devices", {

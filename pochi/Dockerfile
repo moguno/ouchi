@@ -15,7 +15,7 @@ COPY package.json ./
 COPY src ./src
 
 # SSH 鍵ペアの置き場。名前付きボリュームは初回マウント時にこの所有権を引き継ぐ。
-RUN mkdir -p /data && chown node:node /data
+RUN mkdir -p /data /run/ouchi && chown node:node /data /run/ouchi
 
 USER node
 

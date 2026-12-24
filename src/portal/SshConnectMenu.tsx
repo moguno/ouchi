@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import {
+  PluginActionMenuItems,
+  useHasPluginActions,
+} from "./PluginActionMenu";
+import type { PluginActionTargetInput } from "./apiClient";
 import "./styles/connect-menu.css";
 
 interface SshConnectMenuButtonProps {
@@ -20,6 +25,9 @@ interface SshConnectMenuButtonProps {
   /** アナウンスを設定 item, right under the edit item
    * (2026-12-20). Absent in demo / read-only mode. */
   onEditAnnouncement?: () => void;
+  /** Plugin actions for this target, under a プラグイン heading
+   * at the menu's foot (device menu, 2026-12-23). */
+  pluginTarget?: PluginActionTargetInput;
   /** Label of the edit item (device menu by default; the
    * network menu passes ネットワークを編集, the map header
    * menu 関係を追加). */
@@ -53,6 +61,7 @@ export function SshConnectMenuButton({
   webUrl,
   onEdit,
   onEditAnnouncement,
+  pluginTarget,
   editLabel = "デバイスを編集",
   triggerClassName,
   triggerLabel,
@@ -238,6 +247,12 @@ export function SshConnectMenuButton({
                 管理画面を開く
               </a>
             )}
+            {pluginTarget && (
+              <PluginActionMenuItems
+                onPick={() => setOpen(false)}
+                target={pluginTarget}
+              />
+            )}
           </div>,
           document.body,
         )}
@@ -256,10 +271,18 @@ export function SshConnectMenuButton({
  * terminal glyph: the menu it opens is a general one
  * (SSH/SFTP/admin UI, and plugin actions where a host merges
  * them in), not an SSH-only affordance (2026-12-10).
+ *
+ * The button shows whenever the menu would have any item:
+ * maintenance targets, or the edit / announcement items
+ * alone when no maintenance target can be built (no IP,
+ * SSH/SFTP off, broken jump route — 2026-12-22, mirroring
+ * the service tile's PluginActionMenuButton). Only when
+ * everything is absent (read-only) is there no button.
  */
 export function DeviceConnectButton({
   targets,
   deviceName,
+  deviceId,
   onEdit,
   onEditAnnouncement,
   menuAlign = "left",
@@ -267,27 +290,44 @@ export function DeviceConnectButton({
   onEdit?: () => void;
   onEditAnnouncement?: () => void;
   menuAlign?: "left" | "right";
+  /** Device id for plugin actions in the menu (2026-12-23). */
+  deviceId?: number;
+  /** Maintenance targets, or null when none can be built. */
   targets: {
     sshUrl: string | null;
     sftpUrl: string | null;
     webUrl: string | null;
     sshCommand?: string | null;
     sftpCommand?: string | null;
-  };
+  } | null;
   deviceName: string;
 }) {
+  const hasPluginActions = useHasPluginActions("device");
+  if (
+    !targets &&
+    !onEdit &&
+    !onEditAnnouncement &&
+    !(deviceId !== undefined && hasPluginActions)
+  ) {
+    return null;
+  }
   return (
     <SshConnectMenuButton
       menuAlign={menuAlign}
-      sftpCommand={targets.sftpCommand}
-      sftpUrl={targets.sftpUrl}
-      sshCommand={targets.sshCommand}
-      sshUrl={targets.sshUrl}
+      sftpCommand={targets?.sftpCommand}
+      sftpUrl={targets?.sftpUrl}
+      sshCommand={targets?.sshCommand}
+      sshUrl={targets?.sshUrl}
       triggerClassName="ouchi-connect-trigger"
       triggerLabel={`${deviceName}のメニュー`}
+      pluginTarget={
+        deviceId !== undefined
+          ? { type: "device", deviceId }
+          : undefined
+      }
       onEdit={onEdit}
       onEditAnnouncement={onEditAnnouncement}
-      webUrl={targets.webUrl}
+      webUrl={targets?.webUrl}
     >
       <HamburgerIcon />
     </SshConnectMenuButton>

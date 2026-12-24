@@ -178,15 +178,16 @@ describe("StatusView", () => {
       const { container } = render(
         <StatusView data={data} status={alarmed} />,
       );
-      // Worst alarm colours the bubble; its words cycle every 3s.
+      // Worst alarm colours the bubble; its words cycle every 3s,
+      // with the cycle position badge inside (2026-12-22).
       const bubble = container.querySelector(
         ".ouchi-status-bubble--alert",
       );
-      expect(bubble?.textContent).toBe("CPU高負荷");
+      expect(bubble?.textContent).toBe("CPU高負荷1/2");
       act(() => {
         vi.advanceTimersByTime(3000);
       });
-      expect(bubble?.textContent).toBe("ディスク90%");
+      expect(bubble?.textContent).toBe("ディスク90%2/2");
       // The timed-out device carries the purple timeout bubble.
       const timeout = container.querySelector(
         ".ouchi-status-bubble--timeout",
@@ -335,6 +336,36 @@ describe("StatusView", () => {
     ).toBe("https://192.168.0.12:8443/");
   });
 
+
+  it("shows the menu button for edit/announcement even with no maintenance targets", () => {
+    const allOff: PortalDataV2 = {
+      ...data,
+      devices: data.devices.map((device) => ({
+        ...device,
+        sshEnabled: false,
+        sftpEnabled: false,
+      })),
+    };
+    const onEditDevice = vi.fn();
+    render(
+      <StatusView
+        data={allOff}
+        onEditDevice={onEditDevice}
+        onEditDeviceAnnouncement={() => undefined}
+        status={status}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "NanoPi-R2Sのメニュー" }),
+    );
+    const menu = screen.getByRole("menu");
+    const labels = [...menu.children].map((node) =>
+      node.textContent?.trim(),
+    );
+    expect(labels).toEqual(["デバイスを編集", "アナウンスを設定"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "デバイスを編集" }));
+    expect(onEditDevice).toHaveBeenCalledWith("1");
+  });
 
   it("offers copyable ssh -J commands and the forwarded admin URL behind a jump device", () => {
     const writeText = vi.fn(async () => undefined);
@@ -756,7 +787,7 @@ describe("StatusView", () => {
     expect(await screen.findByText("line one")).toBeTruthy();
     expect(screen.getByText("line two")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://localhost:8091/log/1/var/log/messages",
+      "/api/plugins/2/callback/log/1/var/log/messages",
     );
     expect(screen.getByText(/\/var\/log\/messages/)).toBeTruthy();
     // A logfile's viewer tails by default: the toggle is on.

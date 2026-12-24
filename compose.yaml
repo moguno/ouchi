@@ -2,7 +2,7 @@
 # Bump them when preparing a new release.
 services:
   ouchi-portal:
-    image: ghcr.io/moguno/ouchi:2.0.0-rc13
+    image: ghcr.io/moguno/ouchi:2.0.0-rc14
     container_name: ouchi-portal
     restart: unless-stopped
     ports:
@@ -11,11 +11,18 @@ services:
     # host.docker.internal (Linux needs this mapping explicitly).
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    environment:
+      # Shared Unix socket directory: ouchi also listens on
+      # ouchi.sock here (same app, same database), MCP and
+      # pochi talk to it over the socket, and pochi's own
+      # event/callback socket (pochi.sock) lives here too.
+      OUCHI_SOCKET_DIR: /run/ouchi
     volumes:
       - ouchi-data:/app/data
+      - ouchi-sockets:/run/ouchi
 
   ouchi-mcp:
-    image: ghcr.io/moguno/ouchi:2.0.0-rc13
+    image: ghcr.io/moguno/ouchi:2.0.0-rc14
     container_name: ouchi-mcp
     restart: unless-stopped
     command: ["node", "mcp-dist/index.js"]
@@ -24,7 +31,12 @@ services:
     environment:
       MCP_HOST: 0.0.0.0
       MCP_PORT: 3333
+      # Upstream over the shared Unix socket; OUCHI_REST_URL
+      # stays as the TCP fallback.
+      OUCHI_SOCKET_DIR: /run/ouchi
       OUCHI_REST_URL: http://ouchi-portal:3000
+    volumes:
+      - ouchi-sockets:/run/ouchi
     depends_on:
       - ouchi-portal
 
@@ -32,24 +44,33 @@ services:
   # default with a plain `docker compose up -d`: it polls the
   # portal's monitoring targets, connects to the registered
   # devices over SSH (falling back to ping) and reports
-  # reachability and metrics back. The static page (how
-  # monitoring works + the SSH public key download) is published
-  # on :8091 by default. To not run it, remove this service.
+  # reachability and metrics back. It has no settings page of
+  # its own (settings live in ouchi as plugin properties). It
+  # talks to ouchi over the shared Unix socket directory and
+  # receives events / file callbacks on pochi.sock there, so
+  # no port is published. It runs on the host network so its
+  # ping sweep and NIC observation see the real LAN instead
+  # of a container bridge. To not run it, remove this service.
   ouchi-pochi:
-    image: ghcr.io/moguno/ouchi-pochi:2.0.0-rc13
+    image: ghcr.io/moguno/ouchi-pochi:2.0.0-rc14
     container_name: ouchi-pochi
     restart: unless-stopped
+    network_mode: host
     environment:
-      OUCHI_URL: http://ouchi-portal:3000
+      # API calls go over the shared Unix socket; OUCHI_URL is
+      # the TCP fallback. On the host network the compose
+      # service name does not resolve, so point at the portal's
+      # published port on localhost.
+      OUCHI_SOCKET_DIR: /run/ouchi
+      OUCHI_URL: http://127.0.0.1:3000
       POCHI_DATA_DIR: /data
       # POCHI_INTERVAL_SECONDS: "60"
       # POCHI_WARN_PERCENT: "85"
       # POCHI_ERR_PERCENT: "95"
-    # The SSH key pair (and known_hosts) is all pochi persists.
+    # The SSH key pair and the OS icon table are all pochi persists.
     volumes:
       - ouchi-pochi-data:/data
-    ports:
-      - "${POCHI_WEB_HOST_PORT:-8091}:8080"
+      - ouchi-sockets:/run/ouchi
     depends_on:
       - ouchi-portal
     # ping (ICMP) needs NET_RAW. It is in the default capability
@@ -61,3 +82,7 @@ services:
 volumes:
   ouchi-data:
   ouchi-pochi-data:
+  # Shared Unix sockets (ouchi.sock / pochi.sock). All bundled
+  # containers run as the same uid (node); the images create
+  # /run/ouchi owned by node so a fresh volume inherits it.
+  ouchi-sockets:

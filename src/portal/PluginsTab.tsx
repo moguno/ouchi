@@ -25,6 +25,7 @@ import { burstNoticePolling } from "./NoticeSnackbars";
 
 /** Fallback label for a plugin that has not joined yet. */
 function pluginLabel(plugin: PluginViewData): string {
+  if (plugin.socket !== null) return plugin.socket;
   return plugin.port !== null ? `ポート ${plugin.port}` : "（無効）";
 }
 
@@ -164,12 +165,14 @@ export function PluginsTab({
     await refresh();
   };
 
+  // 設定画面ボタンは、join で settings.path まで発表した
+  // プラグインにだけ出す。ポートだけの発表はファイル／ログ
+  // コールバック先の名乗りで、設定画面は無い（2026-12-22）。
   const settingsUrl = (plugin: PluginViewData): string | null => {
-    if (plugin.settingsPort === null) {
+    if (plugin.settingsPort === null || plugin.settingsPath === null) {
       return null;
     }
-    const path = plugin.settingsPath ?? "/";
-    return `${window.location.protocol}//${window.location.hostname}:${plugin.settingsPort}${path}`;
+    return `${window.location.protocol}//${window.location.hostname}:${plugin.settingsPort}${plugin.settingsPath}`;
   };
 
   return (
@@ -226,6 +229,12 @@ export function PluginsTab({
             <dl className="ouchi-plugin-meta">
               <dt>ポート</dt>
               <dd>{plugin.port !== null ? plugin.port : "（無効）"}</dd>
+              {plugin.socket !== null ? (
+                <>
+                  <dt>ソケット</dt>
+                  <dd>{plugin.socket}</dd>
+                </>
+              ) : null}
               <dt>最終応答</dt>
               <dd>{relativeTime(plugin.lastOkAt)}</dd>
             </dl>
@@ -310,9 +319,6 @@ export function PluginsTab({
               params,
             );
           }}
-          pluginName={
-            pendingAction.plugin.name ?? pluginLabel(pendingAction.plugin)
-          }
         />
       ) : null}
 

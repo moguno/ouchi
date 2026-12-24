@@ -29,6 +29,7 @@ import {
 import type { PluginViewData } from "../apiClient";
 import type { PropertyRow } from "./PropertyGrid";
 import { pluginPropertyRows } from "./pluginProperties";
+import { normalizeAnnouncement } from "../announcement";
 
 export interface Manage3Context {
   data: PortalDataV2;
@@ -70,6 +71,17 @@ function stringRow(
   commit: (value: string) => Promise<void>,
 ): Row {
   return { key, label, category, description, editor: "string", value, commit };
+}
+
+function multilineRow(
+  key: string,
+  label: string,
+  category: string,
+  description: string,
+  value: string,
+  commit: (value: string) => Promise<void>,
+): Row {
+  return { key, label, category, description, editor: "multiline", value, commit };
 }
 
 function number(
@@ -263,13 +275,13 @@ export function deviceRows(
       device.description ?? "",
       (value) => save({ description: value || null }),
     ),
-    stringRow(
+    multilineRow(
       "announcement",
       "アナウンス",
       "全般",
-      "カードに吹き出しで出す一言（100文字まで）。空で消去します。",
+      "カードに吹き出しで出す一言。1行1件、最大5行、各100文字まで。空行は捨てられ、空で消去します。",
       device.announcement ?? "",
-      (value) => save({ announcement: value || null }),
+      (value) => save({ announcement: normalizeAnnouncement(value) }),
     ),
     {
       key: "iconKey",
@@ -559,13 +571,13 @@ export function serviceRows(
       service.description ?? "",
       (value) => save({ description: value || null }),
     ),
-    stringRow(
+    multilineRow(
       "announcement",
       "アナウンス",
       "全般",
-      "タイルに吹き出しで出す一言（100文字まで）。空で消去します。",
+      "タイルに吹き出しで出す一言。1行1件、最大5行、各100文字まで。空行は捨てられ、空で消去します。",
       service.announcement ?? "",
-      (value) => save({ announcement: value || null }),
+      (value) => save({ announcement: normalizeAnnouncement(value) }),
     ),
     {
       key: "iconKey",

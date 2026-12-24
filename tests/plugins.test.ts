@@ -214,6 +214,65 @@ describe("plugins (mail-slot events)", () => {
     expect(connect.status).toBe(404);
   });
 
+  it("broadcasts the initial-setup event with hostname and port", async () => {
+    await register();
+    await flush();
+    posts.length = 0;
+    const response = await app.request("/api/projects/1/initial-setup", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hostname: "192.168.0.32", port: 3001 }),
+    });
+    expect(response.status).toBe(200);
+    const { requestId } = (await response.json()) as {
+      requestId: string;
+    };
+    expect(requestId).toMatch(/^setup-/);
+    await flush();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toEqual({
+      type: "initial-setup",
+      requestId,
+      projectId: 1,
+      hostname: "192.168.0.32",
+      port: 3001,
+    });
+  });
+
+  it("validates the initial-setup request", async () => {
+    const post = (path: string, body: unknown) =>
+      app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect(
+      (await post("/api/projects/9999/initial-setup", {
+        hostname: "host.local",
+        port: 3000,
+      })).status,
+    ).toBe(404);
+    expect(
+      (await post("/api/projects/1/initial-setup", {
+        hostname: "http://host.local",
+        port: 3000,
+      })).status,
+    ).toBe(400);
+    expect(
+      (await post("/api/projects/1/initial-setup", {
+        hostname: "host.local",
+        port: 0,
+      })).status,
+    ).toBe(400);
+    expect(
+      (await post("/api/projects/1/initial-setup", {
+        hostname: "host.local",
+        port: 3000,
+        extra: true,
+      })).status,
+    ).toBe(400);
+  });
+
   it("answers 400 for malformed plugin ids", async () => {
     const removed = await app.request("/api/plugins/abc", {
       method: "DELETE",
@@ -245,6 +304,19 @@ describe("sanitizeJoinInfo", () => {
     ).toEqual({
       settingsPort: 8091,
       settingsPath: "/settings",
+      actions: [],
+      propertySchema: {},
+    });
+    // Port only: the callback-port announcement of a plugin
+    // without a settings page (pochi since 2026-12-22). The
+    // port is kept for file/log callbacks, no path is invented.
+    expect(
+      sanitizeJoinInfo({
+        type: "join",
+        settings: { port: 8091 },
+      }),
+    ).toEqual({
+      settingsPort: 8091,
       actions: [],
       propertySchema: {},
     });

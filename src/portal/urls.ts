@@ -366,8 +366,8 @@ export function buildSshJumpCommand(
  * a forward interface without an IP yields no URL and no
  * fallback to the direct address.
  *
- * Null when every entry is switched off or unbuildable, in
- * which case no button is shown.
+ * Null when every entry is switched off or unbuildable; the
+ * menu button then carries only edit / announcement.
  */
 export function buildDeviceConnectUrls(
   device: Pick<

@@ -994,10 +994,11 @@ it("keeps demo editing disabled but allows export", async () => {
     expect(
       container.querySelector('[data-device-id] .ouchi-relation-endpoint-label'),
     ).toBeNull();
-    // The selected relation's name sits at the line's midpoint.
+    // With endpoint labels set, the relation name does not sit at
+    // the line's midpoint; it stays hover-tooltip-only.
     expect(
       container.querySelector(".ouchi-relation-name-label"),
-    ).toHaveTextContent("バックアップ先");
+    ).not.toBeInTheDocument();
 
     fireEvent.click(container.querySelector(".ouchi-canvas") as HTMLElement);
     expect(
@@ -3340,9 +3341,21 @@ it("blocks deleting a network with memberships before calling the API", async ()
     render(<OuchiPortal data={emptyProject} />);
 
     expect(screen.getByText("さぁ、はじめよう！")).toBeVisible();
-    expect(screen.getByText("自分で描く")).toBeVisible();
+    expect(screen.getByText("自動で描く")).toBeVisible();
     expect(
-      screen.getByText("まずはネットワークを作りましょう。"),
+      screen.getByText(
+        "ouchi.localが動いているサーバーのネットワーク・デバイス・サービスを自動で登録します。",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "初期セットアップ" }),
+    ).toBeVisible();
+    expect(screen.getByText("自分で描く")).toBeVisible();
+    expect(screen.getByText("ネットワークを作る")).toBeVisible();
+    expect(
+      screen.getByText(
+        "デバイスに管理インターフェースを設定する",
+      ),
     ).toBeVisible();
     expect(screen.getByText("AIに描いてもらう")).toBeVisible();
     // The MCP settings are always visible, no toggle.
@@ -3356,6 +3369,56 @@ it("blocks deleting a network with memberships before calling the API", async ()
     expect(
       await screen.findByRole("tab", { name: /ネットワーク/ }),
     ).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("reloads the ledger after initial setup until the generated network appears", async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    const empty = structuredClone(apiData);
+    empty.networks = [];
+    empty.devices = [];
+    empty.services = [];
+    empty.relationNames = [];
+    empty.relations = [];
+    let generated = false;
+    const fetchMock = vi.fn(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (
+          url.endsWith("/api/projects/1/initial-setup") &&
+          init?.method === "POST"
+        ) {
+          generated = true;
+          return jsonResponse({ requestId: "test" });
+        }
+        if (url.endsWith("/api/portal")) {
+          return jsonResponse(generated ? apiData : empty);
+        }
+        if (url.endsWith("/api/plugins")) {
+          return jsonResponse({ plugins: [] });
+        }
+        if (url.includes("/api/reports")) {
+          return jsonResponse({ reports: [], unreadCount: 0 });
+        }
+        return jsonResponse(apiData);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<OuchiPortal />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "初期セットアップ" }),
+    );
+    // The generated network replaces the tutorial without a
+    // manual reload.
+    expect(
+      await screen.findByText("おうちLAN", undefined, {
+        timeout: 3000,
+      }),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("さぁ、はじめよう！"),
+    ).not.toBeInTheDocument();
   });
 
   it("has no detectable structural accessibility violations", async () => {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local API
-  version: 2.0.0-rc13
+  version: 2.0.0-rc14
   description: |
     ouchi.local（自宅サーバ用アプライアンス配布物）の REST API の正となる定義。
     台帳（ネットワーク／デバイス／インターフェース／サービス／関係）の CRUD、
@@ -334,6 +334,259 @@ components:
                   properties:
                     pluginId: { type: integer }
                     hostname: { type: string }
+    DiscoveryInput:
+      type: object
+      description: |
+        揮発エンティティ「探索結果」の報告（ネットワーク／
+        インターフェース／サービスのかけらの全量置き換え）。スロットはプロジェクト＋送信元
+        （pluginId）ごとで、各送信元は自分のセットだけを差し替え、他の
+        送信元を上書きしない。報告者違い・観測経路違いは行を分けてまとめない。
+        pluginId は必須で匿名スロットはない。同一 pluginId を名乗る複数
+        インスタンスは同じスロットを共有する。メモリ保持のみで台帳 YAML・
+        DB には入らず、台帳変更イベントも notices も発行しない。昇格
+        （台帳への登録）は既存の作成 API で行う。
+        観測経路 route はデバイス ID の列で、接続順に並ぶ（末尾が観測
+        デバイス、手前がそこへ到達する踏み台チェイン）。空配列は報告
+        プラグイン自身の直接観測（ID なし）。経路の各デバイスは同一
+        プロジェクトのデバイスで、管理インターフェースの IPv4 アドレスを
+        持たなければならない（観測は管理 IP からのみ認め、管理 IP の無い
+        デバイス・別プロジェクトのデバイス・重複するデバイスを含む経路は
+        400）。観測 IP アドレスという別項目はない。
+        同一性は送信元＋観測経路＋キー（ネットワークは正規化 CIDR、
+        インターフェースは IP、サービスは IP＋ポート＋プロトコル）。
+        ネットワークの CIDR はネットワークアドレス形へ正規化して保持する。報告系と同じく厳格検証で、
+        定義外フィールド（トップ・かけら内とも）は 400。v1 は IPv4 のみ。
+        サービスの scheme は HTTP/HTTPS の種別特定だけに使い、タイトル・
+        サーバ名は持たない。重複かけらはサーバ側で重複排除する（先勝ち）。
+        3種とも必須（空配列可）で、
+        全て空が自分のスロットの明示クリア（DELETE はない）。
+      required: [pluginId, networks, interfaces, services]
+      additionalProperties: false
+      properties:
+        pluginId: { type: integer, description: 報告プラグインの名乗り（必須、登録済みプラグインの ID でなければならない。スロットのキー） }
+        ttlSeconds: { type: integer, minimum: 1, maximum: 86400, default: 300, description: 鮮度の目安（秒、送信元ごと）。省略時は 300。サーバは TTL で削除せず、読み取りで stale を返すだけ }
+        networks:
+          type: array
+          maxItems: 4096
+          items:
+            type: object
+            required: [cidr, route]
+            additionalProperties: false
+            properties:
+              cidr: { type: string, description: IPv4 CIDR（ネットワークアドレス形へ正規化して保持） }
+              route: { $ref: "#/components/schemas/DiscoveryRoute" }
+        interfaces:
+          type: array
+          maxItems: 4096
+          items:
+            type: object
+            required: [ip, route]
+            additionalProperties: false
+            properties:
+              ip: { type: string, description: IPv4 アドレス }
+              mac: { type: string, description: そのアドレスで観測した MAC アドレス（任意。aa:bb:cc:dd:ee:ff 形式、ハイフン区切りも可。小文字コロン形へ正規化して保持。省略時は MAC なしとして従来どおり受理） }
+              route: { $ref: "#/components/schemas/DiscoveryRoute" }
+        services:
+          type: array
+          maxItems: 4096
+          items:
+            type: object
+            required: [ip, port, protocol, route]
+            additionalProperties: false
+            properties:
+              ip: { type: string, description: IPv4 アドレス }
+              port: { type: integer, minimum: 1, maximum: 65535 }
+              protocol: { type: string, enum: [tcp, udp] }
+              scheme: { type: string, enum: [http, https], description: 種別を HTTP/HTTPS と特定できた場合のみ }
+              route: { $ref: "#/components/schemas/DiscoveryRoute" }
+    DiscoveryRoute:
+      type: array
+      description: 観測経路（デバイス ID の列、接続順。末尾が観測デバイス、手前が踏み台チェイン。空配列は報告プラグイン自身の直接観測。各デバイスは同一プロジェクトで管理 IPv4 アドレスを持つこと。重複不可）
+      maxItems: 16
+      items: { type: integer, description: デバイス ID }
+    DiscoveryReceipt:
+      type: object
+      description: PUT の応答。報告者自身のスロットの確認のみで、合算は返さない。
+      required: [projectId, pluginId, updatedAt, ttlSeconds, counts]
+      properties:
+        projectId: { type: integer }
+        pluginId: { type: integer }
+        updatedAt: { type: string, description: ouchi が受信時刻で刻む ISO タイムスタンプ }
+        ttlSeconds: { type: integer }
+        counts:
+          type: object
+          required: [networks, interfaces, services]
+          properties:
+            networks: { type: integer }
+            interfaces: { type: integer }
+            services: { type: integer }
+    Discovery:
+      type: object
+      description: |
+        探索結果の読み取り形。未報告でも 200 で {projectId, updatedAt: null,
+        stale: true, sources: [], networks: [], interfaces: [], services: []}
+        を返す。かけらは fresh な送信元のものだけを、送信元・観測経路ごとに
+        行を分けたまま返す（合流しない）。stale な送信元は sources に残るが
+        かけらには入らない。台帳との突合（登録済み判定・候補デバイス）は
+        含めない。ポータルが台帳から計算する。
+      required: [projectId, updatedAt, stale, sources, networks, interfaces, services]
+      properties:
+        projectId: { type: integer }
+        updatedAt: { type: ["string", "null"], description: 全送信元中の最新受信時刻（ISO）。未報告は null }
+        stale: { type: boolean, description: fresh な送信元が一つも無いか（未報告を含む） }
+        sources:
+          type: array
+          description: 報告した全送信元（stale 含む、pluginId 順）
+          items:
+            type: object
+            required: [pluginId, pluginName, updatedAt, ttlSeconds, stale, count]
+            properties:
+              pluginId: { type: integer }
+              pluginName: { type: ["string", "null"], description: 読み取り時点の報告者名（表示名、なければプラグイン名） }
+              updatedAt: { type: string }
+              ttlSeconds: { type: integer }
+              stale: { type: boolean, description: この送信元の最終更新からの経過が ttlSeconds を超えたか }
+              count: { type: integer, description: この送信元の最新セットのかけら件数（3種合計） }
+        networks:
+          type: array
+          items:
+            type: object
+            required: [cidr, route, pluginId]
+            properties:
+              cidr: { type: string }
+              route: { $ref: "#/components/schemas/DiscoveryRoute" }
+              pluginId: { type: integer }
+        interfaces:
+          type: array
+          items:
+            type: object
+            required: [ip, route, pluginId]
+            properties:
+              ip: { type: string }
+              mac: { type: string, description: 観測した MAC アドレス（報告にあった場合のみ。正規化済み） }
+              route: { $ref: "#/components/schemas/DiscoveryRoute" }
+              pluginId: { type: integer }
+        services:
+          type: array
+          items:
+            type: object
+            required: [ip, port, protocol, route, pluginId]
+            properties:
+              ip: { type: string }
+              port: { type: integer }
+              protocol: { type: string, enum: [tcp, udp] }
+              scheme: { type: string, enum: [http, https] }
+              route: { $ref: "#/components/schemas/DiscoveryRoute" }
+              pluginId: { type: integer }
+    TipsInput:
+      type: object
+      description: |
+        揮発エンティティ「Tips」の報告（デバイス単位のヒントの全量置き換え）。
+        スロットはプロジェクト＋送信元（pluginId 必須）ごと。空配列が自分の
+        スロットの明示クリア（DELETE はない）。メモリ保持のみで台帳 YAML・
+        DB には入らず、台帳変更イベントも notices も発行しない。
+        summary は概要（数行）、detail はレポートの構造化ブロック形式
+        （text / key-value / table、Markdown コードフェンスは PRE 表示）。
+        actions の各ボタンは、報告プラグインの宣言済みアクション参照
+        （actionId）か、ouchi 内ジャンプ参照（link）のどちらか一方。
+        link は対象参照（kind: device ＋同一プロジェクトの deviceId）
+        のみで、任意の URL・コマンドは含められない。定義外フィールドは 400。
+      required: [pluginId, tips]
+      additionalProperties: false
+      properties:
+        pluginId: { type: integer, description: 報告プラグインの名乗り（必須、登録済みプラグインの ID） }
+        ttlSeconds: { type: integer, minimum: 1, maximum: 86400, default: 300 }
+        tips:
+          type: array
+          maxItems: 1024
+          items:
+            type: object
+            required: [deviceId, summary]
+            additionalProperties: false
+            properties:
+              deviceId: { type: integer, description: 同一プロジェクトのデバイス ID }
+              id: { type: string, description: 送信元内での Tip 識別子（スラッグ、任意） }
+              summary: { type: string, maxLength: 500 }
+              detail:
+                type: array
+                maxItems: 20
+                description: レポートの構造化ブロック（未知 type はプレースホルダ表示）
+                items: { type: object, additionalProperties: true }
+              actions:
+                type: array
+                maxItems: 4
+                description: ボタン列。各要素は actionId か link のどちらか一方。actionId は概要側、link は詳細の説明文の中（最初のブロックの直下。詳細がなければ概要側）に並ぶ
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    actionId: { type: string, description: 報告プラグインの宣言済みアクション ID }
+                    link:
+                      type: object
+                      description: ouchi 内ジャンプ参照（任意 URL 不可）。管理画面デバイスタブで対象デバイスを選択して開く
+                      required: [kind, deviceId]
+                      additionalProperties: false
+                      properties:
+                        kind: { type: string, enum: [device] }
+                        deviceId: { type: integer, description: 同一プロジェクトの対象デバイス ID }
+                    label: { type: string, maxLength: 30, description: ボタンラベルの上書き（任意、link 省略時は「デバイス設定を開く」） }
+    TipsReceipt:
+      type: object
+      required: [projectId, pluginId, updatedAt, ttlSeconds, count]
+      properties:
+        projectId: { type: integer }
+        pluginId: { type: integer }
+        updatedAt: { type: string }
+        ttlSeconds: { type: integer }
+        count: { type: integer }
+    Tips:
+      type: object
+      description: Tips の読み取り形。未報告でも 200。fresh な送信元の Tip だけを返す。
+      required: [projectId, updatedAt, stale, sources, tips]
+      properties:
+        projectId: { type: integer }
+        updatedAt: { type: ["string", "null"] }
+        stale: { type: boolean }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [pluginId, pluginName, updatedAt, ttlSeconds, stale, count]
+            properties:
+              pluginId: { type: integer }
+              pluginName: { type: ["string", "null"] }
+              updatedAt: { type: string }
+              ttlSeconds: { type: integer }
+              stale: { type: boolean }
+              count: { type: integer }
+        tips:
+          type: array
+          items:
+            type: object
+            required: [deviceId, summary, pluginId, pluginName]
+            properties:
+              deviceId: { type: integer }
+              id: { type: string }
+              summary: { type: string }
+              detail:
+                type: array
+                items: { type: object, additionalProperties: true }
+              actions:
+                type: array
+                items:
+                  type: object
+                  description: actionId か link のどちらか一方
+                  properties:
+                    actionId: { type: string }
+                    link:
+                      type: object
+                      required: [kind, deviceId]
+                      properties:
+                        kind: { type: string, enum: [device] }
+                        deviceId: { type: integer }
+                    label: { type: string }
+              pluginId: { type: integer }
+              pluginName: { type: ["string", "null"] }
     Interface:
       type: object
       required: [id, projectId, deviceId, name, kind, networkId, ip, mac, monitorEnabled, properties, pluginProperties, instructionProperties]
@@ -389,7 +642,7 @@ components:
         adminWebPort: { type: ["integer", "null"], description: 管理画面のポート（null はスキームの既定） }
         meterEnabled: { type: boolean }
         description: { type: ["string", "null"] }
-        announcement: { type: ["string", "null"], description: "アナウンス（人間が書く一言、100文字まで。null はなし）" }
+        announcement: { type: ["string", "null"], description: "アナウンス（人間が書く一言。改行で複数件、1行1件・最大5行・各100文字まで。null はなし）" }
         iconKey: { type: ["string", "null"], description: "デバイスのアイコン参照（url:<URL> または iconify:<prefix>:<name>）。null はカテゴリ既定アイコン" }
         sortOrder: { type: integer }
         managementInterfaceId:
@@ -424,7 +677,7 @@ components:
         adminWebPort: { type: ["integer", "null"] }
         meterEnabled: { type: boolean }
         description: { type: ["string", "null"], description: 説明（旧名 note も入力時は一巡受理） }
-        announcement: { type: ["string", "null"], description: "アナウンス（100文字まで、超過は 400。更新時に省略すると既存値を保持し、null または空文字で消去）" }
+        announcement: { type: ["string", "null"], description: "アナウンス（改行で複数件、1行1件・最大5行・各100文字まで、超過は 400。空行は捨てられます。更新時に省略すると既存値を保持し、null または空文字で消去）" }
         iconKey: { type: ["string", "null"], description: "デバイスのアイコン参照（url:<URL> または iconify:<prefix>:<name>）。作成時省略は未設定、更新時省略は保持、null または空文字で消去、形式不正は 400" }
         sortOrder: { type: integer }
         managementInterfaceId: { type: ["integer", "null"] }
@@ -441,7 +694,7 @@ components:
         interfaceId: { type: ["integer", "null"], description: "特定インターフェースへの限定指定の ID（任意、所属デバイスのインターフェースのみ、null は全インターフェース）。限定指定サービスは地図でそのインターフェースのネットワーク枠に出る。URL は明示 serviceUrl、転送元、限定インターフェースの IP、デバイスの管理インターフェースの IP の順で組み立て、限定インターフェースに IP が無ければ管理インターフェースへ落とさず url は null" }
         petname: { type: string, description: サービス名（必須・重複可） }
         description: { type: ["string", "null"] }
-        announcement: { type: ["string", "null"], description: "アナウンス（人間が書く一言、100文字まで。null はなし）" }
+        announcement: { type: ["string", "null"], description: "アナウンス（人間が書く一言。改行で複数件、1行1件・最大5行・各100文字まで。null はなし）" }
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: レジストリのプラグイン層のマップ（properties とは独立した名前空間で、同名キーが両方にあってもよい。通常の保存では変更できず、書き込み・削除はレジストリ専用 API でのみ可能） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）のマップ（ユーザーが通常の保存で書き、プラグイン層と同名のキーではこちらが優先される） }
@@ -468,7 +721,7 @@ components:
         interfaceId: { type: ["integer", "null"], description: "特定インターフェースへの限定指定の ID（任意、同一プロジェクトのみ、不存在・別プロジェクト・所属デバイス以外のインターフェースは 400）。更新時に省略すると既存の限定を保持し、null で限定だけを解除してデバイス従属は維持する" }
         petname: { type: string }
         description: { type: ["string", "null"] }
-        announcement: { type: ["string", "null"], description: "アナウンス（100文字まで、超過は 400。更新時に省略すると既存値を保持し、null または空文字で消去）" }
+        announcement: { type: ["string", "null"], description: "アナウンス（改行で複数件、1行1件・最大5行・各100文字まで、超過は 400。空行は捨てられます。更新時に省略すると既存値を保持し、null または空文字で消去）" }
         properties: { $ref: "#/components/schemas/Properties" }
         pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
@@ -907,16 +1160,17 @@ components:
             additionalProperties: true
     Plugin:
       type: object
-      required: [id, port, name, displayName, description, icon, settingsPort, settingsPath, actions, propertySchema, createdAt, lastOkAt, lastAttemptAt]
+      required: [id, port, socket, name, displayName, description, icon, settingsPort, settingsPath, actions, propertySchema, createdAt, lastOkAt, lastAttemptAt]
       properties:
         id: { type: integer }
         port: { type: ["integer", "null"], description: 登録ポート（ホスト側）。イベントは http://<配達ホスト>:<port>/events へ届く。null は旧登録の読み替え不能行で配達されない }
+        socket: { type: ["string", "null"], description: 共有ソケットディレクトリ内の Unix ソケットファイル名（例 pochi.sock）。ソケットファイルが存在する間はイベント配達とファイル／ログコールバック取得がソケット越しになり、ポートはフォールバックになる。null はポートのみのプラグイン }
         name: { type: ["string", "null"], description: 参入イベントで届いた名前（未着は null）。スラッグのときレジストリキーの接頭辞になる }
         displayName: { type: ["string", "null"], description: 表示名（カテゴリー見出し等に出る） }
         description: { type: ["string", "null"] }
         icon: { type: ["string", "null"], description: 休眠フィールド（現在は描画・宣言ともなし） }
-        settingsPort: { type: ["integer", "null"], description: 設定画面のポート（ホスト側） }
-        settingsPath: { type: ["string", "null"] }
+        settingsPort: { type: ["integer", "null"], description: join で発表したポート（ホスト側。ファイル／ログコールバック先） }
+        settingsPath: { type: ["string", "null"], description: 設定画面のパス。null は設定画面なし（ポートのみの発表） }
         actions:
           type: array
           description: プラグインが参入イベントで宣言したアクション
@@ -980,7 +1234,7 @@ components:
       properties:
         name: { type: string, description: "識別子（英小文字・数字・ハイフンのスラッグ）" }
         label: { type: string, maxLength: 30 }
-        type: { type: string, enum: [string, number, boolean, select] }
+        type: { type: string, enum: [string, number, boolean, select, password], description: "password はマスク入力。default は無効で、値は保存されない" }
         default: { description: 既定値（型に一致するものだけ有効） }
         options:
           type: array
@@ -1061,7 +1315,8 @@ components:
     PluginInput:
       type: object
       properties:
-        port: { type: integer, minimum: 1, maximum: 65535, example: 8091, description: プラグインがホストに公開しているポート }
+        port: { type: integer, minimum: 1, maximum: 65535, example: 8091, description: プラグインがホストに公開しているポート（socket と併用可。どちらか一方が必須） }
+        socket: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,63}\.sock$', example: "pochi.sock", description: 共有ソケットディレクトリ（OUCHI_SOCKET_DIR）内の Unix ソケットファイル名。パスではなくファイル名のみ }
         slotUrl: { type: string, example: "http://ouchi-pochi:8080/events", description: 旧形式（移行互換として一巡のみ。ポートを抽出して受理し、ポートの無い URL は 400） }
     ImportResult:
       type: object
@@ -1281,6 +1536,50 @@ paths:
               schema: { $ref: "#/components/schemas/Ok" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/projects/{id}/initial-setup:
+    post:
+      tags: [プロジェクト]
+      summary: 初期セットアップの開始
+      description: |
+        空プロジェクトのチュートリアル「初期セットアップ」ボタン用。
+        ブラウザがポータルを開いた外向きホスト名・ポートを受け取り、
+        登録済みプラグイン全件へ initial-setup イベントを配送する。
+        同梱の pochi が ouchi の動いているサーバーのネットワーク・
+        デバイス・サービスをそのプロジェクトへ生成し、成否を
+        レポートで通知する。ここでは検証と配送だけを行う。
+      operationId: requestInitialSetup
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hostname, port]
+              additionalProperties: false
+              properties:
+                hostname:
+                  type: string
+                  maxLength: 253
+                  description: ブラウザが開いた外向きホスト名（window.location.hostname）
+                port:
+                  type: integer
+                  minimum: 1
+                  maximum: 65535
+                  description: ブラウザが開いた外向きポート
+      responses:
+        "200":
+          description: 配送した（requestId を返す）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requestId]
+                properties:
+                  requestId: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/settings:
     get:
       tags: [設定]
@@ -1478,6 +1777,78 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ActiveMacs" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/projects/{id}/discovery:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [監視・ステータス]
+      summary: 探索結果の報告（揮発、全量置き換え）
+      operationId: putProjectDiscovery
+      description: |
+        ネットワーク／インターフェース／サービスのかけらを、送信元
+        （pluginId 必須）ごとのスロットへ全量置き換えで報告する。全て空の
+        セットが自分のスロットの明示クリア。メモリ保持のみで台帳変更
+        イベント・notices は発行しない。昇格は既存の作成 API で行う。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DiscoveryInput" }
+      responses:
+        "200":
+          description: 自分のスロットの確認（合算は返さない）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiscoveryReceipt" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    get:
+      tags: [監視・ステータス]
+      summary: 探索結果の取得（揮発）
+      operationId: getProjectDiscovery
+      description: 未報告でも 200（updatedAt は null、sources とかけらは空）。fresh な送信元のかけらだけを、送信元・観測経路ごとに行を分けたまま返す。
+      responses:
+        "200":
+          description: かけらと送信元ごとの鮮度（stale はサーバ側計算）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Discovery" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/projects/{id}/tips:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [監視・ステータス]
+      summary: Tipsの報告（揮発、全量置き換え）
+      operationId: putProjectTips
+      description: デバイス単位のヒントを送信元ごとのスロットへ全量置き換えで報告する。空配列が明示クリア。メモリ保持のみ。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TipsInput" }
+      responses:
+        "200":
+          description: 自分のスロットの確認
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TipsReceipt" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    get:
+      tags: [監視・ステータス]
+      summary: Tipsの取得（揮発）
+      operationId: getProjectTips
+      description: 未報告でも 200。fresh な送信元の Tip だけを返す。
+      responses:
+        "200":
+          description: Tip と送信元ごとの鮮度
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tips" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/devices:
@@ -2093,7 +2464,7 @@ paths:
     post:
       tags: [プラグイン管理]
       summary: プラグインの登録
-      description: プラグインがホストに公開しているポート番号を登録する。登録直後に接続イベントが http://<配達ホスト>:<port>/events へ投函される（配達ホストの既定は host.docker.internal、OUCHI_PLUGIN_HOST で上書き可）。重複登録は 409、不正なポートは 400。旧 {slotUrl} 形式は移行互換としてポート抽出で受理する。
+      description: プラグインがホストに公開しているポート番号、または共有ソケットディレクトリ内の Unix ソケットファイル名（socket）、またはその両方を登録する。登録直後に接続イベントが投函される（ソケットファイルが存在すればソケット越し、無ければ http://<配達ホスト>:<port>/events。配達ホストの既定は host.docker.internal、OUCHI_PLUGIN_HOST で上書き可）。重複登録は 409、不正なポート／ソケット名は 400。旧 {slotUrl} 形式は移行互換としてポート抽出で受理する。
       operationId: registerPlugin
       requestBody:
         required: true
@@ -2147,6 +2518,28 @@ paths:
                   plugin: { $ref: "#/components/schemas/Plugin" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/plugins/{id}/callback/{path}:
+    get:
+      tags: [プラグイン管理]
+      summary: ファイル／ログコールバックの中継取得
+      description: 報告プラグインが status で申告したファイル／ログの内容を、ouchi がプラグインから取得して中継する（ブラウザはプラグインの公開ポートへ直接接続しない）。path は申告パスそのもの（/file/<デバイスID>/... または /log/<デバイスID>/...）で、それ以外の形は 400。取得はプラグインの Unix ソケットが生きていればソケット越し、無ければ発表ポート（settingsPort、無ければ登録ポート）への TCP。プラグイン側の許可リストが応答を決め、申告外はプラグインの 404 がそのまま返る。到達不可は 502。
+      operationId: fetchPluginCallback
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: path
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: ファイル内容（text/plain）
+          content:
+            text/plain:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502":
+          description: プラグインへ到達できない
   /api/notices:
     get:
       tags: [プラグイン管理]

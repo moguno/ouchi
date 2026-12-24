@@ -66,6 +66,14 @@
   margin: 14px 0 0;
 }
 
+.ouchi-welcome-steps {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  color: #727983;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
 .ouchi-welcome-mcp {
   border: 1px solid #e6e2f5;
   background: #faf9ff;

@@ -17,6 +17,10 @@
 // - action: 宣言したアクション（デバイス監視用のSSH公開鍵を入手）が押された
 //   ときに届く。応答ボディは読まれないので、実行は裏で始め、失敗は
 //   notify にして次の tick で返す（requestId を写す）。
+// - initial-setup: 空プロジェクトのチュートリアルで初期セットアップが
+//   押されたときに届く（外向きホスト名・ポート・プロジェクトID）。
+//   実行は裏で始め、成否はハンドラがレポートで通知する。レポート
+//   自体が送れない失敗だけ notify にして次の tick で返す。
 // - commit-request / 未知の type: 無視する（前方互換）。
 //
 // 応答は即座に返し、サイクルの実行は呼び出し側が応答後に行う
@@ -29,46 +33,56 @@ export const TICK_SECONDS = 5;
 /** 公開鍵送信アクションの id（join 宣言と action イベントで一致させる）。 */
 export const ACTION_SEND_PUBLIC_KEY = "send-public-key";
 
-/** 参入イベント。ouchi 側は全量置き換え保存なので、送る回は毎回完全な情報を送る。 */
-export function buildJoinEvent(settingsPort) {
+/**
+ * 参入イベント。ouchi 側は全量置き換え保存なので、送る回は毎回
+ * 完全な情報を送る。settings はポートだけを名乗る: pochi に
+ * 設定画面は無く（2026-12-22 廃止）、このポートはファイル／
+ * ログのコールバック先としてだけ使われる（path を送らないと
+ * ポータルは設定画面ボタンを出さない）。Unix ソケットだけで
+ * 待ち受ける構成（callbackPort が null）では settings 自体を
+ * 送らない: コールバックは ouchi の中継がソケット越しに取る。
+ */
+export function buildJoinEvent(callbackPort, { sshUserDefault } = {}) {
   return {
     type: "join",
     name: "pochi",
     displayName: "pochi.local",
     description: "デバイスの死活監視と情報収集を行うプラグイン",
-    settings: { port: settingsPort, path: "/" },
-    // プロジェクト対象のアクション1件（targets 省略＝プロジェクト
-    // のみ）。実行すると公開鍵をレポートで ouchi へ投函する。
+    ...(callbackPort ? { settings: { port: callbackPort } } : {}),
     actions: [
       { id: ACTION_SEND_PUBLIC_KEY, label: "デバイス監視用のSSH公開鍵を入手", presentation: "button" },
     ],
-    // projects 向け表示3値（display.*）と devices 向けファイル
-    // 指定・警報しきい値（threshold.*）。組み立ては properties.js。
-    propertySchema: buildPropertySchema(),
+    // projects 向け SSH ユーザー名（ssh.user）と表示3値
+    // （display.*）、devices 向けファイル指定・警報しきい値
+    // （threshold.*）・SSH タイムアウト。組み立ては properties.js。
+    propertySchema: buildPropertySchema({ sshUserDefault }),
   };
 }
 
 export class MailSlot {
   constructor({
     ticksPerCycle = 12,
-    settingsPort = 8091,
+    callbackPort = 8091,
+    sshUserDefault = undefined,
     onConnect = null,
     onPluginId = null,
     onAction = null,
+    onInitialSetup = null,
     log = () => {},
     logError = () => {},
   } = {}) {
     this.ticksPerCycle = Math.max(1, Math.floor(ticksPerCycle) || 1);
-    this.settingsPort = settingsPort;
+    this.callbackPort = callbackPort;
+    this.sshUserDefault = sshUserDefault;
     this.onConnect = onConnect;
     this.onPluginId = onPluginId;
     this.onAction = onAction;
+    this.onInitialSetup = onInitialSetup;
     this.log = log;
     this.logError = logError;
     this.pluginId = null; // connect で知らされる自分のプラグイン ID
     this.bootId = null; // 最後に見た ouchi の bootId
     this.lastTick = null; // 最後に見た tick 連番
-    this.lastTickAt = null; // 最後に tick を受けた時刻（ms、案内ページの接続状態表示用）
     this.ticksSinceCycle = 0;
     this.joinPending = false; // 次の tick 応答で join を返す
     this.cyclePending = false; // 次の tick でサイクルを回す（connect 由来）
@@ -96,6 +110,8 @@ export class MailSlot {
         return { response: {}, cycleDue: false };
       case "action":
         return this.handleAction(event);
+      case "initial-setup":
+        return this.handleInitialSetup(event);
       default:
         // commit-request（pochi にコミット対象はない）・未知の type は無視。
         return { response: {}, cycleDue: false };
@@ -132,7 +148,6 @@ export class MailSlot {
   }
 
   handleTick(event) {
-    this.lastTickAt = Date.now();
     let cycleDue = false;
 
     if (
@@ -187,7 +202,11 @@ export class MailSlot {
     const events = [];
     if (this.joinPending) {
       this.joinPending = false;
-      events.push(buildJoinEvent(this.settingsPort));
+      events.push(
+        buildJoinEvent(this.callbackPort, {
+          sshUserDefault: this.sshUserDefault,
+        }),
+      );
     }
     events.push(...this.pendingNotifies.splice(0));
     return { response: events.length > 0 ? { events } : {}, cycleDue };
@@ -197,7 +216,7 @@ export class MailSlot {
     if (event.actionId !== ACTION_SEND_PUBLIC_KEY) {
       return { response: {}, cycleDue: false };
     }
-    // 応答は即返す。投函は裏で走り、失敗だけ次の tick で notify
+    // 応答は即返す。実行は裏で走り、失敗だけ次の tick で notify
     // する（成功はレポート到着のお知らせが担う）。
     void Promise.resolve()
       .then(() => this.onAction?.(event))
@@ -209,6 +228,24 @@ export class MailSlot {
           kind: "send-public-key-failed",
           requestId: event.requestId,
           message: `SSH公開鍵の送信に失敗しました: ${detail}`,
+        });
+      });
+    return { response: {}, cycleDue: false };
+  }
+
+  handleInitialSetup(event) {
+    // 応答は即返す。生成は裏で走り、成否はハンドラがレポートで
+    // 通知する。ここに来る失敗はレポート自体が送れない場合だけ。
+    void Promise.resolve()
+      .then(() => this.onInitialSetup?.(event))
+      .catch((error) => {
+        const detail = (error instanceof Error ? error.message : String(error)).slice(0, 120);
+        this.logError(`初期セットアップに失敗しました: ${detail}`);
+        this.pendingNotifies.push({
+          type: "notify",
+          kind: "initial-setup-failed",
+          requestId: event.requestId,
+          message: `初期セットアップに失敗しました: ${detail}`,
         });
       });
     return { response: {}, cycleDue: false };

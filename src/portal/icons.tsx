@@ -254,6 +254,76 @@ export function IpamIcon(props: IconProps) {
   );
 }
 
+export function ExploreIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <circle
+        cx="10.5"
+        cy="10.5"
+        fill="none"
+        r="6.5"
+        stroke="currentColor"
+        strokeWidth="2.2"
+      />
+      <path
+        d="M15.5 15.5 L21 21"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2.2"
+      />
+    </SvgBase>
+  );
+}
+
+/** mdi:open-in-new */
+export function OpenInNewIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path
+        d="M14 3v2h3.59l-9.83 9.83l1.41 1.41L19 6.41V10h2V3m-2 16H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7h-2z"
+        fill="currentColor"
+      />
+    </SvgBase>
+  );
+}
+
+/** mdi:help */
+export function HelpIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path
+        d="M10 19h3v3h-3zm2-17c5.35.22 7.68 5.62 4.5 9.67c-.83 1-2.17 1.66-2.83 2.5C13 15 13 16 13 17h-3c0-1.67 0-3.08.67-4.08c.66-1 2-1.59 2.83-2.25C15.92 8.43 15.32 5.26 12 5a3 3 0 0 0-3 3H6a6 6 0 0 1 6-6"
+        fill="currentColor"
+      />
+    </SvgBase>
+  );
+}
+
+/** mdi:check */
+export function CheckIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path
+        d="M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z"
+        fill="currentColor"
+      />
+    </SvgBase>
+  );
+}
+
+/** mdi:lightbulb */
+export function LightbulbIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path
+        d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"
+        fill="currentColor"
+      />
+    </SvgBase>
+  );
+}
+
 export function ExternalLinkIcon(props: IconProps) {
   return (
     <SvgBase {...props}>

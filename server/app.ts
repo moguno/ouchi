@@ -6,6 +6,8 @@ import { MailSlotTransport } from "./plugins";
 import { StatusStore } from "./status";
 import { ActiveIpStore } from "./activeIps";
 import { ActiveMacStore } from "./activeMacs";
+import { DiscoveryStore } from "./discovery";
+import { TipsStore } from "./tips";
 import { registerPluginRoutes } from "./routes/plugins";
 import { registerMonitoringRoutes } from "./routes/monitoring";
 import { registerProjectRoutes } from "./routes/projects";
@@ -18,6 +20,8 @@ import { registerRelationsRoutes } from "./routes/relations";
 import { registerPluginPropertyRoutes } from "./routes/pluginProperties";
 import { registerActiveIpsRoutes } from "./routes/activeIps";
 import { registerActiveMacsRoutes } from "./routes/activeMacs";
+import { registerDiscoveryRoutes } from "./routes/discovery";
+import { registerTipsRoutes } from "./routes/tips";
 import { ReportStore } from "./reports";
 import { registerReportsRoutes } from "./routes/reports";
 import { IconifyStore } from "./iconify";
@@ -32,6 +36,10 @@ export interface CreateAppOptions {
   activeIpStore?: ActiveIpStore;
   /** In-memory volatile active-MAC store. Injectable for tests. */
   activeMacStore?: ActiveMacStore;
+  /** In-memory volatile discovery store. Injectable for tests. */
+  discoveryStore?: DiscoveryStore;
+  /** In-memory volatile Tips store. Injectable for tests. */
+  tipsStore?: TipsStore;
   /** Internal event API. Injectable for tests. */
   eventApi?: EventApi;
   /** Mail-slot transport. Injectable for tests. */
@@ -162,6 +170,14 @@ export function createApp(
   registerActiveMacsRoutes(app, {
     database,
     activeMacStore: options.activeMacStore ?? new ActiveMacStore(),
+  });
+  registerDiscoveryRoutes(app, {
+    database,
+    discoveryStore: options.discoveryStore ?? new DiscoveryStore(),
+  });
+  registerTipsRoutes(app, {
+    database,
+    tipsStore: options.tipsStore ?? new TipsStore(),
   });
   registerDevicesRoutes(app, database);
   registerInterfacesRoutes(app, database);

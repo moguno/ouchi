@@ -5,6 +5,7 @@ import type { EventApi } from "../eventApi";
 import { invalid, jsonBody, parseId } from "../http";
 import type { NoticeStore } from "../notices";
 import { pluginPortFromSlotUrl, type MailSlotTransport } from "../plugins";
+import { isPluginSocketName } from "../unixSocket";
 import type { ValidationIssue } from "../../src/portal/types";
 
 export interface ActionTargetContext {
@@ -182,11 +183,13 @@ export function registerPluginRoutes(
 ) {
   // Registered plugins (mail-slot events, 2026-12-08 design):
   // the user registers a plugin by the host port it publishes
-  // (port-only registration, 2026-12-12); ouchi delivers events
-  // through the internal event API, and the transport posts them
-  // to http://<delivery host>:<port>/events. Plugin information
-  // arrives later via join events and is reflected in these
-  // responses.
+  // (port-only registration, 2026-12-12), or — since
+  // 2026-12-22 — by the Unix socket file name it listens on
+  // inside the shared socket directory, or both (socket
+  // delivery wins while the socket file exists, the port is
+  // the fallback). ouchi delivers events through the internal
+  // event API. Plugin information arrives later via join
+  // events and is reflected in these responses.
   app.get("/api/plugins", (context) =>
     context.json({ plugins: pluginTransport.list() }),
   );
@@ -195,7 +198,7 @@ export function registerPluginRoutes(
     const input = await jsonBody(context);
     const record =
       typeof input === "object" && input !== null
-        ? (input as { port?: unknown; slotUrl?: unknown })
+        ? (input as { port?: unknown; slotUrl?: unknown; socket?: unknown })
         : {};
     let port: number | null = null;
     if (
@@ -211,7 +214,19 @@ export function registerPluginRoutes(
       // cannot be read across and is rejected.
       port = pluginPortFromSlotUrl(record.slotUrl);
     }
-    if (port === null) {
+    // Unix socket registration (2026-12-22): a plain file name
+    // inside the shared socket directory, never a path.
+    let socket: string | null = null;
+    if (record.socket !== undefined && record.socket !== null) {
+      if (!isPluginSocketName(record.socket)) {
+        return context.json(
+          { error: "プラグインのソケット名が不正です" },
+          400,
+        );
+      }
+      socket = record.socket;
+    }
+    if (port === null && socket === null) {
       return context.json(
         { error: "プラグインのポート番号が必要です" },
         400,
@@ -219,7 +234,11 @@ export function registerPluginRoutes(
     }
     const duplicate = database
       .listPlugins()
-      .some((plugin) => plugin.port === port);
+      .some(
+        (plugin) =>
+          (port !== null && plugin.port === port) ||
+          (socket !== null && plugin.socket === socket),
+      );
     if (duplicate) {
       return context.json(
         { error: "そのポートは登録済みです" },
@@ -228,7 +247,7 @@ export function registerPluginRoutes(
     }
     let plugin: ReturnType<PortalDatabase["createPlugin"]>;
     try {
-      plugin = database.createPlugin(port);
+      plugin = database.createPlugin(port, socket);
     } catch {
       return context.json(
         { error: "そのポートは登録済みです" },
@@ -384,7 +403,10 @@ export function registerPluginRoutes(
         (param.type === "boolean" && typeof value === "boolean") ||
         (param.type === "select" &&
           typeof value === "string" &&
-          (param.options ?? []).includes(value));
+          (param.options ?? []).includes(value)) ||
+        (param.type === "password" &&
+          typeof value === "string" &&
+          value.length <= 1024);
       if (!valid) {
         issues.push({
           path: `params.${param.name}`,
@@ -409,6 +431,119 @@ export function registerPluginRoutes(
       target,
     });
     return context.json({ requestId });
+  });
+
+  // Initial setup (2026-12-23): the empty-project tutorial's
+  // 初期セットアップ button. The portal sends the outward
+  // hostname/port the browser opened it on; the event is
+  // broadcast to every registered plugin and the bundled pochi
+  // draws the network / device / service ouchi runs on into
+  // the project, reporting the outcome (success or failure) to
+  // the report inbox. This route only validates and publishes.
+  app.post("/api/projects/:id/initial-setup", async (context) => {
+    const id = parseId(context.req.param("id") ?? "");
+    if (!id) {
+      return context.json({ error: "IDが不正です" }, 400);
+    }
+    if (!database.getProject(id)) {
+      return context.json(
+        { error: "プロジェクトが見つかりません" },
+        404,
+      );
+    }
+    const input = await jsonBody(context);
+    const record =
+      typeof input === "object" && input !== null && !Array.isArray(input)
+        ? (input as Record<string, unknown>)
+        : {};
+    const issues: ValidationIssue[] = [];
+    for (const key of Object.keys(record)) {
+      if (key !== "hostname" && key !== "port") {
+        issues.push({
+          path: key,
+          message: "宣言されていないパラメータです",
+        });
+      }
+    }
+    const hostname =
+      typeof record.hostname === "string" ? record.hostname.trim() : "";
+    const hostnameValid =
+      hostname.length > 0 &&
+      hostname.length <= 253 &&
+      (/^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*\.?$/.test(
+        hostname,
+      ) ||
+        // IPv6 literal (window.location.hostname strips the
+        // brackets); pochi is IPv4-only and reports the failure.
+        (/^[0-9A-Fa-f:]+$/.test(hostname) && hostname.includes(":")));
+    if (!hostnameValid) {
+      issues.push({
+        path: "hostname",
+        message: "ホスト名が不正です",
+      });
+    }
+    const port = record.port;
+    if (
+      typeof port !== "number" ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535
+    ) {
+      issues.push({ path: "port", message: "ポートが不正です" });
+    }
+    if (issues.length > 0) {
+      const failure = invalid(issues);
+      return context.json(failure.body, failure.status);
+    }
+    const requestId = `setup-${randomUUID().slice(0, 12)}`;
+    eventApi.publishOutbound({
+      type: "initial-setup",
+      requestId,
+      projectId: id,
+      hostname,
+      port: port as number,
+    });
+    return context.json({ requestId });
+  });
+
+  // File/log callback proxy (2026-12-22): the portal fetches a
+  // reporting plugin's declared file contents through ouchi
+  // instead of the browser calling the plugin's published
+  // port directly, so a socket-only plugin (the bundled
+  // pochi) needs no published port at all. Only the declared
+  // callback shapes (/file/... and /log/...) are forwarded;
+  // the plugin's own allowlist still decides what answers.
+  app.get("/api/plugins/:id/callback/*", async (context) => {
+    const id = parseId(context.req.param("id") ?? "");
+    if (!id) {
+      return context.json({ error: "IDが不正です" }, 400);
+    }
+    const plugin = database.getPlugin(id);
+    if (!plugin) {
+      return context.json({ error: "プラグインが見つかりません" }, 404);
+    }
+    const prefix = `/api/plugins/${id}/callback`;
+    const path = context.req.path.slice(prefix.length);
+    if (!path.startsWith("/file/") && !path.startsWith("/log/")) {
+      return context.json({ error: "コールバックパスが不正です" }, 400);
+    }
+    const query = new URL(context.req.url).search;
+    // The plugin may SSH to the device to answer (pochi's
+    // per-device SSH timeout caps at 300s), so wait that long.
+    const result = await pluginTransport.fetchCallback(
+      plugin,
+      `${path}${query}`,
+      310_000,
+    );
+    if (result === null) {
+      return context.text("unavailable\n", 502, {
+        "content-type": "text/plain; charset=utf-8",
+      });
+    }
+    return new Response(new Uint8Array(result.body), {
+      status: result.status,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
   });
 
   // Notices from plugins (notify events with a message), newest
