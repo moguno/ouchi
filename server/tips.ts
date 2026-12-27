@@ -4,7 +4,7 @@ import { reportBlockIssues, type ReportBlock } from "./reports";
 // Volatile Tips (2026-12-24): a plugin reports, per device, a
 // short hint that helps the user unlock more (pochi: SSH key
 // not registered, so detailed monitoring is unavailable).
-// Same volatile posture as discovery / active-ips: slots keyed
+// Same volatile posture as discovery: slots keyed
 // by project + reporting plugin, whole-set replacement,
 // freshness per reporter, stale = absent, memory only (never
 // the ledger DB or YAML, no ledger event, no notice).

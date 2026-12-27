@@ -1,11 +1,12 @@
-// ネットワーク巡回（アクティブIP探索）。ouchi の台帳にある
-// ネットワーク（GET /api/networks）のうち、巡回が有効化され
-// CIDR が設定されたものについて、範囲内のアドレスへ ping
-// スイープし、応答のあったアドレスのリストを揮発エンティティ
-// 「アクティブIPアドレス」（PUT /api/networks/:id/active-ips）
-// へ全量置換で書き込む。消滅は管理しない: 毎回いま応答した
-// ものだけを送り、台帳に無いアドレスの出現（ドリフト）は
-// ouchi 側が assigned で判定する。
+// ネットワーク巡回。ouchi の台帳にあるネットワーク
+// （GET /api/networks）のうち、巡回が有効化され CIDR が
+// 設定されたものについて、範囲内のアドレスへ ping
+// スイープし、応答のあったアドレスを探索かけら
+// （インターフェースかけら）として報告する。2026-12-27 に
+// 揮発エンティティ「アクティブIPアドレス」
+// （PUT /api/networks/:id/active-ips）は廃止され、巡回報告は
+// 探索かけらだけになった。消滅は管理しない: 毎回いま
+// 応答したものだけを送る。
 //
 // 設計の線引き:
 // - 有効化はネットワーク単位（2026-12-17）。pochi が networks
@@ -29,7 +30,7 @@
 // - MAC アドレスは、スイープ後に ARP テーブル（/proc/net/arp）
 //   を読み、応答IPに一致する完全エントリがあればインターフェース
 //   かけらに付ける。読めない・一致しない場合は付けない
-//   （MAC なし報告は従来どおり）。active-ips 報告には付けない。
+//   （MAC なし報告は従来どおり）。
 // - ping 自体が実行できない環境（権限なし等）では、その
 //   ネットワークの書き込み自体をしない。空リストを書くと
 //   前回の結果を消してしまうためで、「探索できなかった」と
@@ -45,7 +46,7 @@
 //   とする。サービスは踏み台チェイン＋対象デバイスID。
 // - 失敗（ouchi 到達不可・PUT 失敗）はログに残すだけで、
 //   監視本体は止めない。
-// - active-ips の PUT は pluginId 必須（送信元ごとにスロットが
+// - 探索かけらの PUT は pluginId 必須（送信元ごとにスロットが
 //   分かれるため）。connect / tick で自分の pluginId を知る前は
 //   書いても 400 になるので、巡回自体をスキップしてログに残す。
 import { readFileSync } from "node:fs";
@@ -66,7 +67,7 @@ export const DISCOVERY_REGISTRY_KEY = "pochi.discovery";
 
 /**
  * 探索API（PUT /api/projects/:id/discovery）へのかけら報告の
- * ttlSeconds。巡回周期（5分）の2倍で、active-ips と揃える。
+ * ttlSeconds。巡回周期（5分）の2倍。
  * スロットはプロジェクト＋プラグインごとの全量置換で、
  * ネットワーク（自分の実NIC、巡回周期）・インターフェース
  * （巡回、5分周期）・サービス（収集、60秒周期）の3種を1つの
@@ -619,16 +620,16 @@ export class DiscoveryFragmentReporter {
 
 /**
  * 巡回を1回行う: ネットワーク一覧を取得し、巡回が有効化され
- * CIDR のあるものごとにスイープして active-ips へ書き込む。
+ * CIDR のあるものごとにスイープして探索かけらへ保持する。
  * 有効化されていないネットワークは対象外（スキップ数にも
  * 数えない）。個々の失敗はログに残して次へ進み、例外は外へ
  * 出さない。戻り値は
- * {networks: 書き込んだ件数, skipped: スキップした件数}。
+ * {networks: スイープできた件数, skipped: スキップした件数}。
  */
 export async function runDiscovery({ client, ping, log, logError, fragments, arpTableFn = readArpTable }) {
   if (!client.pluginId) {
     log(
-      "ネットワーク巡回: 自分の pluginId が未判明のためスキップします（active-ips の書き込みには pluginId が必須です）",
+      "ネットワーク巡回: 自分の pluginId が未判明のためスキップします（探索かけらの書き込みには pluginId が必須です）",
     );
     return { networks: 0, skipped: 1 };
   }
@@ -697,8 +698,7 @@ export async function runDiscovery({ client, ping, log, logError, fragments, arp
       logError(`ネットワーク巡回: ${label} を探索できません: ${sweep.unavailable}`);
       continue;
     }
-    // 応答IPはインターフェースのかけらとしても保持する
-    // （active-ips 報告の成否とは独立。観測自体は済んでいる）。
+    // 応答IPはインターフェースのかけらとして保持する。
     // スイープ直後の ARP テーブルで引けた MAC を付ける。
     if (fragments) {
       let arp = new Map();
@@ -714,29 +714,10 @@ export async function runDiscovery({ client, ping, log, logError, fragments, arp
         ),
       );
     }
-    try {
-      const response = await client.reportActiveIps(
-        network.id,
-        sweep.addresses.map((ip) => ({ ip })),
-        DISCOVERY_TTL_SECONDS,
-      );
-      if (!response.ok) {
-        skipped += 1;
-        logError(
-          `ネットワーク巡回: ${label} のアクティブIP報告に失敗しました: HTTP ${response.status}`,
-        );
-        continue;
-      }
-      written += 1;
-      log(
-        `ネットワーク巡回: ${label} で ${sweep.addresses.length} 件の応答を報告しました`,
-      );
-    } catch (error) {
-      skipped += 1;
-      logError(
-        `ネットワーク巡回: ${label} のアクティブIP報告に失敗しました: ${error instanceof Error ? error.message : error}`,
-      );
-    }
+    written += 1;
+    log(
+      `ネットワーク巡回: ${label} で ${sweep.addresses.length} 件の応答を観測しました`,
+    );
   }
   // 直近のサービスかけらと合わせてプロジェクトごとに報告する。
   if (fragments) await fragments.flush();

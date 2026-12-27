@@ -1,4 +1,4 @@
-/* The SSH/SFTP chooser menu. Rendered in a portal with fixed
+/* The SSH connect menu. Rendered in a portal with fixed
    positioning (device cards clip overflow), so it carries its own
    placement-independent styling here. One item per line, names only.
    The z-index must clear the modal backdrops (1100/1200): the
@@ -38,7 +38,7 @@
 }
 
 /* Section heading in the device hamburger menu: 編集 sits at
-   the top with no heading, the maintenance items (SSH/SFTP/
+   the top with no heading, the maintenance items (SSH/
    admin UI) are grouped under 保守 (2026-12-19). */
 .ouchi-connect-menu-heading {
   border-top: 1px solid #eef1f4;
@@ -49,6 +49,20 @@
   letter-spacing: 0.04em;
   color: #7a8794;
   white-space: nowrap;
+}
+
+/* Jump items (ステータスを見る, 2026-12-27): label left,
+   the open-in-new mark at the right end in the portal purple. */
+.ouchi-connect-menu button.ouchi-connect-menu-jump {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.ouchi-connect-menu-jump svg {
+  flex: none;
+  color: #6259d8;
 }
 
 .ouchi-connect-menu a:hover,

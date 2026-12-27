@@ -110,9 +110,8 @@ export interface PortalDevice {
    * category default derived on the display side. */
   iconKey?: PortalIconReference | null;
   ssh?: PortalSshInfo;
-  /** Connect-menu switches (absent = SSH/SFTP on, admin web off). */
+  /** Connect-menu switches (absent = SSH on, admin web off). */
   sshEnabled?: boolean;
-  sftpEnabled?: boolean;
   /** Device-level monitoring switch (absent = on). */
   monitorEnabled?: boolean;
   adminWebEnabled?: boolean;
@@ -397,14 +396,10 @@ export interface PortalApiDevice {
   sshPort: number | null;
   /** Whether the connect menu offers SSH for this device. */
   sshEnabled: boolean;
-  /** Whether the connect menu offers SFTP for this device
-   * (split out of sshEnabled in ledger/20; before that the SSH
-   * flag governed both). */
-  sftpEnabled: boolean;
   /** Whether this device takes part in monitoring at all:
    * targets and the status judgement skip it when false. */
   monitorEnabled: boolean;
-  /** The admin web UI offered next to SSH/SFTP in the connect
+  /** The admin web UI offered next to SSH in the connect
    * menu: enabled flag plus its scheme and port (port null =
    * the scheme's default). */
   adminWebEnabled: boolean;
@@ -547,7 +542,6 @@ export interface PortalDeviceInput {
   sshUser?: string | null;
   sshPort?: number | null;
   sshEnabled?: boolean;
-  sftpEnabled?: boolean;
   monitorEnabled?: boolean;
   adminWebEnabled?: boolean;
   adminWebScheme?: "http" | "https" | null;

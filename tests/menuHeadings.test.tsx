@@ -13,14 +13,13 @@ import {
 // heading, maintenance items under 保守 (device) and plugin
 // actions under プラグイン (service).
 describe("hamburger menu headings", () => {
-  it("device menu: デバイスを編集 first, then 保守 heading over SSHで接続/SFTPで接続/管理画面を開く", () => {
+  it("device menu: デバイスを編集 first, then 保守 heading over SSHで接続/管理画面を開く", () => {
     render(
       <DeviceConnectButton
         deviceName="門番"
         onEdit={() => undefined}
         targets={{
           sshUrl: "ssh://root@192.168.0.19:22",
-          sftpUrl: "sftp://root@192.168.0.19:22",
           webUrl: "http://192.168.0.19/",
         }}
       />,
@@ -30,7 +29,37 @@ describe("hamburger menu headings", () => {
     const labels = [...menu.children].map((node) =>
       node.textContent?.trim(),
     );
-    expect(labels).toEqual(["デバイスを編集", "保守", "SSHで接続", "SFTPで接続", "管理画面を開く"]);
+    expect(labels).toEqual(["デバイスを編集", "保守", "SSHで接続", "管理画面を開く"]);
+  });
+
+  it("map device menu: ステータスを見る under デバイスを編集, with the jump icon", () => {
+    const onViewStatus = vi.fn();
+    render(
+      <DeviceConnectButton
+        deviceName="門番"
+        onEdit={() => undefined}
+        onEditAnnouncement={() => undefined}
+        onViewStatus={onViewStatus}
+        targets={null}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "門番のメニュー" }));
+    const menu = screen.getByRole("menu");
+    const labels = [...menu.children].map((node) =>
+      node.textContent?.trim(),
+    );
+    expect(labels).toEqual([
+      "デバイスを編集",
+      "ステータスを見る",
+      "アナウンスを設定",
+    ]);
+    const item = screen.getByRole("menuitem", {
+      name: "ステータスを見る",
+    });
+    expect(item.querySelector("svg")).toBeTruthy();
+    fireEvent.click(item);
+    expect(onViewStatus).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("device menu without maintenance targets: edit/announcement only, no 保守 heading", () => {

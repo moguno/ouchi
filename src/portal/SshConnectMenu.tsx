@@ -5,16 +5,23 @@ import {
   useHasPluginActions,
 } from "./PluginActionMenu";
 import type { PluginActionTargetInput } from "./apiClient";
+import { OpenInNewIcon } from "./icons";
 import "./styles/connect-menu.css";
+import {
+  TerminalDialog,
+  lastTerminalUsername,
+  terminalTargetFrom,
+} from "./terminal/TerminalDialog";
 
 interface SshConnectMenuButtonProps {
   sshUrl?: string | null;
-  sftpUrl?: string | null;
   /** Copyable OpenSSH commands for a device behind jump
    * devices, offered instead of the URLs. */
   sshCommand?: string | null;
-  sftpCommand?: string | null;
-  /** The device's admin web UI, offered under SSH/SFTP when the
+  /** Destination line for the built-in terminal (device name,
+   * or the jump route). Absent: the terminal shows the host. */
+  destinationLabel?: string | null;
+  /** The device's admin web UI, offered under SSH when the
    * device registers one (device connect button only; service
    * tiles never pass it). */
   webUrl?: string | null;
@@ -25,6 +32,11 @@ interface SshConnectMenuButtonProps {
   /** アナウンスを設定 item, right under the edit item
    * (2026-12-20). Absent in demo / read-only mode. */
   onEditAnnouncement?: () => void;
+  /** ステータスを見る item, under the edit item (map device
+   * menu only, 2026-12-27): jumps to the device's card in
+   * the status view, marked with the jump icon at its right
+   * end. */
+  onViewStatus?: () => void;
   /** Plugin actions for this target, under a プラグイン heading
    * at the menu's foot (device menu, 2026-12-23). */
   pluginTarget?: PluginActionTargetInput;
@@ -42,10 +54,7 @@ interface SshConnectMenuButtonProps {
 }
 
 /**
- * The SSH/SFTP chooser for SSH services. SFTP shares the SSH
- * connection (same host, port and sshUsername), so an SSH tile does not
- * navigate directly: it opens a small menu with one item per line —
- * SSH and SFTP — and the picked item opens its URL. The menu is
+ * The SSH connect menu for SSH services and devices. The menu is
  * portaled to the body with fixed positioning because device cards
  * clip overflow, and it closes on an outside pointer-down, Escape,
  * resize, or after a pick. (Not on scroll: clicking a partially
@@ -55,12 +64,12 @@ interface SshConnectMenuButtonProps {
  */
 export function SshConnectMenuButton({
   sshUrl,
-  sftpUrl,
   sshCommand,
-  sftpCommand,
+  destinationLabel,
   webUrl,
   onEdit,
   onEditAnnouncement,
+  onViewStatus,
   pluginTarget,
   editLabel = "デバイスを編集",
   triggerClassName,
@@ -69,6 +78,22 @@ export function SshConnectMenuButton({
   children,
 }: SshConnectMenuButtonProps) {
   const [open, setOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  // SSH lives in the built-in terminal (2026-12-26): the
+  // target — jump chain included — is parsed from the ssh://
+  // URL / copyable ssh -J command the ledger built, so hops
+  // and the destination carry their ledger usernames. When
+  // the destination has none, the terminal shell asks on the
+  // keyboard, with the last remembered username as default.
+  const parsedTarget = terminalTargetFrom(sshUrl, sshCommand);
+  const terminalTarget = parsedTarget
+    ? {
+        ...parsedTarget,
+        defaultUsername: parsedTarget.username
+          ? undefined
+          : lastTerminalUsername(),
+      }
+    : null;
   const [position, setPosition] = useState<{ top: number; left: number }>(
     { top: 0, left: 0 },
   );
@@ -168,6 +193,20 @@ export function SshConnectMenuButton({
                 {editLabel}
               </button>
             )}
+            {onViewStatus && (
+              <button
+                className="ouchi-connect-menu-jump"
+                onClick={() => {
+                  setOpen(false);
+                  onViewStatus();
+                }}
+                role="menuitem"
+                type="button"
+              >
+                <span>ステータスを見る</span>
+                <OpenInNewIcon size={18} />
+              </button>
+            )}
             {onEditAnnouncement && (
               <button
                 onClick={() => {
@@ -180,11 +219,24 @@ export function SshConnectMenuButton({
                 アナウンスを設定
               </button>
             )}
-            {(onEdit || onEditAnnouncement) &&
-              (sshUrl || sshCommand || sftpUrl || sftpCommand || webUrl) && (
+            {(onEdit || onViewStatus || onEditAnnouncement) &&
+              (sshUrl || sshCommand || webUrl) && (
                 <div className="ouchi-connect-menu-heading">保守</div>
               )}
-            {sshUrl && (
+            {terminalTarget ? (
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  setTerminalOpen(true);
+                }}
+                role="menuitem"
+                type="button"
+              >
+                SSHで接続
+              </button>
+            ) : sshUrl ? (
+              // Fallback only when the URL cannot be parsed into
+              // a terminal target (exotic explicit serviceUrl).
               <a
                 href={sshUrl}
                 onClick={() => setOpen(false)}
@@ -194,8 +246,7 @@ export function SshConnectMenuButton({
               >
                 SSHで接続
               </a>
-            )}
-            {sshCommand && (
+            ) : sshCommand ? (
               <button
                 onClick={() => {
                   void navigator.clipboard
@@ -209,33 +260,7 @@ export function SshConnectMenuButton({
               >
                 SSHコマンドをコピー
               </button>
-            )}
-            {sftpUrl && (
-              <a
-                href={sftpUrl}
-                onClick={() => setOpen(false)}
-                rel="noreferrer"
-                role="menuitem"
-                target="_blank"
-              >
-                SFTPで接続
-              </a>
-            )}
-            {sftpCommand && (
-              <button
-                onClick={() => {
-                  void navigator.clipboard
-                    .writeText(sftpCommand)
-                    .catch(() => undefined);
-                  setOpen(false);
-                }}
-                role="menuitem"
-                title={sftpCommand}
-                type="button"
-              >
-                SFTPコマンドをコピー
-              </button>
-            )}
+            ) : null}
             {webUrl && (
               <a
                 href={webUrl}
@@ -256,6 +281,13 @@ export function SshConnectMenuButton({
           </div>,
           document.body,
         )}
+      {terminalOpen && terminalTarget && (
+        <TerminalDialog
+          destinationLabel={destinationLabel}
+          onClose={() => setTerminalOpen(false)}
+          target={terminalTarget}
+        />
+      )}
     </>
   );
 }
@@ -263,19 +295,19 @@ export function SshConnectMenuButton({
 /**
  * The small menu button beside a device title (status cards,
  * the status detail popup, map cards, 2026-12-09): the
- * SSH/SFTP chooser above with a compact trigger. Hosts that
+ * SSH connect menu above with a compact trigger. Hosts that
  * place it at a card's top-right (map and status cards,
  * 2026-12-19) pass menuAlign="right" so the menu opens
  * leftwards from the trigger's right edge instead of running
  * off the card. The trigger carries a hamburger icon, not a
  * terminal glyph: the menu it opens is a general one
- * (SSH/SFTP/admin UI, and plugin actions where a host merges
+ * (SSH/admin UI, and plugin actions where a host merges
  * them in), not an SSH-only affordance (2026-12-10).
  *
  * The button shows whenever the menu would have any item:
  * maintenance targets, or the edit / announcement items
  * alone when no maintenance target can be built (no IP,
- * SSH/SFTP off, broken jump route — 2026-12-22, mirroring
+ * SSH off, broken jump route — 2026-12-22, mirroring
  * the service tile's PluginActionMenuButton). Only when
  * everything is absent (read-only) is there no button.
  */
@@ -285,20 +317,21 @@ export function DeviceConnectButton({
   deviceId,
   onEdit,
   onEditAnnouncement,
+  onViewStatus,
   menuAlign = "left",
 }: {
   onEdit?: () => void;
   onEditAnnouncement?: () => void;
+  onViewStatus?: () => void;
   menuAlign?: "left" | "right";
   /** Device id for plugin actions in the menu (2026-12-23). */
   deviceId?: number;
   /** Maintenance targets, or null when none can be built. */
   targets: {
     sshUrl: string | null;
-    sftpUrl: string | null;
     webUrl: string | null;
     sshCommand?: string | null;
-    sftpCommand?: string | null;
+    sshDestinationLabel?: string | null;
   } | null;
   deviceName: string;
 }) {
@@ -306,6 +339,7 @@ export function DeviceConnectButton({
   if (
     !targets &&
     !onEdit &&
+    !onViewStatus &&
     !onEditAnnouncement &&
     !(deviceId !== undefined && hasPluginActions)
   ) {
@@ -313,9 +347,8 @@ export function DeviceConnectButton({
   }
   return (
     <SshConnectMenuButton
+      destinationLabel={targets?.sshDestinationLabel}
       menuAlign={menuAlign}
-      sftpCommand={targets?.sftpCommand}
-      sftpUrl={targets?.sftpUrl}
       sshCommand={targets?.sshCommand}
       sshUrl={targets?.sshUrl}
       triggerClassName="ouchi-connect-trigger"
@@ -327,6 +360,7 @@ export function DeviceConnectButton({
       }
       onEdit={onEdit}
       onEditAnnouncement={onEditAnnouncement}
+      onViewStatus={onViewStatus}
       webUrl={targets?.webUrl}
     >
       <HamburgerIcon />

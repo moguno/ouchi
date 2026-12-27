@@ -4,6 +4,7 @@ import {
   parseAptUpgradable,
   parseDnfCheckUpdate,
   parsePacmanUpdates,
+  parseOpenWrtUpgradable,
   compareVersions,
   parseUpdatesSection,
   packageUpdatesItems,
@@ -48,6 +49,60 @@ test("parsePacmanUpdates: checkupdates 形式と名前のみ形式", () => {
   );
   assert.equal(parsePacmanUpdates("linux\npacman\n"), 2);
   assert.equal(parsePacmanUpdates(""), 0);
+});
+
+
+test("parseOpenWrtUpgradable: apk 形式と opkg 形式", () => {
+  // apk（OpenWrt 25.12 実機の形式）
+  assert.equal(
+    parseOpenWrtUpgradable(
+      [
+        "ca-bundle-20260816-r2 noarch {feeds/base/system/ca-certificates} (GPL-2.0-or-later MPL-2.0) [upgradable from: ca-bundle-20260223-r1]",
+        "dnsmasq-2.93-r2 arm_cortex-a9_vfpv3-d16 {feeds/base/network/services/dnsmasq} (GPL-2.0) [upgradable from: dnsmasq-2.91-r3]",
+        "",
+      ].join("\n"),
+    ),
+    2,
+  );
+  // opkg（旧来の形式）
+  assert.equal(
+    parseOpenWrtUpgradable("busybox - 1.36.1-r1 - 1.36.1-r2\ndnsmasq - 2.90-r3 - 2.90-r4\n"),
+    2,
+  );
+  assert.equal(parseOpenWrtUpgradable(""), 0);
+});
+
+test("parseUpdatesSection: OpenWrt（セキュリティ・再起動行なし、キャッシュ必須）", () => {
+  const section = [
+    "family=openwrt",
+    "__UPD_LIST__",
+    "dnsmasq-2.93-r2 arm_cortex-a9_vfpv3-d16 {feeds/base/network/services/dnsmasq} (GPL-2.0) [upgradable from: dnsmasq-2.91-r3]",
+    "list-exit=0",
+    "__UPD_META__",
+    "cache=1765584000",
+  ].join("\n");
+  assert.deepEqual(parseUpdatesSection(section), {
+    family: "openwrt",
+    count: 1,
+    security: null,
+    rebootRequired: null,
+    cacheEpoch: 1765584000,
+  });
+  // キャッシュが無い（再起動直後等）場合は0件と偽らず省略
+  assert.equal(
+    parseUpdatesSection(section.replace("cache=1765584000", "cache=")),
+    null,
+  );
+  // apk / opkg どちらも無い・コマンド失敗でも省略
+  assert.equal(
+    parseUpdatesSection(section.replace("list-exit=0", "list-exit=127")),
+    null,
+  );
+  // 0件でもキャッシュがあれば出す
+  const zero = parseUpdatesSection(
+    "family=openwrt\n__UPD_LIST__\nlist-exit=0\n__UPD_META__\ncache=1765584000\n",
+  );
+  assert.equal(zero.count, 0);
 });
 
 test("compareVersions: カーネル版数の新旧", () => {
@@ -189,7 +244,7 @@ test("packageUpdatesItems: map の組み立てと要素警報", () => {
     Updates: {
       type: "int",
       value: 150,
-      alarm: { level: "warning", message: "59 security updates" },
+      alarm: { level: "warning", message: "セキュリティ更新 59件" },
     },
     Reboot: {
       type: "short-string",
@@ -216,7 +271,7 @@ test("packageUpdatesItems: map の組み立てと要素警報", () => {
       "Cache age": { type: "int", value: 0, unit: "days" },
     },
   );
-  // セキュリティ1件は警告メッセージが単数形。未来日時の
+  // セキュリティ1件も同じ表記。未来日時の
   // キャッシュは0に倒し警告しない
   assert.deepEqual(
     packageUpdatesItems(
@@ -233,7 +288,7 @@ test("packageUpdatesItems: map の組み立てと要素警報", () => {
       Updates: {
         type: "int",
         value: 1,
-        alarm: { level: "warning", message: "1 security update" },
+        alarm: { level: "warning", message: "セキュリティ更新 1件" },
       },
       "Cache age": { type: "int", value: 0, unit: "days" },
     },
@@ -305,7 +360,7 @@ test("buildReportFromValues: Package updates は map 1項目で要素警報付�
       Updates: {
         type: "int",
         value: 2,
-        alarm: { level: "warning", message: "1 security update" },
+        alarm: { level: "warning", message: "セキュリティ更新 1件" },
       },
       Reboot: {
         type: "short-string",
@@ -343,6 +398,8 @@ test("buildRemoteCommand: Package updates の収集セクション", () => {
   assert.match(on, /apt list --upgradable/);
   assert.match(on, /dnf check-update --cacheonly/);
   assert.match(on, /checkupdates/);
+  assert.match(on, /apk list --upgradable/);
+  assert.match(on, /opkg list-upgradable/);
   const off = buildRemoteCommand(new Set(["CPU"]));
   assert.doesNotMatch(off, /__UPDATES__/);
 });

@@ -291,7 +291,6 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       };
     }
     portalDevice.sshEnabled = device.sshEnabled !== false;
-    portalDevice.sftpEnabled = device.sftpEnabled !== false;
     portalDevice.monitorEnabled = device.monitorEnabled !== false;
     portalDevice.adminWebEnabled = device.adminWebEnabled === true;
     portalDevice.adminWebScheme =

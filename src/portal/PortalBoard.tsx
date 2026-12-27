@@ -153,6 +153,7 @@ function NetworkCard({
   onEditService,
   onEditDeviceAnnouncement,
   onEditServiceAnnouncement,
+  onViewDeviceStatus,
   onEditNetwork,
   selectedServiceId,
   onSelectService,
@@ -171,6 +172,7 @@ function NetworkCard({
   onEditService?: (serviceId: string) => void;
   onEditDeviceAnnouncement?: (deviceId: string) => void;
   onEditServiceAnnouncement?: (serviceId: string) => void;
+  onViewDeviceStatus?: (deviceId: string) => void;
   onEditNetwork?: (networkId: string) => void;
   selectedServiceId?: string;
   onSelectService: (serviceId: string) => void;
@@ -290,6 +292,7 @@ function NetworkCard({
                           onEditService={onEditService}
                           onEditDeviceAnnouncement={onEditDeviceAnnouncement}
                           onEditServiceAnnouncement={onEditServiceAnnouncement}
+                          onViewDeviceStatus={onViewDeviceStatus}
                           onSelect={onSelect}
                           onSelectService={onSelectService}
                           sameDevice={
@@ -330,6 +333,7 @@ export function IconBoard({
   onEditService,
   onEditDeviceAnnouncement,
   onEditServiceAnnouncement,
+  onViewDeviceStatus,
   onEditNetwork,
   selectedServiceId,
   onSelectService,
@@ -348,6 +352,7 @@ export function IconBoard({
   onEditService?: (serviceId: string) => void;
   onEditDeviceAnnouncement?: (deviceId: string) => void;
   onEditServiceAnnouncement?: (serviceId: string) => void;
+  onViewDeviceStatus?: (deviceId: string) => void;
   onEditNetwork?: (networkId: string) => void;
   selectedServiceId?: string;
   onSelectService: (serviceId: string) => void;
@@ -376,6 +381,7 @@ export function IconBoard({
           onEditService={onEditService}
           onEditDeviceAnnouncement={onEditDeviceAnnouncement}
           onEditServiceAnnouncement={onEditServiceAnnouncement}
+          onViewDeviceStatus={onViewDeviceStatus}
           onSelect={onSelect}
           onSelectService={onSelectService}
           selectedDeviceId={selectedDeviceId}

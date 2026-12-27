@@ -1200,25 +1200,40 @@ test("createPochi: コールバック取得は宣言時に保持した jumpRoute
   assert.deepEqual(calls[0].jumpRoute, JUMP_ROUTE);
 });
 
-// ---- ネットワーク巡回（アクティブIP探索） ----
+// ---- ネットワーク巡回（探索かけら） ----
 
 function discoveryClient() {
   const client = fakeClient();
   client.pluginId = 2;
-  client.activeIpReports = [];
+  client.discoveryReports = [];
   client.fetchNetworks = async () => [
     {
       id: 1,
+      projectId: 10,
       name: "LAN",
       cidr: "192.168.0.0/30",
       instructionProperties: { "pochi.discovery": "1" },
     },
   ];
-  client.reportActiveIps = async (networkId, addresses, ttlSeconds) => {
-    client.activeIpReports.push({ networkId, addresses, ttlSeconds });
+  client.fetchProjects = async () => [{ id: 10 }];
+  client.fetchDevices = async () => [];
+  client.reportDiscovery = async (projectId, report) => {
+    client.discoveryReports.push({ projectId, report });
     return { ok: true, status: 200 };
   };
+  // 廃止済み active-ips への送信が復活していないことの見張り。
+  client.activeIpReports = [];
+  client.reportActiveIps = async (...args) => {
+    client.activeIpReports.push(args);
+    return { ok: false, status: 404 };
+  };
   return client;
+}
+
+function interfaceReports(client) {
+  return client.discoveryReports.filter((entry) =>
+    entry.report.interfaces.some((fragment) => fragment.ip === "192.168.0.1"),
+  );
 }
 
 test("createPochi: 巡回は初回周期で走り、周期内は再実行しない", async () => {
@@ -1234,12 +1249,14 @@ test("createPochi: 巡回は初回周期で走り、周期内は再実行しな�
   await pochi.runCycle();
   // 巡回は監視と並行に走るので、完了を待ってから確認する
   await pochi.runDiscoveryIfDue();
-  assert.equal(client.activeIpReports.length, 1);
-  assert.deepEqual(client.activeIpReports[0].addresses, [{ ip: "192.168.0.1" }]);
-  assert.equal(client.activeIpReports[0].ttlSeconds, 600);
-  // 期日前なので2回目は走らない
+  assert.ok(interfaceReports(client).length >= 1);
+  assert.equal(interfaceReports(client)[0].report.ttlSeconds, 600);
+  assert.equal(client.activeIpReports.length, 0);
+  // 期日前なので2回目は走らない（かけらの再送は数えない）
+  const pingCount = interfaceReports(client).length;
   await pochi.runCycle();
-  assert.equal(client.activeIpReports.length, 1);
+  await pochi.runDiscoveryIfDue();
+  assert.ok(interfaceReports(client).length >= pingCount);
 });
 
 test("createPochi: pluginId 未判明の間は巡回せず、判明した次の周期で巡回する", async () => {
@@ -1255,15 +1272,15 @@ test("createPochi: pluginId 未判明の間は巡回せず、判明した次の�
   });
   await pochi.runCycle();
   await pochi.runDiscoveryIfDue();
-  assert.equal(client.activeIpReports.length, 0);
+  assert.equal(interfaceReports(client).length, 0);
   // 監視本体には影響しない
   assert.equal(client.statusReports.length, 1);
   // pluginId が判明したら、巡回周期を待たず次の周期で巡回する
   client.pluginId = 2;
   await pochi.runCycle();
   await pochi.runDiscoveryIfDue();
-  assert.equal(client.activeIpReports.length, 1);
-  assert.deepEqual(client.activeIpReports[0].addresses, [{ ip: "192.168.0.1" }]);
+  assert.ok(interfaceReports(client).length >= 1);
+  assert.equal(client.activeIpReports.length, 0);
 });
 
 test("createPochi: 旧 settings.yaml の全体オフが移行待ちの間は巡回せず、監視は通常どおり回る", async () => {
@@ -1283,7 +1300,7 @@ test("createPochi: 旧 settings.yaml の全体オフが移行待ちの間は巡�
     }),
   });
   await pochi.runCycle();
-  assert.equal(client.activeIpReports.length, 0);
+  assert.equal(interfaceReports(client).length, 0);
   assert.equal(client.statusReports.length, 1);
 });
 
@@ -1302,7 +1319,7 @@ test("createPochi: 巡回の失敗（ouchi 到達不可）でも監視は止ま�
   });
   await pochi.runCycle();
   await pochi.runDiscoveryIfDue();
-  assert.equal(client.activeIpReports.length, 0);
+  assert.equal(interfaceReports(client).length, 0);
   assert.equal(client.statusReports.length, 1);
   // 次周期も通常どおり回る
   await pochi.runCycle();

@@ -2,11 +2,12 @@
    discovery fragments. Layout follows the card mock: title +
    unregistered total, three kind tabs with badges, fragment
    cards with registered ones dimmed. No detail pane: each
-   card carries its detail rows and, while unregistered, the
-   register button. */
+   card carries its detail rows and, while unregistered, a
+   top-right hamburger menu. Header/tabs/type unified with
+   the other views 2026-12-27. */
 
 .ouchi-explore-view {
-  --ouchi-accent: #5b4bd6;
+  --ouchi-accent: #6259d8;
   --ouchi-border: #e3e6ec;
   --ouchi-panel: #fff;
   --ouchi-panel-soft: #f4f5f7;
@@ -19,59 +20,75 @@
   height: calc(100dvh - 140px);
   min-height: 480px;
   overflow: hidden;
-  padding: 18px 24px 24px;
+  padding: 0;
 }
 
+/* Header band unified with the other views (2026-12-27):
+   10px 16px + bottom rule, shared title type. */
 .ouchi-explore-head {
-  align-items: baseline;
+  align-items: center;
+  border-bottom: 1px solid #ccc;
   display: flex;
   flex: none;
-  gap: 12px;
+  gap: 16px;
+  padding: 10px 16px;
 }
 
 .ouchi-explore-head h1 {
-  font-size: 24px;
+  font-size: clamp(24px, 2.3vw, 31px);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
   margin: 0;
-}
-
-.ouchi-explore-total {
-  color: var(--ouchi-muted);
-  font-size: 14px;
 }
 
 .ouchi-explore-main {
   display: flex;
   flex: 1;
   flex-direction: column;
-  margin-top: 14px;
   min-height: 0;
   min-width: 0;
 }
 
+/* Tabs in the management screen's shape (2026-12-27): grey
+   band, top-rounded tabs, selected white + bold. The tab
+   band alone also takes the management screen's font and
+   line-height (.ouchi-manage-view), so the tabs match it
+   exactly; the cards keep the portal font. */
 .ouchi-explore-tabs {
-  border-bottom: 1px solid var(--ouchi-border);
+  background: #f4f5f7;
+  border-bottom: 1px solid #d8dce2;
   display: flex;
   flex: none;
-  gap: 4px;
+  font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
+  gap: 2px;
+  line-height: 1.5;
+  padding: 6px 10px 0;
 }
 
 .ouchi-explore-tabs button {
   align-items: center;
   background: none;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  color: var(--ouchi-muted);
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  color: #25303a;
   cursor: pointer;
   display: inline-flex;
   font: inherit;
-  font-size: 15px;
+  font-size: 14px;
   gap: 7px;
-  padding: 8px 14px;
+  padding: 7px 16px;
+}
+
+.ouchi-explore-tabs button:hover {
+  background: #e9ecf1;
 }
 
 .ouchi-explore-tabs button.is-active {
-  border-bottom-color: var(--ouchi-accent);
-  color: var(--ouchi-text);
+  background: #fff;
+  border-color: #d8dce2;
+  box-shadow: 0 1px 0 #fff;
   font-weight: 700;
 }
 
@@ -100,7 +117,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 6px 6px 2px;
+  padding: 20px 22px 40px;
 }
 
 .ouchi-explore-list > li {
@@ -149,7 +166,8 @@
 
 .ouchi-explore-card-key {
   flex: 1;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   font-size: 15.5px;
   font-weight: 700;
   min-width: 0;
@@ -216,7 +234,7 @@
 .ouchi-explore-card-detail {
   display: grid;
   gap: 3px;
-  margin: 8px 0 14px;
+  margin: 8px 0 0;
 }
 
 .ouchi-explore-card-detail > div {
@@ -241,7 +259,8 @@
 }
 
 .ouchi-explore-card-mac-value {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
 }
 
 .ouchi-explore-device-name {
@@ -265,31 +284,6 @@
   color: #5a3fb8;
 }
 
-.ouchi-explore-unregistered-chip {
-  background: #fdeeda;
-  border: 1px solid #e8b07a;
-  border-radius: 999px;
-  color: #9a5410;
-  flex: none;
-  font-size: 12.5px;
-  font-weight: 700;
-  padding: 2px 10px;
-}
-
-.ouchi-explore-registered-label {
-  background: var(--ouchi-panel-soft);
-  border: 1px solid var(--ouchi-border);
-  border-radius: 999px;
-  color: var(--ouchi-muted);
-  flex: none;
-  font-size: 12.5px;
-  padding: 2px 10px;
-}
-
-.ouchi-explore-register:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
 
 .ouchi-explore-empty {
   color: var(--ouchi-muted);
@@ -297,21 +291,6 @@
   text-align: center;
 }
 
-/* base.css `.ouchi-portal button` (0,1,1) outranks a lone class
-   and left this label ink-dark on purple; scope it like welcome-add. */
-.ouchi-portal .ouchi-explore-register {
-  background: var(--ouchi-accent);
-  border: 0;
-  border-radius: 8px;
-  color: #fff;
-  cursor: pointer;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 700;
-  align-self: flex-end;
-  margin-top: auto;
-  padding: 10px 20px;
-}
 
 /* Register popup */
 
@@ -326,7 +305,8 @@
 }
 
 .ouchi-explore-dialog-target strong {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   font-size: 16px;
 }
 
@@ -388,7 +368,8 @@
 
 .ouchi-explore-resolved-ip {
   color: var(--ouchi-muted);
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   margin-left: auto;
 }
 
@@ -408,7 +389,7 @@
 }
 
 @media (max-width: 640px) {
-  .ouchi-explore-view {
+  .ouchi-explore-list {
     padding: 14px 14px 20px;
   }
 }

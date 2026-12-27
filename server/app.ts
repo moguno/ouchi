@@ -4,8 +4,6 @@ import { EventApi } from "./eventApi";
 import { NoticeStore, sanitizeNotifyEvent } from "./notices";
 import { MailSlotTransport } from "./plugins";
 import { StatusStore } from "./status";
-import { ActiveIpStore } from "./activeIps";
-import { ActiveMacStore } from "./activeMacs";
 import { DiscoveryStore } from "./discovery";
 import { TipsStore } from "./tips";
 import { registerPluginRoutes } from "./routes/plugins";
@@ -18,10 +16,13 @@ import { registerInterfacesRoutes } from "./routes/interfaces";
 import { registerServicesRoutes } from "./routes/services";
 import { registerRelationsRoutes } from "./routes/relations";
 import { registerPluginPropertyRoutes } from "./routes/pluginProperties";
-import { registerActiveIpsRoutes } from "./routes/activeIps";
-import { registerActiveMacsRoutes } from "./routes/activeMacs";
 import { registerDiscoveryRoutes } from "./routes/discovery";
 import { registerTipsRoutes } from "./routes/tips";
+import {
+  terminalSessionsFromEnv,
+  type TerminalSessions,
+} from "./terminal";
+import { registerTerminalRoutes } from "./routes/terminal";
 import { ReportStore } from "./reports";
 import { registerReportsRoutes } from "./routes/reports";
 import { IconifyStore } from "./iconify";
@@ -32,10 +33,6 @@ export interface CreateAppOptions {
   /** In-memory status store. Injectable for tests; the server uses
    * one store per process, created at startup. */
   statusStore?: StatusStore;
-  /** In-memory volatile active-IP store. Injectable for tests. */
-  activeIpStore?: ActiveIpStore;
-  /** In-memory volatile active-MAC store. Injectable for tests. */
-  activeMacStore?: ActiveMacStore;
   /** In-memory volatile discovery store. Injectable for tests. */
   discoveryStore?: DiscoveryStore;
   /** In-memory volatile Tips store. Injectable for tests. */
@@ -49,6 +46,9 @@ export interface CreateAppOptions {
   pluginApiBaseUrl?: string;
   /** Start the plugin tick timer (the real server only). */
   startPluginTransport?: boolean;
+  /** Built-in terminal sessions. Injectable for tests; the
+   * server builds them from the environment (opt-in). */
+  terminalSessions?: TerminalSessions;
 }
 
 export function createApp(
@@ -163,14 +163,6 @@ export function createApp(
   registerMonitoringRoutes(app, { database, statusStore });
 
   registerNetworksRoutes(app, database);
-  registerActiveIpsRoutes(app, {
-    database,
-    activeIpStore: options.activeIpStore ?? new ActiveIpStore(),
-  });
-  registerActiveMacsRoutes(app, {
-    database,
-    activeMacStore: options.activeMacStore ?? new ActiveMacStore(),
-  });
   registerDiscoveryRoutes(app, {
     database,
     discoveryStore: options.discoveryStore ?? new DiscoveryStore(),
@@ -184,6 +176,10 @@ export function createApp(
   registerServicesRoutes(app, database);
   registerRelationsRoutes(app, database);
   registerPluginPropertyRoutes(app, database);
+  registerTerminalRoutes(
+    app,
+    options.terminalSessions ?? terminalSessionsFromEnv(),
+  );
   registerReportsRoutes(app, {
     database,
     reportStore: new ReportStore(database),

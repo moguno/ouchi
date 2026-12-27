@@ -102,7 +102,6 @@ test("sweepNetwork: ping が実行できない場合は unavailable を返す", 
 function fakeDiscoveryClient({
   networks = [],
   networksError = null,
-  reportResults = [],
   pluginId = 2,
 } = {}) {
   const reports = [];
@@ -113,12 +112,24 @@ function fakeDiscoveryClient({
       if (networksError) throw networksError;
       return networks;
     },
+    // 廃止済み active-ips への送信が復活していないことの見張り。
     async reportActiveIps(networkId, addresses, ttlSeconds) {
       reports.push({ networkId, addresses, ttlSeconds });
-      const result = reportResults.shift();
-      if (result instanceof Error) throw result;
-      return result ?? { ok: true, status: 200 };
+      return { ok: false, status: 404 };
     },
+  };
+}
+
+function fakeFragments() {
+  const updates = [];
+  return {
+    updates,
+    updateOwnNetworks() {},
+    retainInterfaceNetworks() {},
+    updateInterfaces(network, addresses) {
+      updates.push({ networkId: network.id, addresses });
+    },
+    async flush() {},
   };
 }
 
@@ -149,7 +160,7 @@ test("runDiscovery: pluginId 未判明の間は巡回をスキップしてログ
   assert.match(logs.join("\n"), /pluginId が未判明のためスキップ/);
 });
 
-test("runDiscovery: 有効化され CIDR のあるネットワークだけ巡回して書き込む", async () => {
+test("runDiscovery: 有効化され CIDR のあるネットワークだけ巡回してかけらに保持する", async () => {
   const client = fakeDiscoveryClient({
     networks: [
       enabledNetwork({ id: 1, name: "おうちLAN", cidr: "192.168.0.0/30" }),
@@ -169,15 +180,14 @@ test("runDiscovery: 有効化され CIDR のあるネットワークだけ巡回
     kind: "result",
     lossPercent: ip === "192.168.0.1" ? 0 : 100,
   });
-  const result = await runDiscovery({ client, ping, ...silent });
+  const fragments = fakeFragments();
+  const result = await runDiscovery({ client, ping, fragments, ...silent });
   assert.deepEqual(result, { networks: 1, skipped: 1 });
-  assert.deepEqual(client.reports, [
-    {
-      networkId: 1,
-      addresses: [{ ip: "192.168.0.1" }],
-      ttlSeconds: DISCOVERY_TTL_SECONDS,
-    },
+  assert.deepEqual(fragments.updates, [
+    { networkId: 1, addresses: ["192.168.0.1"] },
   ]);
+  // active-ips へは送らない（廃止済み）。
+  assert.equal(client.reports.length, 0);
 });
 
 test("runDiscovery: 大きな CIDR でも有効化されていれば巡回する", async () => {
@@ -189,32 +199,35 @@ test("runDiscovery: 大きな CIDR でも有効化されていれば巡回する
     pingCount += 1;
     return { kind: "result", lossPercent: ip === "172.16.0.1" ? 0 : 100 };
   };
-  const result = await runDiscovery({ client, ping, ...silent });
+  const fragments = fakeFragments();
+  const result = await runDiscovery({ client, ping, fragments, ...silent });
   assert.deepEqual(result, { networks: 1, skipped: 0 });
   assert.equal(pingCount, 2046);
-  assert.deepEqual(client.reports[0].addresses, [{ ip: "172.16.0.1" }]);
+  assert.deepEqual(fragments.updates[0].addresses, ["172.16.0.1"]);
 });
 
-test("runDiscovery: 応答が無ければ空リストを書き込む（未報告と区別する）", async () => {
+test("runDiscovery: 応答が無ければ空で保持する（前回の観測を消す）", async () => {
   const client = fakeDiscoveryClient({
     networks: [enabledNetwork({ id: 1, name: "LAN", cidr: "192.168.0.0/30" })],
   });
   const ping = async () => ({ kind: "result", lossPercent: 100 });
-  await runDiscovery({ client, ping, ...silent });
-  assert.deepEqual(client.reports[0].addresses, []);
+  const fragments = fakeFragments();
+  await runDiscovery({ client, ping, fragments, ...silent });
+  assert.deepEqual(fragments.updates[0].addresses, []);
 });
 
-test("runDiscovery: ping が実行できない場合は書き込まない（前回の結果を消さない）", async () => {
+test("runDiscovery: ping が実行できない場合は保持を更新しない（前回の結果を消さない）", async () => {
   const client = fakeDiscoveryClient({
     networks: [enabledNetwork({ id: 1, name: "LAN", cidr: "192.168.0.0/30" })],
   });
   const ping = async () => ({ kind: "unavailable", reason: "権限がありません" });
-  const result = await runDiscovery({ client, ping, ...silent });
+  const fragments = fakeFragments();
+  const result = await runDiscovery({ client, ping, fragments, ...silent });
   assert.deepEqual(result, { networks: 0, skipped: 1 });
-  assert.equal(client.reports.length, 0);
+  assert.equal(fragments.updates.length, 0);
 });
 
-test("runDiscovery: 一覧取得の失敗・PUT 失敗でも例外を出さず、次へ進む", async () => {
+test("runDiscovery: 一覧取得の失敗でも例外を出さず、次へ進む", async () => {
   const down = fakeDiscoveryClient({ networksError: new Error("接続できません") });
   const ping = async () => ({ kind: "result", lossPercent: 0 });
   assert.deepEqual(await runDiscovery({ client: down, ping, ...silent }), {
@@ -226,13 +239,14 @@ test("runDiscovery: 一覧取得の失敗・PUT 失敗でも例外を出さず�
     networks: [
       enabledNetwork({ id: 1, name: "A", cidr: "192.168.0.0/30" }),
       enabledNetwork({ id: 2, name: "B", cidr: "192.168.1.0/30" }),
-      enabledNetwork({ id: 3, name: "C", cidr: "192.168.2.0/30" }),
+      enabledNetwork({ id: 3, name: "C", cidr: "bogus" }),
     ],
-    reportResults: [{ ok: false, status: 500 }, new Error("切断"), { ok: true, status: 200 }],
   });
-  const result = await runDiscovery({ client, ping, ...silent });
-  assert.deepEqual(result, { networks: 1, skipped: 2 });
-  assert.equal(client.reports.length, 3);
+  const fragments = fakeFragments();
+  const result = await runDiscovery({ client, ping, fragments, ...silent });
+  assert.deepEqual(result, { networks: 2, skipped: 1 });
+  assert.equal(fragments.updates.length, 2);
+  assert.equal(client.reports.length, 0);
 });
 
 function ledgerDevice(id, projectId, ip) {
@@ -442,7 +456,7 @@ test("かけら報告: pluginId 未判明の間は送らない", async () => {
   assert.equal(client.reports.length, 0);
 });
 
-test("runDiscovery: スイープ結果をインターフェースかけらとしても報告する", async () => {
+test("runDiscovery: スイープ結果をインターフェースかけらとして報告する", async () => {
   const client = fakeDiscoveryClient({
     networks: [
       enabledNetwork({ id: 1, projectId: 10, name: "おうちLAN", cidr: "192.168.0.0/30" }),
@@ -462,7 +476,7 @@ test("runDiscovery: スイープ結果をインターフェースかけらとし
   });
   const result = await runDiscovery({ client, ping, ...silent, fragments });
   assert.deepEqual(result, { networks: 1, skipped: 0 });
-  assert.equal(client.reports.length, 1);
+  assert.equal(client.reports.length, 0);
   // 自分の実NICのネットワークは全プロジェクトへ、スイープ結果は
   // 所属プロジェクトへ、合わせて1回で報告する
   assert.deepEqual(fragmentReports, [

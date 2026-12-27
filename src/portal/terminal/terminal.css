@@ -1,0 +1,336 @@
+/* Built-in terminal + key vault (2026-12-26, experimental).
+   Kept in one file so the feature can be removed cleanly. */
+
+.ouchi-terminal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(30, 27, 55, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1200;
+  padding: 16px;
+  box-sizing: border-box;
+  /* Wheel gestures the dialog cannot consume must not chain
+     into scrolling the background page. */
+  overscroll-behavior: contain;
+}
+
+.ouchi-terminal-dialog {
+  position: relative;
+  background: #fff;
+  border-radius: 14px;
+  padding: 20px 24px;
+  width: min(860px, 100%);
+  /* Drag-resizable from the bottom-right handle (which sets
+     an explicit width/height): never past the viewport, and
+     never below a usable minimum — the minimum itself yields
+     on a viewport too small for it. */
+  max-width: calc(100vw - 32px);
+  min-width: min(480px, calc(100vw - 32px));
+  min-height: min(320px, calc(100dvh - 32px));
+  /* Never taller than the viewport: the screen flexes down
+     (and FitAddon re-fits) instead of the dialog overflowing
+     and clipping the terminal's bottom line. */
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  box-shadow: 0 18px 50px rgba(20, 16, 60, 0.35);
+}
+
+/* Bottom-right drag handle: diagonal grip stripes in the
+   corner triangle. */
+.ouchi-terminal-resize {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 22px;
+  height: 22px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #c5c0e8 0 2px,
+    transparent 2px 6px
+  );
+  -webkit-mask-image: linear-gradient(135deg, transparent 55%, #000 55%);
+  mask-image: linear-gradient(135deg, transparent 55%, #000 55%);
+  border-bottom-right-radius: 12px;
+}
+
+.ouchi-terminal-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ouchi-terminal-header h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.ouchi-terminal-close {
+  margin-left: auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid #ddd9f2;
+  background: #fff;
+  cursor: pointer;
+  font-size: 15px;
+}
+
+.ouchi-terminal-sub {
+  flex: none;
+  margin: 8px 0 14px;
+  color: #5b5878;
+  font-size: 14px;
+}
+
+.ouchi-terminal-screen {
+  background: #10101c;
+  border-radius: 10px;
+  padding: 10px 12px;
+  /* Preferred height, shrinking when the viewport is short
+     and growing when the dialog is dragged taller. */
+  flex: 1 1 420px;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* The padded screen's content box. xterm.js measures this
+   host (its parent) when fitting, so rows/cols match the
+   space actually visible inside the padding. */
+.ouchi-terminal-host {
+  height: 100%;
+}
+
+.ouchi-terminal-screen .xterm {
+  height: 100%;
+}
+
+/* At the scrollback limit, keep the wheel gesture inside the
+   terminal instead of chaining to the background. */
+.ouchi-terminal-screen .xterm-viewport,
+.ouchi-terminal-screen .xterm-scrollable-element {
+  overscroll-behavior: contain;
+}
+
+.ouchi-ipam-ssh-button {
+  border: 1px solid #cfc9ec;
+  background: #fff;
+  color: #33314d;
+  border-radius: 999px;
+  padding: 3px 14px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ouchi-ipam-ssh-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ouchi-ipam-ssh-manual {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ouchi-ipam-ssh-manual input {
+  width: 150px;
+  padding: 4px 10px;
+  border: 1px solid #b9b4d9;
+  border-radius: 999px;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+/* Keys tab */
+
+.ouchi-keys {
+  padding: 18px 22px;
+  overflow: auto;
+}
+
+.ouchi-keys-button {
+  border: 1px solid #cfc9ec;
+  background: #fff;
+  color: #33314d;
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ouchi-keys-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ouchi-keys-error {
+  color: #b3261e;
+  font-weight: 700;
+}
+
+.ouchi-keys-notice {
+  color: #2e7d3b;
+}
+
+.ouchi-keys-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ouchi-keys-note {
+  margin: 8px 0 0;
+  color: #5b5878;
+  font-size: 14px;
+}
+
+.ouchi-keys-legacy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 14px;
+  color: #33314d;
+}
+
+.ouchi-keys-legacy input {
+  padding: 8px 10px;
+  border: 1px solid #b9b4d9;
+  border-radius: 6px;
+  font-size: 14px;
+  width: 190px;
+  box-sizing: border-box;
+}
+
+.ouchi-keys-heading h3 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.ouchi-keys .ouchi-keys-add {
+  background: #6259d8;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 20px;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.ouchi-keys .ouchi-keys-add:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ouchi-keys-add-form {
+  border: 1px solid #e4e2f0;
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin-top: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+.ouchi-keys-add-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  color: #33314d;
+}
+
+.ouchi-keys-add-form input,
+.ouchi-keys-add-form textarea {
+  padding: 8px 10px;
+  border: 1px solid #b9b4d9;
+  border-radius: 6px;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+
+.ouchi-keys-add-form label:first-child input {
+  width: 260px;
+}
+
+.ouchi-keys-add-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ouchi-keys-empty {
+  color: #5b5878;
+}
+
+.ouchi-keys-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 12px;
+  font-size: 14px;
+}
+
+.ouchi-keys-table th {
+  text-align: left;
+  color: #5b5878;
+  font-weight: 700;
+  padding: 8px 10px;
+  background: #f4f3fa;
+}
+
+.ouchi-keys-table td {
+  padding: 14px 10px;
+  border-bottom: 1px solid #efedf8;
+  vertical-align: middle;
+}
+
+.ouchi-keys-default {
+  margin-left: 8px;
+  background: #eceafd;
+  color: #6259d8;
+  border-radius: 999px;
+  padding: 1px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ouchi-keys-public code {
+  display: block;
+  font-size: 13px;
+}
+
+.ouchi-keys-public small {
+  color: #8a87a8;
+}
+
+.ouchi-keys-row-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ouchi-keys-row-actions button + button {
+  margin-left: 8px;
+}
+
+.ouchi-keys-delete {
+  border: 1px solid #f0c4c4;
+  background: #fff;
+  color: #b3261e;
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.ouchi-keys-delete:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

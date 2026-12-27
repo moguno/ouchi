@@ -184,7 +184,6 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
             }
           : undefined,
       sshEnabled: device.sshEnabled ?? true,
-      sftpEnabled: device.sftpEnabled ?? true,
       monitorEnabled: device.monitorEnabled ?? true,
       adminWebEnabled: device.adminWebEnabled ?? false,
       adminWebScheme: device.adminWebScheme ?? null,
@@ -283,74 +282,6 @@ export async function fetchStatus(
   apiBaseUrl = "",
 ): Promise<StatusResponseView> {
   return request<StatusResponseView>(apiBaseUrl, "/api/status");
-}
-
-/** Volatile active-IP list of one network (2026-12-17): observed
- * addresses reported by discovery plugins, memory-only on the
- * server, slotted per reporting plugin. The read merges fresh
- * sources only; assigned/stale are computed server-side, and a
- * MAC rides on the observing source's entry. */
-export interface ActiveIpsView {
-  networkId: number;
-  updatedAt: string | null;
-  stale: boolean;
-  sources: Array<{
-    pluginId: number;
-    updatedAt: string;
-    ttlSeconds: number;
-    stale: boolean;
-    count: number;
-  }>;
-  addresses: Array<{
-    ip: string;
-    assigned: boolean;
-    sources: Array<{ pluginId: number; mac?: string }>;
-  }>;
-}
-
-export async function fetchActiveIps(
-  apiBaseUrl: string,
-  networkId: number,
-): Promise<ActiveIpsView> {
-  return request<ActiveIpsView>(
-    apiBaseUrl,
-    `/api/networks/${networkId}/active-ips`,
-  );
-}
-
-/** Volatile active-MAC list of one network (2026-12-17): MAC
- * addresses a discovery plugin observed (DHCP leases, ARP
- * tables), memory-only on the server, slotted per reporting
- * plugin like active-ips. Observation, not a liveness check.
- * The read merges fresh sources only; hostname rides on the
- * observing source's entry. Vendor names are resolved in the
- * portal from the bundled IEEE OUI table, never by the API. */
-export interface ActiveMacsView {
-  networkId: number;
-  updatedAt: string | null;
-  stale: boolean;
-  sources: Array<{
-    pluginId: number;
-    updatedAt: string;
-    ttlSeconds: number;
-    stale: boolean;
-    count: number;
-  }>;
-  entries: Array<{
-    mac: string;
-    ip?: string;
-    sources: Array<{ pluginId: number; hostname?: string }>;
-  }>;
-}
-
-export async function fetchActiveMacs(
-  apiBaseUrl: string,
-  networkId: number,
-): Promise<ActiveMacsView> {
-  return request<ActiveMacsView>(
-    apiBaseUrl,
-    `/api/networks/${networkId}/active-macs`,
-  );
 }
 
 /** Volatile discovery fragments of one project (2026-12-22,

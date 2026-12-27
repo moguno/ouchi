@@ -250,7 +250,7 @@ describe("plugin actions", () => {
     const updated = await app.request("/api/devices/1", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...deviceInput, managementInterfaceId: 1 }),
+      body: JSON.stringify({ ...deviceInput, sshUser: "pi", managementInterfaceId: 1 }),
     });
     expect(updated.status).toBe(200);
 

@@ -286,7 +286,6 @@ export async function runInitialSetup(event, deps = {}) {
       sshUser: device.sshUser ?? null,
       sshPort: device.sshPort ?? null,
       sshEnabled: device.sshEnabled !== false,
-      sftpEnabled: device.sftpEnabled !== false,
       monitorEnabled: device.monitorEnabled !== false,
       adminWebEnabled: device.adminWebEnabled === true,
       adminWebScheme: device.adminWebScheme ?? null,

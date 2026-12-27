@@ -399,38 +399,22 @@ test("normalizeTargets: info の jumpRoute を取り込み、不正値は踏み�
   assert.equal(targets.info[2].jumpRoute, null);
 });
 
-test("OuchiClient: ネットワーク一覧取得とアクティブIP報告（pluginId 名乗り）", async () => {
+test("OuchiClient: ネットワーク一覧取得", async () => {
   const calls = [];
   const client = new OuchiClient("http://ouchi:3000", {
     fetchImpl: async (url, init) => {
       calls.push({ url, init });
-      if (url.endsWith("/api/networks")) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => [{ id: 1, name: "LAN", cidr: "192.168.0.0/24" }],
-        };
-      }
-      return { ok: true, status: 200 };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [{ id: 1, name: "LAN", cidr: "192.168.0.0/24" }],
+      };
     },
   });
   const networks = await client.fetchNetworks();
   assert.deepEqual(networks, [{ id: 1, name: "LAN", cidr: "192.168.0.0/24" }]);
-  // pluginId 未設定では同梱しない
-  await client.reportActiveIps(1, [{ ip: "192.168.0.10" }], 600);
-  assert.equal(calls[1].url, "http://ouchi:3000/api/networks/1/active-ips");
-  assert.equal(calls[1].init.method, "PUT");
-  assert.deepEqual(JSON.parse(calls[1].init.body), {
-    ttlSeconds: 600,
-    addresses: [{ ip: "192.168.0.10" }],
-  });
-  client.setPluginId(2);
-  await client.reportActiveIps(1, [], 600);
-  assert.deepEqual(JSON.parse(calls[2].init.body), {
-    ttlSeconds: 600,
-    addresses: [],
-    pluginId: 2,
-  });
+  // 廃止済み active-ips の送信口は無い。
+  assert.equal(typeof client.reportActiveIps, "undefined");
 });
 
 test("OuchiClient: 探索かけら報告（pluginId 名乗り）", async () => {

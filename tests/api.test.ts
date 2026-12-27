@@ -4354,7 +4354,7 @@ describe("REST API v1", () => {
       return app.request(`/api/devices/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...rest, ...extra }),
+        body: JSON.stringify({ ...rest, sshUser: rest.sshUser ?? "pi", ...extra }),
       });
     }
 
@@ -4932,6 +4932,7 @@ describe("REST API v1", () => {
       expect(created.adminWebPort).toBe(8443);
 
       const { id, interfaces, ...rest } = created;
+      rest.sshUser = "pi";
       const {
         adminForwardInterfaceId,
         adminForwardPort,

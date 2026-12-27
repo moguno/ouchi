@@ -40,8 +40,6 @@ import {
   createInterface,
   createProject,
   fetchPlugins,
-  fetchActiveIps,
-  fetchActiveMacs,
   fetchDiscovery,
   fetchTips,
   fetchReports,
@@ -302,6 +300,11 @@ export function OuchiPortal({
   const [statusSelectedDeviceId, setStatusSelectedDeviceId] = useState<
     string | null
   >(null);
+  // Device card to focus when the status view opens from the
+  // map menu's ステータスを見る (2026-12-27).
+  const [statusFocusDeviceId, setStatusFocusDeviceId] = useState<
+    string | null
+  >(null);
   useEffect(() => {
     if (demoMode || !activeProjectIdForReports) {
       setTips(null);
@@ -525,6 +528,9 @@ export function OuchiPortal({
   }
 
   function navigate(view: PortalNavView) {
+    // A plain navigation lands on the status view unfocused;
+    // only the map menu's ステータスを見る sets the focus.
+    setStatusFocusDeviceId(null);
     applyView(view);
     pushViewHash(view, activeProject?.id);
   }
@@ -693,6 +699,15 @@ export function OuchiPortal({
     applyView("manage");
     setManageTab("devices");
     pushViewHash("manage", activeProject?.id, "devices");
+  }
+
+  // The map device menu's ステータスを見る (2026-12-27):
+  // status view with that device's card selected and scrolled
+  // into view.
+  function openDeviceStatus(deviceId: string) {
+    setStatusFocusDeviceId(deviceId);
+    applyView("status");
+    pushViewHash("status", activeProject?.id);
   }
 
   // The service hamburger menu's サービスを編集: management screen,
@@ -1331,6 +1346,7 @@ export function OuchiPortal({
           <StatusView
             data={scopedData}
             display={displayContext}
+            focusDeviceId={statusFocusDeviceId}
             onDetailDeviceChange={setStatusSelectedDeviceId}
             onEditDevice={openManageDevice}
             onEditDeviceAnnouncement={onEditDeviceAnnouncement}
@@ -1427,18 +1443,8 @@ export function OuchiPortal({
             }
             onRegisterIp={handleIpamRegister}
             saveDisabled={demoMode}
-            fetchActiveIps={
-              demoMode
-                ? undefined
-                : (networkId) =>
-                    fetchActiveIps(apiBaseUrl, Number(networkId))
-            }
-            fetchActiveMacs={
-              demoMode
-                ? undefined
-                : (networkId) =>
-                    fetchActiveMacs(apiBaseUrl, Number(networkId))
-            }
+            discovery={demoMode ? null : discovery}
+            onOpenExplore={demoMode ? undefined : () => navigate("explore")}
           />
         </div>
         </section>
@@ -1715,6 +1721,9 @@ export function OuchiPortal({
             onEditNetwork={!isReadOnly ? openManageNetwork : undefined}
             onEditService={canOpenManage ? openManageService : undefined}
             onEditServiceAnnouncement={onEditServiceAnnouncement}
+            onViewDeviceStatus={
+              canOpenManage ? openDeviceStatus : undefined
+            }
             onSelect={toggleSelection}
             onSelectService={selectService}
             selectedDeviceId={selectedDeviceId}

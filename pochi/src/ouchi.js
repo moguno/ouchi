@@ -41,9 +41,9 @@
 // ネットワーク巡回（src/discovery.js）は GET /api/networks で
 // ネットワーク一覧を取り（応答にはレジストリ2層が含まれるので、
 // ネットワークごとの有効化 pochi.discovery もここで読める）、
-// 有効化され CIDR のあるものを ping スイープして結果を揮発
-// エンティティ PUT /api/networks/:id/active-ips へ全量置換で
-// 書く（pluginId は status 報告と同じ名乗り方式）。
+// 有効化され CIDR のあるものを ping スイープして結果を
+// 探索かけら（PUT /api/projects/:id/discovery）へ報告する
+// （pluginId は status 報告と同じ名乗り方式）。
 
 import { existsSync } from "node:fs";
 import { registryFilePaths } from "./files.js";
@@ -436,21 +436,6 @@ export class OuchiClient {
     }
     const payload = await response.json();
     return Array.isArray(payload) ? payload : [];
-  }
-
-  /**
-   * アクティブIPリストの報告（揮発エンティティ、全量置換）。
-   * addresses は [{ip, mac?}]。pluginId は必須（送信元ごとに
-   * スロットが分かれる）で、未判明の間は巡回側が書き込み自体を
-   * スキップする（src/discovery.js）。
-   */
-  async reportActiveIps(networkId, addresses, ttlSeconds) {
-    const body = { ttlSeconds, addresses };
-    if (this.pluginId) body.pluginId = this.pluginId;
-    return this.putJson(
-      `${this.baseUrl}/api/networks/${networkId}/active-ips`,
-      body,
-    );
   }
 
   /**

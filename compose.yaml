@@ -2,11 +2,22 @@
 # Bump them when preparing a new release.
 services:
   ouchi-portal:
-    image: ghcr.io/moguno/ouchi:2.0.0-rc14
+    image: ghcr.io/moguno/ouchi:2.0.0-rc15
     container_name: ouchi-portal
     restart: unless-stopped
     ports:
       - "3000:3000"
+      # Self-signed HTTPS (same portal). A LAN origin over
+      # HTTPS is a secure context, which the browser-side SSH
+      # key vault (OPFS) and the async Clipboard API require;
+      # the browser shows a warning on first visit because the
+      # certificate is self-signed. The certificate is
+      # generated on first start and kept in the ouchi-data
+      # volume, so the warning exception survives restarts.
+      # HTTP above stays for plugins and existing bookmarks.
+      # Remove this mapping (or set OUCHI_HTTPS_PORT=0 below)
+      # to serve HTTP only.
+      - "3443:3443"
     # Lets the portal reach plugins published on host ports via
     # host.docker.internal (Linux needs this mapping explicitly).
     extra_hosts:
@@ -17,12 +28,37 @@ services:
       # pochi talk to it over the socket, and pochi's own
       # event/callback socket (pochi.sock) lives here too.
       OUCHI_SOCKET_DIR: /run/ouchi
+      # OUCHI_HTTPS_PORT: "3443" # "0" disables HTTPS
+      # OUCHI_TLS_CERT: /app/data/tls/custom.crt # real cert…
+      # OUCHI_TLS_KEY: /app/data/tls/custom.key  # …and its key
+      # Built-in SSH terminal (enabled by default): the portal
+      # spawns a disposable sandbox container per session via
+      # the Docker socket mounted below. The sandbox image is
+      # the pochi image (it carries openssh-client).
+      OUCHI_TERMINAL_DOCKER_SOCKET: /var/run/docker.sock
+      OUCHI_TERMINAL_IMAGE: ghcr.io/moguno/ouchi-pochi:2.0.0-rc15
     volumes:
       - ouchi-data:/app/data
       - ouchi-sockets:/run/ouchi
+      # WARNING: the Docker socket is root-equivalent on the
+      # host, and ouchi has no login authentication — anyone
+      # who can open the portal can use the terminal (and, via
+      # the socket, effectively the host). Trusted LAN only;
+      # never expose this to the internet. To disable the
+      # terminal, remove this mount, the two OUCHI_TERMINAL_*
+      # entries above, and group_add below.
+      - /var/run/docker.sock:/var/run/docker.sock
+    # The portal runs as uid 1000 (node); it needs the host's
+    # docker group to open the socket. The group id varies by
+    # distro (999 on Debian/Ubuntu, 989 on Fedora, …). If the
+    # terminal fails to start, set DOCKER_GID to the output of
+    # `getent group docker | cut -d: -f3` on the host, e.g.
+    # `DOCKER_GID=989 docker compose up -d`.
+    group_add:
+      - "${DOCKER_GID:-999}"
 
   ouchi-mcp:
-    image: ghcr.io/moguno/ouchi:2.0.0-rc14
+    image: ghcr.io/moguno/ouchi:2.0.0-rc15
     container_name: ouchi-mcp
     restart: unless-stopped
     command: ["node", "mcp-dist/index.js"]
@@ -52,7 +88,7 @@ services:
   # ping sweep and NIC observation see the real LAN instead
   # of a container bridge. To not run it, remove this service.
   ouchi-pochi:
-    image: ghcr.io/moguno/ouchi-pochi:2.0.0-rc14
+    image: ghcr.io/moguno/ouchi-pochi:2.0.0-rc15
     container_name: ouchi-pochi
     restart: unless-stopped
     network_mode: host

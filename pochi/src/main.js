@@ -54,8 +54,7 @@
 //
 // ネットワーク巡回（src/discovery.js）は監視とは別周期（既定
 // 5分）で、discovery が有効なネットワークを ping スイープし、
-// 応答のあったアドレスを揮発エンティティ「アクティブIPアドレス」へ
-// 書き込む。
+// 応答のあったアドレスを探索かけらとして報告する。
 //
 // 対象は毎周期 ouchi から取得し直すので、台帳の変更に自動で追随する。
 // pochi は対象を管理しない: 永続化するのは SSH 鍵ペアと、ユーザーが
@@ -120,7 +119,7 @@ function readConfig(env) {
   return {
     ouchiUrl: env.OUCHI_URL ?? "http://ouchi-portal:3000",
     intervalSeconds: number("POCHI_INTERVAL_SECONDS", 60),
-    // ネットワーク巡回（アクティブIP探索）の周期。有効化は
+    // ネットワーク巡回（探索かけら）の周期。有効化は
     // ネットワーク単位の pochi.discovery のみ（全体スイッチは
     // 2026-12-22 に廃止。POCHI_NETWORK_DISCOVERY も効かない）。
     discoveryIntervalSeconds: number(
@@ -1007,7 +1006,7 @@ export function createPochi(config, deps = {}) {
     }
   }
 
-  // ネットワーク巡回（アクティブIP探索）の状態。監視周期とは
+  // ネットワーク巡回（探索かけら）の状態。監視周期とは
   // 別の周期で回し、スイープが長引いても監視を塞がないよう
   // 収集サイクルとは並行に走らせる（多重実行はしない）。
   let lastDiscoveryAt = null; // 最後に巡回を始めた時刻（ms）
@@ -1030,10 +1029,7 @@ export function createPochi(config, deps = {}) {
     if (lastDiscoveryAt !== null && Date.now() - lastDiscoveryAt < discoveryIntervalMs) {
       return null;
     }
-    if (
-      typeof client.fetchNetworks !== "function" ||
-      typeof client.reportActiveIps !== "function"
-    ) {
+    if (typeof client.fetchNetworks !== "function") {
       return null;
     }
     // pluginId 未判明の間は runDiscovery 側でスキップされる。

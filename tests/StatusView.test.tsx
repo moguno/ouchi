@@ -6,6 +6,22 @@ import {
   within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/portal/terminal/TerminalDialog", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../src/portal/terminal/TerminalDialog")
+    >();
+  return {
+    ...actual,
+    TerminalDialog: ({ target }: { target: unknown }) => (
+      <div aria-label="ターミナル" role="dialog">
+        {JSON.stringify(target)}
+      </div>
+    ),
+  };
+});
+
 import { StatusView } from "../src/portal/StatusView";
 import type { StatusResponseView } from "../src/portal/statusPresentation";
 import type { PortalDataV2 } from "../src/portal/types";
@@ -115,6 +131,22 @@ const status: StatusResponseView = {
 };
 
 describe("StatusView", () => {
+  it("focusDeviceId selects that card and scrolls it into view", () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const { container } = render(
+      <StatusView data={data} focusDeviceId="2" status={status} />,
+    );
+    const card = container.querySelector(
+      '[data-status-device-id="2"]',
+    );
+    expect(card?.className).toContain("is-selected");
+    expect(
+      container.querySelector('[data-status-device-id="1"]')?.className,
+    ).not.toContain("is-selected");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+  });
+
   it("renders device cards with metric rows and hides stale metrics", () => {
     render(<StatusView data={data} status={status} />);
     expect(screen.getByRole("heading", { name: "ステータス" })).toBeTruthy();
@@ -316,7 +348,7 @@ describe("StatusView", () => {
               adminWebScheme: "https" as const,
               adminWebPort: 8443,
             }
-          : { ...device, sshEnabled: false, sftpEnabled: false },
+          : { ...device, sshEnabled: false },
       ),
     };
     render(<StatusView data={withWeb} status={status} />);
@@ -327,10 +359,8 @@ describe("StatusView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Beelinkのメニュー" }));
     expect(
       screen.getByRole("menuitem", { name: "SSHで接続" }).getAttribute("href"),
-    ).toBe("ssh://192.168.0.12:22");
-    expect(
-      screen.getByRole("menuitem", { name: "SFTPで接続" }).getAttribute("href"),
-    ).toBe("sftp://192.168.0.12:22");
+    ).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "SFTPで接続" })).toBeNull();
     expect(
       screen.getByRole("menuitem", { name: "管理画面を開く" }).getAttribute("href"),
     ).toBe("https://192.168.0.12:8443/");
@@ -343,7 +373,6 @@ describe("StatusView", () => {
       devices: data.devices.map((device) => ({
         ...device,
         sshEnabled: false,
-        sftpEnabled: false,
       })),
     };
     const onEditDevice = vi.fn();
@@ -394,28 +423,24 @@ describe("StatusView", () => {
     };
     render(<StatusView data={jumped} status={status} />);
     fireEvent.click(screen.getByRole("button", { name: "Beelinkのメニュー" }));
-    // No direct SSH/SFTP URL items; commands copy instead.
-    expect(screen.queryByRole("menuitem", { name: "SSHで接続" })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: "SFTPで接続" })).toBeNull();
-    const sshItem = screen.getByRole("menuitem", {
-      name: "SSHコマンドをコピー",
-    });
-    expect(sshItem.getAttribute("title")).toBe(
-      "ssh -J admin@192.168.0.19:2222 moguno@192.168.0.12",
-    );
+    // SSH opens the built-in terminal over the jump chain.
+    const sshItem = screen.getByRole("menuitem", { name: "SSHで接続" });
     expect(
-      screen
-        .getByRole("menuitem", { name: "SFTPコマンドをコピー" })
-        .getAttribute("title"),
-    ).toBe("sftp -J admin@192.168.0.19:2222 moguno@192.168.0.12");
+      screen.queryByRole("menuitem", { name: "SSHコマンドをコピー" }),
+    ).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "SFTPで接続" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "SFTPコマンドをコピー" })).toBeNull();
     expect(
       screen.getByRole("menuitem", { name: "管理画面を開く" }).getAttribute("href"),
     ).toBe("https://192.168.0.19:18443/");
     fireEvent.click(sshItem);
-    expect(writeText).toHaveBeenCalledWith(
-      "ssh -J admin@192.168.0.19:2222 moguno@192.168.0.12",
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
+    // The terminal target carries the jump hop and destination
+    // ledger usernames.
+    const terminal = screen.getByRole("dialog", { name: "ターミナル" });
+    expect(terminal.textContent).toContain('"username":"moguno"');
+    expect(terminal.textContent).toContain('"username":"admin"');
+    expect(terminal.textContent).toContain('"host":"192.168.0.19"');
+    expect(writeText).not.toHaveBeenCalled();
   });
 
   it("picking SSH from a card's connect menu does not open the detail popup", () => {
@@ -424,7 +449,9 @@ describe("StatusView", () => {
       screen.getByRole("button", { name: "NanoPi-R2Sのメニュー" }),
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "SSHで接続" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    // The terminal opens; the card detail popup does not.
+    expect(screen.getByRole("dialog", { name: "ターミナル" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: /詳細/ })).toBeNull();
   });
 
   it("opens the detail popup with the full status and spec when a card is clicked", () => {

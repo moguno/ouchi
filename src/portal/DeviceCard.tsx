@@ -20,7 +20,6 @@ import {
 import {
   buildDeviceConnectUrls,
   buildRdpFile,
-  buildSftpUrl,
   downloadRdpFile,
 } from "./urls";
 import {
@@ -353,7 +352,6 @@ function ServiceTile({
           { ip: service.forwardIp },
         )
       : buildRdpFile(service, iface);
-  const sftpUrl = pressable ? buildSftpUrl(service, iface) : null;
   const name = serviceName(service);
   const icon = (
     <span className="ouchi-service-icon-wrap">
@@ -382,11 +380,9 @@ function ServiceTile({
     >
       {icon}
     </button>
-  ) : service.scheme === "ssh" && href && sftpUrl ? (
-    // SSH tiles offer the SSH/SFTP chooser instead of navigating
-    // directly: SFTP shares the same connection.
+  ) : service.scheme === "ssh" && href ? (
+    // SSH tiles open the SSH connect menu (built-in terminal).
     <SshConnectMenuButton
-      sftpUrl={sftpUrl}
       sshUrl={href}
       triggerClassName="ouchi-service-icon-link"
       triggerLabel={`${name}を開く`}
@@ -484,6 +480,7 @@ export function DeviceCard({
   onEditService,
   onEditDeviceAnnouncement,
   onEditServiceAnnouncement,
+  onViewDeviceStatus,
   selectedServiceId,
   onSelectService,
   demoMode,
@@ -506,6 +503,7 @@ export function DeviceCard({
   onEditService?: (serviceId: string) => void;
   onEditDeviceAnnouncement?: (deviceId: string) => void;
   onEditServiceAnnouncement?: (serviceId: string) => void;
+  onViewDeviceStatus?: (deviceId: string) => void;
   selectedServiceId?: string;
   onSelectService: (serviceId: string) => void;
   demoMode: boolean;
@@ -600,6 +598,11 @@ export function DeviceCard({
           onEditAnnouncement={
             onEditDeviceAnnouncement
               ? () => onEditDeviceAnnouncement(device.id)
+              : undefined
+          }
+          onViewStatus={
+            onViewDeviceStatus
+              ? () => onViewDeviceStatus(device.id)
               : undefined
           }
           targets={connect}

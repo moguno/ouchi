@@ -68,11 +68,8 @@ export interface LedgerDevice {
    * differ from the defaults (SSH offered, no admin web UI) —
    * the same emission style as managementInterface below. Absent
    * sshEnabled means true; the admin web fields describe the
-   * device's admin UI next to SSH/SFTP. */
+   * device's admin UI next to SSH. */
   sshEnabled?: boolean;
-  /** SFTP's own connect-menu switch (split out of sshEnabled in
-   * ledger/20). Absent means true, like sshEnabled. */
-  sftpEnabled?: boolean;
   /** Device-level monitoring switch. Absent means true; emitted
    * only when false, like the connect-menu switches. */
   monitorEnabled?: boolean;

@@ -116,7 +116,7 @@ function nicValueText(entry) {
  * 渡されない（キーごと省く）。
  * updates はパッケージアップデートチェックの結果
  * （src/updates.js の parseUpdatesSection）。対象ディストリ
- * （Debian 系・RHEL 系・Arch 系）だけ渡され、「Package updates」
+ * （Debian 系・RHEL 系・Arch 系・OpenWrt）だけ渡され、「Package updates」
  * map 1項目に件数（数値型）・再起動要否（文字列）・
  * キャッシュ鮮度（何日前の数値型）をラベル付きの行として
  * 並べる。警告は要素警報として該当行にだけ付く

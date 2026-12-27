@@ -9,7 +9,7 @@
 //    tick 応答で join（名前・説明・設定画面の宣言）を返す
 // 4. 60秒周期（tick 駆動）でルーターへ SSH して
 //    /tmp/dhcp.leases を読み、対象ネットワークへ
-//    active-macs として報告する（observer.js）
+//    探索かけらとして報告する（observer.js）
 //
 // 環境変数:
 //   OPENWRT_WEB_PORT        待ち受けポート（既定 8093）

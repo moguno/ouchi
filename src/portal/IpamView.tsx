@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import "./styles/ipam-view.css";
 import {
   IPAM_CATEGORY_LABELS,
@@ -19,8 +19,9 @@ import {
   type IpamRegisterChoice,
 } from "./IpamRegisterDialog";
 import type { PortalDataV2 } from "./types";
-import type { ActiveIpsView, ActiveMacsView } from "./apiClient";
+import type { DiscoveryView } from "./apiClient";
 import { parseIpv4 } from "./validationFormats";
+import { IpamTerminalDialog } from "./terminal/IpamTerminalDialog";
 
 interface IpamViewProps {
   data: PortalDataV2;
@@ -35,14 +36,15 @@ interface IpamViewProps {
   /** Open the owning interface in the management screen. */
   onOpenInterface?: (deviceId: string, interfaceId: string) => void;
   saveDisabled?: boolean;
-  /** Load the selected network's volatile active-IP list
-   * (2026-12-17). Absent in demo mode: no active frames or
-   * unknown badges. */
-  fetchActiveIps?: (networkId: string) => Promise<ActiveIpsView>;
-  /** Load the selected network's volatile active-MAC list
-   * (2026-12-17). Absent in demo mode: no MAC lines in the
-   * cell popup. */
-  fetchActiveMacs?: (networkId: string) => Promise<ActiveMacsView>;
+  /** Volatile discovery fragments of the project. The IPAM
+   * responding display derives from pochi's interface
+   * fragments only (2026-12-27: the active-ips / active-macs
+   * resources were abolished and unified into discovery).
+   * Null in demo mode: no responding marks. */
+  discovery?: DiscoveryView | null;
+  /** Jump to the 探索 view. Registering a responding
+   * unregistered address goes through 探索 only. */
+  onOpenExplore?: () => void;
 }
 
 type IpamFlow = { type: "choose"; ipText: string; networkId: string };
@@ -78,8 +80,8 @@ export function IpamView({
   onRegisterIp,
   onOpenInterface,
   saveDisabled = false,
-  fetchActiveIps,
-  fetchActiveMacs,
+  discovery = null,
+  onOpenExplore,
 }: IpamViewProps) {
   const networks = useMemo(
     () => sortNetworksForDisplay(data.networks),
@@ -110,99 +112,40 @@ export function IpamView({
   );
   const [hoverStart, setHoverStart] = useState<number | undefined>(undefined);
   const [flow, setFlow] = useState<IpamFlow | null>(null);
+  const [sshIp, setSshIp] = useState<string | null>(null);
+  const [sshIpText, setSshIpText] = useState("");
   const [registerError, setRegisterError] = useState<string>();
   const [registering, setRegistering] = useState(false);
-  // Volatile active-IP list of the selected network, polled like
-  // the status view. Failures keep the previous snapshot.
-  const [activeIps, setActiveIps] = useState<ActiveIpsView | null>(null);
-  const activeNetworkId = network?.id;
-  const fetchActiveIpsRef = useRef(fetchActiveIps);
-  fetchActiveIpsRef.current = fetchActiveIps;
-  const hasActiveIpsFetcher = fetchActiveIps !== undefined;
+  // Context menu of a responding unregistered cell.
+  const [cellMenu, setCellMenu] = useState<{
+    ipText: string;
+    value: number;
+    index: number;
+    mac?: string;
+  } | null>(null);
   useEffect(() => {
-    setActiveIps(null);
-    if (!hasActiveIpsFetcher || !activeNetworkId) {
+    if (!cellMenu) {
       return;
     }
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const view = await fetchActiveIpsRef.current!(activeNetworkId);
-        if (!cancelled) {
-          setActiveIps(view);
-        }
-      } catch {
-        // Keep the previous snapshot on transient failures.
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        !(event.target as HTMLElement).closest(".ouchi-ipam-cell-menu")
+      ) {
+        setCellMenu(null);
       }
     };
-    void load();
-    const timer = setInterval(() => void load(), 30000);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCellMenu(null);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
     return () => {
-      cancelled = true;
-      clearInterval(timer);
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
     };
-  }, [hasActiveIpsFetcher, activeNetworkId]);
-
-  // Volatile active-MAC list of the selected network, polled
-  // the same way. Only the hover popup reads it.
-  const [activeMacs, setActiveMacs] = useState<ActiveMacsView | null>(null);
-  const fetchActiveMacsRef = useRef(fetchActiveMacs);
-  fetchActiveMacsRef.current = fetchActiveMacs;
-  const hasActiveMacsFetcher = fetchActiveMacs !== undefined;
-  useEffect(() => {
-    setActiveMacs(null);
-    if (!hasActiveMacsFetcher || !activeNetworkId) {
-      return;
-    }
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const view = await fetchActiveMacsRef.current!(activeNetworkId);
-        if (!cancelled) {
-          setActiveMacs(view);
-        }
-      } catch {
-        // Keep the previous snapshot on transient failures.
-      }
-    };
-    void load();
-    const timer = setInterval(() => void load(), 30000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [hasActiveMacsFetcher, activeNetworkId]);
-
-  // Vendor names come from the bundled IEEE OUI table, loaded
-  // as its own chunk only when there is a MAC to name.
-  const [vendorByMac, setVendorByMac] = useState<Record<string, string>>({});
-  const observedMacs =
-    activeMacs && !activeMacs.stale
-      ? activeMacs.entries.map((entry) => entry.mac)
-      : [];
-  const observedMacsKey = observedMacs.join(",");
-  useEffect(() => {
-    if (!observedMacsKey) {
-      return;
-    }
-    let cancelled = false;
-    void import("./oui").then(({ macVendorName }) => {
-      if (cancelled) {
-        return;
-      }
-      const resolved: Record<string, string> = {};
-      for (const mac of observedMacsKey.split(",")) {
-        const vendor = macVendorName(mac);
-        if (vendor) {
-          resolved[mac] = vendor;
-        }
-      }
-      setVendorByMac(resolved);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [observedMacsKey]);
+  }, [cellMenu]);
 
   async function handleRegisterNext(
     choice: IpamRegisterChoice,
@@ -247,67 +190,109 @@ export function IpamView({
   const usedByIp = new Map(
     (summary?.used ?? []).map((entry) => [entry.ip, entry]),
   );
-  // Fresh observed addresses get a blue frame on their cell,
-  // registered or not. Unassigned ones outside the DHCP ranges
-  // are drift and also carry a "?" badge; inside a DHCP
-  // range an unassigned responder is expected, so no badge —
-  // but the cell stays clickable for registration either way.
-  // A stale list raises neither frames nor badges: it must not
-  // keep marking devices that may be gone.
-  const activeByIp = new Set<number>();
-  const unassignedActiveByIp = new Set<number>();
-  const unknownByIp = new Set<number>();
-  if (activeIps && !activeIps.stale) {
-    for (const entry of activeIps.addresses) {
-      const parsed = parseIpv4(entry.ip);
-      if (!parsed) {
+  // Responding display (2026-12-27 redesign): derived from
+  // pochi's interface discovery fragments only — the sweep
+  // observation. Lease-derived fragments (openwrt.local) are
+  // not a liveness check and never mark a cell here; they
+  // still appear in 探索. Registered cells show nothing; an
+  // unregistered responder gets a blue dashed frame inside
+  // the cell (no "?" badge). Freshness rule kept: fragments
+  // of a stale source mark nothing (the server already drops
+  // them from the read; the source check here keeps the rule
+  // even for a hand-built view).
+  const pochiSources = (discovery?.sources ?? []).filter(
+    (source) => source.pluginName === "pochi.local",
+  );
+  const freshPochiPluginIds = new Set(
+    pochiSources.filter((source) => !source.stale).map((s) => s.pluginId),
+  );
+  const registeredIpValues = new Set<number>();
+  for (const iface of data.interfaces) {
+    const parsed = iface.ip ? parseIpv4(iface.ip) : null;
+    if (parsed) {
+      registeredIpValues.add(parsed.value);
+    }
+  }
+  const respondingByIp = new Map<
+    number,
+    { ip: string; value: number; mac?: string }
+  >();
+  let respondingCount = 0;
+  if (summary) {
+    const counted = new Set<number>();
+    for (const fragment of discovery?.interfaces ?? []) {
+      if (!freshPochiPluginIds.has(fragment.pluginId)) {
         continue;
       }
-      activeByIp.add(parsed.value);
-      if (!entry.assigned) {
-        unassignedActiveByIp.add(parsed.value);
-        const inDhcpRange = (summary?.reserved ?? []).some(
-          (interval) =>
-            parsed.value >= interval.start && parsed.value <= interval.end,
-        );
-        if (!inDhcpRange) {
-          unknownByIp.add(parsed.value);
+      const parsed = parseIpv4(fragment.ip);
+      if (
+        !parsed ||
+        parsed.value < summary.range.networkValue ||
+        parsed.value > summary.range.broadcastValue
+      ) {
+        continue;
+      }
+      if (!counted.has(parsed.value)) {
+        counted.add(parsed.value);
+        respondingCount += 1;
+      }
+      if (registeredIpValues.has(parsed.value)) {
+        continue;
+      }
+      const existing = respondingByIp.get(parsed.value);
+      if (!existing) {
+        respondingByIp.set(parsed.value, {
+          ip: fragment.ip,
+          value: parsed.value,
+          ...(fragment.mac ? { mac: fragment.mac } : {}),
+        });
+      } else if (!existing.mac && fragment.mac) {
+        existing.mac = fragment.mac;
+      }
+    }
+  }
+  const unassignedActive = [...respondingByIp.values()].sort(
+    (a, b) => a.value - b.value,
+  );
+  const pochiUpdatedAt =
+    pochiSources.length > 0
+      ? pochiSources
+          .map((source) => source.updatedAt)
+          .sort()
+          .at(-1)
+      : undefined;
+  const pochiStale =
+    pochiSources.length > 0 && freshPochiPluginIds.size === 0;
+
+  // Vendor names come from the bundled IEEE OUI table, loaded
+  // as its own chunk only when there is a MAC to name.
+  const [vendorByMac, setVendorByMac] = useState<Record<string, string>>({});
+  const observedMacsKey = unassignedActive
+    .map((entry) => entry.mac)
+    .filter(Boolean)
+    .join(",");
+  useEffect(() => {
+    if (!observedMacsKey) {
+      return;
+    }
+    let cancelled = false;
+    void import("./oui").then(({ macVendorName }) => {
+      if (cancelled) {
+        return;
+      }
+      const resolved: Record<string, string> = {};
+      for (const mac of observedMacsKey.split(",")) {
+        const vendor = macVendorName(mac);
+        if (vendor) {
+          resolved[mac] = vendor;
         }
       }
-    }
-  }
-  // Fresh MAC observations by IP, for the hover popup. A stale
-  // list shows nothing: a lease table nobody refreshes must
-  // not keep naming devices that may be gone.
-  const macEntriesByIp = new Map<
-    number,
-    Array<{ mac: string; hostname?: string }>
-  >();
-  if (activeMacs && !activeMacs.stale) {
-    for (const entry of activeMacs.entries) {
-      if (!entry.ip) {
-        continue;
-      }
-      const parsed = parseIpv4(entry.ip);
-      if (!parsed) {
-        continue;
-      }
-      const hostname = entry.sources.find(
-        (source) => source.hostname,
-      )?.hostname;
-      const list = macEntriesByIp.get(parsed.value) ?? [];
-      list.push(
-        hostname ? { mac: entry.mac, hostname } : { mac: entry.mac },
-      );
-      macEntriesByIp.set(parsed.value, list);
-    }
-  }
-  const unassignedActive = (activeIps?.addresses ?? []).filter(
-    (entry) => !entry.assigned,
-  );
-  const staleSourceCount = (activeIps?.sources ?? []).filter(
-    (source) => source.stale,
-  ).length;
+      setVendorByMac(resolved);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [observedMacsKey]);
 
   return (
     <div className="ouchi-ipam-view">
@@ -414,30 +399,20 @@ export function IpamView({
                   </div>
                 </div>
 
-                {activeIps?.updatedAt && (
+                {pochiUpdatedAt && (
                   <p
                     className={`ouchi-ipam-active-freshness${
-                      activeIps.stale ? " is-stale" : ""
+                      pochiStale ? " is-stale" : ""
                     }`}
                   >
                     アクティブIP 最終更新{" "}
-                    {new Date(activeIps.updatedAt).toLocaleTimeString(
+                    {new Date(pochiUpdatedAt).toLocaleTimeString(
                       "ja-JP",
                       { hour12: false },
                     )}
-                    （{activeIps.addresses.length}件、未登録{" "}
-                    {unassignedActive.length}件
-                    {activeIps.sources.length > 1
-                      ? `、送信元${activeIps.sources.length}件${
-                          staleSourceCount > 0 && !activeIps.stale
-                            ? `（うち${staleSourceCount}件は古い情報）`
-                            : ""
-                        }`
-                      : ""}
-                    ）
-                    {activeIps.stale
-                      ? " 古い情報のため応答中表示なし"
-                      : ""}
+                    （{respondingCount}件、未登録 {unassignedActive.length}
+                    件）
+                    {pochiStale ? " 古い情報のため応答中表示なし" : ""}
                   </p>
                 )}
 
@@ -458,13 +433,16 @@ export function IpamView({
                         }${
                           cell.state === "used" ||
                           cell.state === "free" ||
-                          unassignedActiveByIp.has(cell.start)
+                          respondingByIp.has(cell.start)
                             ? " is-clickable"
                             : ""
                         }${
-                          activeByIp.has(cell.start) ? " is-active" : ""
-                        }${
-                          unknownByIp.has(cell.start) ? " is-unknown" : ""
+                          respondingByIp.has(cell.start) &&
+                          cell.state !== "used" &&
+                          cell.state !== "edge" &&
+                          cell.state !== "gap"
+                            ? " is-responding"
+                            : ""
                         }`}
                         key={cell.start}
                         onClick={
@@ -478,86 +456,110 @@ export function IpamView({
                                   );
                                 }
                               }
-                            : (cell.state === "free" ||
-                                  unassignedActiveByIp.has(cell.start)) &&
-                                network
-                              ? () =>
-                                  setFlow({
-                                    type: "choose",
-                                    ipText: ipv4ToString(cell.start),
-                                    networkId: network.id,
-                                  })
-                              : undefined
+                            : respondingByIp.has(cell.start) &&
+                                cell.state !== "edge" &&
+                                cell.state !== "gap"
+                              ? () => {
+                                  const entry = respondingByIp.get(
+                                    cell.start,
+                                  )!;
+                                  setCellMenu((current) =>
+                                    current?.value === cell.start
+                                      ? null
+                                      : {
+                                          ipText: entry.ip,
+                                          value: cell.start,
+                                          index,
+                                          ...(entry.mac
+                                            ? { mac: entry.mac }
+                                            : {}),
+                                        },
+                                  );
+                                }
+                              : cell.state === "free" && network
+                                ? () =>
+                                    setFlow({
+                                      type: "choose",
+                                      ipText: ipv4ToString(cell.start),
+                                      networkId: network.id,
+                                    })
+                                : undefined
                         }
                         onMouseEnter={
-                          cell.state === "used" ||
-                          macEntriesByIp.has(cell.start)
+                          cell.state === "used"
                             ? () => setHoverStart(cell.start)
                             : undefined
                         }
                         onMouseLeave={
-                          cell.state === "used" ||
-                          macEntriesByIp.has(cell.start)
+                          cell.state === "used"
                             ? () => setHoverStart(undefined)
                             : undefined
                         }
                       >
                         {cell.state !== "gap" ? cell.octet : ""}
-                        {unknownByIp.has(cell.start) && (
-                          <span
-                            aria-label={`${ipv4ToString(cell.start)} は未登録のアクティブIP`}
-                            className="ouchi-ipam-unknown-badge"
-                          >
-                            ?
-                          </span>
-                        )}
                         {hoverStart === cell.start &&
-                          (usedByIp.get(cell.start) ||
-                            macEntriesByIp.has(cell.start)) && (
+                          usedByIp.get(cell.start) && (
                             <span className={popupClassName(index)}>
-                              {usedByIp.get(cell.start) ? (
-                                <>
-                                  <span className="ouchi-ipam-popup-title">
-                                    {usedByIp.get(cell.start)!.deviceName}
-                                    <span
-                                      className={`ouchi-ipam-popup-chip is-cat-${usedByIp.get(cell.start)!.category}`}
-                                    >
-                                      {
-                                        IPAM_CATEGORY_LABELS[
-                                          usedByIp.get(cell.start)!.category
-                                        ]
-                                      }
-                                    </span>
-                                  </span>
-                                  <span className="ouchi-ipam-popup-sub">
-                                    {usedByIp.get(cell.start)!.interfaceName}{" "}
-                                    ・ {usedByIp.get(cell.start)!.ipText}
-                                  </span>
-                                </>
-                              ) : (
-                                <span className="ouchi-ipam-popup-title">
-                                  {ipv4ToString(cell.start)}
+                              <span className="ouchi-ipam-popup-title">
+                                {usedByIp.get(cell.start)!.deviceName}
+                                <span
+                                  className={`ouchi-ipam-popup-chip is-cat-${usedByIp.get(cell.start)!.category}`}
+                                >
+                                  {
+                                    IPAM_CATEGORY_LABELS[
+                                      usedByIp.get(cell.start)!.category
+                                    ]
+                                  }
                                 </span>
-                              )}
-                              {(macEntriesByIp.get(cell.start) ?? []).map(
-                                (entry) => (
-                                  <Fragment key={entry.mac}>
-                                    <span className="ouchi-ipam-popup-line">
-                                      {entry.mac}
-                                      {vendorByMac[entry.mac]
-                                        ? ` ・ ${vendorByMac[entry.mac]}`
-                                        : ""}
-                                    </span>
-                                    {entry.hostname ? (
-                                      <span className="ouchi-ipam-popup-line">
-                                        {entry.hostname}
-                                      </span>
-                                    ) : null}
-                                  </Fragment>
-                                ),
-                              )}
+                              </span>
+                              <span className="ouchi-ipam-popup-sub">
+                                {usedByIp.get(cell.start)!.interfaceName} ・{" "}
+                                {usedByIp.get(cell.start)!.ipText}
+                              </span>
                             </span>
                           )}
+                        {cellMenu?.value === cell.start && (
+                          <span
+                            className={`ouchi-ipam-cell-menu${
+                              index % 16 >= 12 ? " is-left" : ""
+                            }${index >= 192 ? " is-up" : ""}`}
+                            onClick={(event) => event.stopPropagation()}
+                            role="menu"
+                          >
+                            <span className="ouchi-ipam-cell-menu-title">
+                              {cellMenu.ipText}
+                            </span>
+                            {cellMenu.mac && (
+                              <span className="ouchi-ipam-cell-menu-sub">
+                                {cellMenu.mac}
+                                {vendorByMac[cellMenu.mac]
+                                  ? ` ・ ${vendorByMac[cellMenu.mac]}`
+                                  : ""}
+                              </span>
+                            )}
+                            <button
+                              onClick={() => {
+                                setSshIp(cellMenu.ipText);
+                                setCellMenu(null);
+                              }}
+                              role="menuitem"
+                              type="button"
+                            >
+                              SSHで接続
+                            </button>
+                            <button
+                              disabled={saveDisabled || !onOpenExplore}
+                              onClick={() => {
+                                setCellMenu(null);
+                                onOpenExplore?.();
+                              }}
+                              role="menuitem"
+                              type="button"
+                            >
+                              台帳に登録
+                            </button>
+                          </span>
+                        )}
                       </div>
                     ) : cell.outside ? (
                       <div className="ouchi-ipam-cell is-out" key={cell.start} />
@@ -661,18 +663,10 @@ export function IpamView({
                     レンジ外
                   </span>
                   <span>その他 使用中</span>
-                  {activeIps?.updatedAt && !activeIps.stale && (
-                    <>
-                      <span>
-                        <i className="is-active" />
-                        応答中
-                      </span>
-                      <span>
-                        <i className="is-unknown-badge">?</i>
-                        未登録（応答中）
-                      </span>
-                    </>
-                  )}
+                  <span>
+                    <i className="is-responding" />
+                    未登録（応答中）
+                  </span>
                 </div>
 
                 {level === 24 && (
@@ -704,29 +698,30 @@ export function IpamView({
                       </ul>
                     )}
                   </section>
-                  {unassignedActive.length > 0 && network && (
+                  {network && (
                     <section>
                       <h2>未登録のアクティブIP</h2>
+                      {unassignedActive.length === 0 ? (
+                        <p className="ouchi-ipam-none">なし</p>
+                      ) : (
                       <ul>
                         {unassignedActive.map((entry) => (
                           <li key={entry.ip}>
                             <span className="ouchi-ipam-ip">
                               {entry.ip}
                             </span>
-                            <span>
-                              {entry.sources.find((source) => source.mac)
-                                ?.mac ?? ""}
-                            </span>
+                            <span>{entry.mac ?? ""}</span>
+                            <button
+                              className="ouchi-ipam-ssh-button"
+                              onClick={() => setSshIp(entry.ip)}
+                              type="button"
+                            >
+                              SSHで接続
+                            </button>
                             <button
                               className="ouchi-ipam-register-button"
-                              disabled={saveDisabled}
-                              onClick={() =>
-                                setFlow({
-                                  type: "choose",
-                                  ipText: entry.ip,
-                                  networkId: network.id,
-                                })
-                              }
+                              disabled={saveDisabled || !onOpenExplore}
+                              onClick={() => onOpenExplore?.()}
                               type="button"
                             >
                               登録
@@ -734,6 +729,38 @@ export function IpamView({
                           </li>
                         ))}
                       </ul>
+                      )}
+                      {/* The SSH entry stays visible even when no
+                          fresh unassigned responder is known (other
+                          network selected, list stale, portal just
+                          restarted): type any address by hand. */}
+                      <form
+                        className="ouchi-ipam-ssh-manual"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          const ip = sshIpText.trim();
+                          if (parseIpv4(ip)) {
+                            setSshIp(ip);
+                          }
+                        }}
+                      >
+                        <input
+                          aria-label="SSH接続先IPアドレス"
+                          inputMode="decimal"
+                          onChange={(event) =>
+                            setSshIpText(event.target.value)
+                          }
+                          placeholder="192.168.0.5"
+                          value={sshIpText}
+                        />
+                        <button
+                          className="ouchi-ipam-ssh-button"
+                          disabled={!parseIpv4(sshIpText.trim())}
+                          type="submit"
+                        >
+                          SSHで接続
+                        </button>
+                      </form>
                     </section>
                   )}
                   <section>
@@ -763,6 +790,9 @@ export function IpamView({
         )}
       </div>
 
+      {sshIp && (
+        <IpamTerminalDialog ip={sshIp} onClose={() => setSshIp(null)} />
+      )}
       {flow?.type === "choose" && (
         <IpamRegisterDialog
           devices={data.devices}

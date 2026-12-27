@@ -90,53 +90,18 @@ export function buildServiceUrl(
   )}`;
 }
 
-/**
- * The SFTP variant of an SSH service's URL. SFTP rides on the same
- * connection as SSH (same host, port and sshUsername), so no separate
- * service or scheme exists for it; the chooser menu on SSH tiles
- * offers both. An explicit ssh:// URL keeps its authority with the
- * scheme swapped; any other explicit URL has no SFTP form.
- */
-export function buildSftpUrl(
-  service: Pick<
-    PortalService,
-    | "scheme"
-    | "port"
-    | "serviceUrl"
-    | "sshUsername"
-    | "forwardPort"
-    | "forwardIp"
-  > &
-    Pick<ForwardFields, "deviceId" | "interfaceId">,
-  iface: ServiceHostAddress,
-): string | null {
-  if (service.scheme !== "ssh") {
-    return null;
-  }
-  const explicitUrl = service.serviceUrl?.trim();
-  if (explicitUrl) {
-    return explicitUrl.startsWith("ssh://")
-      ? `sftp://${explicitUrl.slice("ssh://".length)}`
-      : null;
-  }
-  const target = authority(service, iface);
-  if (!target) {
-    return null;
-  }
-  const user = service.sshUsername?.trim();
-  const host = user ? `${user}@${target.ip}` : target.ip;
-  return `sftp://${host}:${target.port}`;
-}
-
 export interface DeviceConnectTargets {
   sshUrl: string | null;
-  sftpUrl: string | null;
   webUrl: string | null;
   /** Copyable OpenSSH commands, set instead of the URLs when
    * the device has a jump (bastion) device: an ssh:// URL
    * cannot express the jump route. */
   sshCommand: string | null;
-  sftpCommand: string | null;
+  /** The built-in terminal's destination line (2026-12-26):
+   * the device name alone for a direct connection, or the
+   * jump route as `hop (ip) → … → device (ip)`. Null when
+   * no SSH target could be built. */
+  sshDestinationLabel: string | null;
 }
 
 /** The portal-wide lists a device's connect targets resolve
@@ -259,7 +224,7 @@ function hopAddress(
 /**
  * The copyable OpenSSH command for a device behind jump
  * devices (2026-12-18): `ssh -J hop1,hop2 [-p port] dest`,
- * sftp with -P. The chain resolves from the portal device
+ * The chain resolves from the portal device
  * list in connection order (the first hop to connect to comes
  * first, like targets' jumpRoute). Each hop and the
  * destination use that device's maintenance user (omitted
@@ -268,21 +233,17 @@ function hopAddress(
  * jump device, the chain is broken or cyclic, a hop has no
  * address, or any part is not command-safe.
  */
-export function buildSshJumpCommand(
+/** The jump chain in connection order (the first hop to
+ * connect to comes first), or null when there is no jump
+ * device or the chain is broken / cyclic. */
+function jumpChainDevices(
   device: ConnectDevice,
-  iface: Pick<PortalInterface, "ip"> | undefined,
   context: DeviceConnectContext,
-  kind: "ssh" | "sftp",
-): string | null {
+): PortalDevice[] | null {
   if (device.jumpDeviceId === null || device.jumpDeviceId === undefined) {
     return null;
   }
-  if (!iface?.ip.trim()) {
-    return null;
-  }
-  const devices = context.devices ?? [];
-  const interfaces = context.interfaces ?? [];
-  const byKey = deviceLookup(devices);
+  const byKey = deviceLookup(context.devices ?? []);
   const chain: PortalDevice[] = [];
   const seen = new Set<string>([device.id]);
   let current = byKey.get(String(device.jumpDeviceId));
@@ -307,11 +268,24 @@ export function buildSshJumpCommand(
       return null;
     }
   }
-  if (chain.length === 0) {
+  return chain.length === 0 ? null : chain.reverse();
+}
+
+export function buildSshJumpCommand(
+  device: ConnectDevice,
+  iface: Pick<PortalInterface, "ip"> | undefined,
+  context: DeviceConnectContext,
+): string | null {
+  if (!iface?.ip.trim()) {
+    return null;
+  }
+  const interfaces = context.interfaces ?? [];
+  const chain = jumpChainDevices(device, context);
+  if (!chain) {
     return null;
   }
   const hops: string[] = [];
-  for (const hop of chain.reverse()) {
+  for (const hop of chain) {
     const ip = hopAddress(hop, interfaces);
     if (!ip) {
       return null;
@@ -328,23 +302,18 @@ export function buildSshJumpCommand(
   if (!destination || port === undefined) {
     return null;
   }
-  const portFlag =
-    port === null
-      ? ""
-      : kind === "ssh"
-        ? ` -p ${port}`
-        : ` -P ${port}`;
-  return `${kind} -J ${shellQuote(hops.join(","))}${portFlag} ${shellQuote(destination)}`;
+  const portFlag = port === null ? "" : ` -p ${port}`;
+  return `ssh -J ${shellQuote(hops.join(","))}${portFlag} ${shellQuote(destination)}`;
 }
 
 /**
  * The connect-menu targets for a device itself (the status
  * cards, the detail popup, the map cards, 2026-12-09), as
- * opposed to one of its service tiles: SSH/SFTP and the admin
+ * opposed to one of its service tiles: SSH and the admin
  * web UI, each gated by the device's own switches.
  *
- * SSH/SFTP: a device with a jump device gets copyable
- * `ssh -J` / `sftp -J` commands instead of URLs (a URL cannot
+ * SSH: a device with a jump device gets a copyable
+ * `ssh -J` command instead of a URL (a URL cannot
  * express the route, and the direct address is unreachable by
  * premise); when the command cannot be built safely the
  * entries are omitted rather than falling back to the direct
@@ -373,10 +342,10 @@ export function buildDeviceConnectUrls(
   device: Pick<
     PortalDevice,
     | "id"
+    | "name"
     | "ssh"
     | "sshPort"
     | "sshEnabled"
-    | "sftpEnabled"
     | "adminWebEnabled"
     | "adminWebScheme"
     | "adminWebPort"
@@ -401,12 +370,9 @@ export function buildDeviceConnectUrls(
   context: DeviceConnectContext = {},
 ): DeviceConnectTargets | null {
   let sshUrl: string | null = null;
-  let sftpUrl: string | null = null;
   let sshCommand: string | null = null;
-  let sftpCommand: string | null = null;
   const sshOffered = device.sshEnabled !== false;
-  const sftpOffered = device.sftpEnabled !== false;
-  // SSH/SFTP and the admin web UI always target the device's
+  // SSH and the admin web UI always target the device's
   // management IP (2026-12-18 user correction), not whichever
   // interface the card happens to show. The given interface
   // is only the fallback when no management interface is
@@ -420,24 +386,18 @@ export function buildDeviceConnectUrls(
   const connectIface = management ?? iface;
   if (device.jumpDeviceId !== null && device.jumpDeviceId !== undefined) {
     if (sshOffered) {
-      sshCommand = buildSshJumpCommand(device, connectIface, context, "ssh");
+      sshCommand = buildSshJumpCommand(device, connectIface, context);
     }
-    if (sftpOffered) {
-      sftpCommand = buildSshJumpCommand(device, connectIface, context, "sftp");
-    }
-  } else if (connectIface?.ip.trim() && (sshOffered || sftpOffered)) {
+  } else if (connectIface?.ip.trim() && sshOffered) {
     for (const service of sshServices) {
-      if (sshOffered && !sshUrl) {
+      if (!sshUrl) {
         sshUrl = buildServiceUrl(service, connectIface);
       }
-      if (sftpOffered && !sftpUrl) {
-        sftpUrl = buildSftpUrl(service, connectIface);
-      }
-      if ((!sshOffered || sshUrl) && (!sftpOffered || sftpUrl)) {
+      if (sshUrl) {
         break;
       }
     }
-    if ((sshOffered && !sshUrl) || (sftpOffered && !sftpUrl)) {
+    if (!sshUrl) {
       const synthesized = {
         scheme: "ssh" as const,
         port: device.ssh?.port || 22,
@@ -445,12 +405,7 @@ export function buildDeviceConnectUrls(
         serviceUrl: undefined,
         sshUsername: device.ssh?.user || undefined,
       };
-      if (sshOffered && !sshUrl) {
-        sshUrl = buildServiceUrl(synthesized, connectIface);
-      }
-      if (sftpOffered && !sftpUrl) {
-        sftpUrl = buildSftpUrl(synthesized, connectIface);
-      }
+      sshUrl = buildServiceUrl(synthesized, connectIface);
     }
   }
   let webUrl: string | null = null;
@@ -473,10 +428,35 @@ export function buildDeviceConnectUrls(
       webUrl = `${device.adminWebScheme}://${connectIface.ip.trim()}:${port}/`;
     }
   }
-  if (!sshUrl && !sftpUrl && !webUrl && !sshCommand && !sftpCommand) {
+  if (!sshUrl && !webUrl && !sshCommand) {
     return null;
   }
-  return { sshUrl, sftpUrl, webUrl, sshCommand, sftpCommand };
+  // The terminal's destination line: the route with names and
+  // IPs when jumped, the device name alone when direct. The
+  // hop addresses resolve the same way the -J command's do,
+  // so the line always matches the connection it opens.
+  let sshDestinationLabel: string | null = null;
+  if (sshCommand && connectIface?.ip.trim()) {
+    const chain = jumpChainDevices(device, context);
+    const hops = chain?.map((hop) => {
+      const ip = hopAddress(hop, context.interfaces ?? []);
+      return ip ? `${hop.name} (${ip})` : null;
+    });
+    if (hops && hops.every((hop) => hop !== null)) {
+      sshDestinationLabel = [
+        ...hops,
+        `${device.name} (${connectIface.ip.trim()})`,
+      ].join(" → ");
+    }
+  } else if (sshUrl) {
+    sshDestinationLabel = device.name;
+  }
+  return {
+    sshUrl,
+    webUrl,
+    sshCommand,
+    sshDestinationLabel,
+  };
 }
 
 export function buildMonitorUrl(

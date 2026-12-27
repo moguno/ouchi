@@ -1,5 +1,13 @@
 import "./styles/explore.css";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import "./styles/connect-menu.css";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 import type { DiscoveryView } from "./apiClient";
 import {
   exploreCounts,
@@ -11,6 +19,10 @@ import {
 import { ExploreRegisterDialog } from "./ExploreRegisterDialog";
 import { CheckIcon, HelpIcon, OpenInNewIcon } from "./icons";
 import { deviceName } from "./portalPresentation";
+import {
+  TerminalDialog,
+  lastTerminalUsername,
+} from "./terminal/TerminalDialog";
 import type { PortalDataV2 } from "./types";
 
 // 探索 view (2026-12-22, route redesigned 2026-12-23, card
@@ -22,8 +34,11 @@ import type { PortalDataV2 } from "./types";
 // blank unless self-identified upstream). No add buttons, no
 // reporter filter bar, no jump counts. No detail pane: the
 // card carries MAC/vendor, observing device name and reporter
-// freshness, and unregistered cards carry the register button
-// (promotion opens a popup). No selection state. No
+// freshness, and unregistered cards carry a top-right
+// hamburger menu （台帳に登録 / SSHで接続, 2026-12-27; the
+// header band, management-style tabs and type match the
+// other views, and the 未登録/登録済み chips are gone —
+// the state icon carries it). No selection state. No
 // explanatory text in the GUI.
 
 const TABS: Array<{ kind: ExploreKind; label: string }> = [
@@ -76,6 +91,39 @@ export function ExploreView({
 }: ExploreViewProps) {
   const [tab, setTab] = useState<ExploreKind>("interfaces");
   const [registerRow, setRegisterRow] = useState<ExploreRow | null>(null);
+  const [menuRow, setMenuRow] = useState<ExploreRow | null>(null);
+  const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
+  const [sshTarget, setSshTarget] = useState<{ host: string } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuRow) return;
+    const close = () => setMenuRow(null);
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && !menuRef.current?.contains(target)) close();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", close);
+    };
+  }, [menuRow]);
+
+  // SSH destination for an unregistered fragment: the observed
+  // IP, username asked inside the terminal (as IPAM's
+  // unregistered IPs). Networks have no host to connect to.
+  const sshDestination = (row: ExploreRow): { host: string } | null => {
+    if (row.kind === "interfaces") return { host: row.iface!.ip };
+    if (row.kind === "services") return { host: row.service!.ip };
+    return null;
+  };
 
   const rows = useMemo(() => exploreRows(data, discovery), [data, discovery]);
 
@@ -207,9 +255,6 @@ export function ExploreView({
     <main className="ouchi-explore-view">
       <header className="ouchi-explore-head">
         <h1>探索</h1>
-        {counts.total > 0 && (
-          <span className="ouchi-explore-total">未登録 {counts.total}件</span>
-        )}
       </header>
       <div className="ouchi-explore-main">
         <div className="ouchi-explore-tabs" role="tablist">
@@ -250,14 +295,44 @@ export function ExploreView({
                   <span className="ouchi-explore-card-key">
                     {rowTitle(row)}
                   </span>
-                  {row.registered ? (
-                    <span className="ouchi-explore-registered-label">
-                      登録済み
-                    </span>
-                  ) : (
-                    <span className="ouchi-explore-unregistered-chip">
-                      未登録
-                    </span>
+                  {!row.registered && (
+                    <button
+                      aria-expanded={menuRow?.id === row.id}
+                      aria-haspopup="menu"
+                      aria-label={`${rowTitle(row)}のメニュー`}
+                      className="ouchi-connect-trigger"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (menuRow?.id === row.id) {
+                          setMenuRow(null);
+                          return;
+                        }
+                        const rect =
+                          event.currentTarget.getBoundingClientRect();
+                        setMenuPosition({
+                          top: rect.bottom + 4,
+                          left: rect.right,
+                        });
+                        setMenuRow(row);
+                      }}
+                      type="button"
+                    >
+                      <svg
+                        aria-hidden="true"
+                        fill="none"
+                        height="14"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2.2"
+                        viewBox="0 0 24 24"
+                        width="14"
+                      >
+                        <path d="M4 7h16" />
+                        <path d="M4 12h16" />
+                        <path d="M4 17h16" />
+                      </svg>
+                    </button>
                   )}
                 </div>
                 <div className="ouchi-explore-card-name">
@@ -304,16 +379,6 @@ export function ExploreView({
                     </dd>
                   </div>
                 </dl>
-                {!row.registered && (
-                  <button
-                    className="ouchi-explore-register"
-                    disabled={disabled || projectId === null}
-                    onClick={() => setRegisterRow(row)}
-                    type="button"
-                  >
-                    台帳に登録
-                  </button>
-                )}
               </div>
             </li>
           ))}
@@ -322,6 +387,54 @@ export function ExploreView({
           )}
         </ul>
       </div>
+      {menuRow &&
+        createPortal(
+          <div
+            className="ouchi-connect-menu"
+            onClick={(event) => event.stopPropagation()}
+            ref={menuRef}
+            role="menu"
+            style={{
+              top: menuPosition.top,
+              left: menuPosition.left,
+              transform: "translateX(-100%)",
+            }}
+          >
+            <button
+              disabled={disabled || projectId === null}
+              onClick={() => {
+                setMenuRow(null);
+                setRegisterRow(menuRow);
+              }}
+              role="menuitem"
+              type="button"
+            >
+              台帳に登録
+            </button>
+            {sshDestination(menuRow) && (
+              <button
+                onClick={() => {
+                  setSshTarget(sshDestination(menuRow));
+                  setMenuRow(null);
+                }}
+                role="menuitem"
+                type="button"
+              >
+                SSHで接続
+              </button>
+            )}
+          </div>,
+          document.body,
+        )}
+      {sshTarget && (
+        <TerminalDialog
+          onClose={() => setSshTarget(null)}
+          target={{
+            ...sshTarget,
+            defaultUsername: lastTerminalUsername(),
+          }}
+        />
+      )}
       {registerRow && projectId !== null && (
         <ExploreRegisterDialog
           apiBaseUrl={apiBaseUrl}

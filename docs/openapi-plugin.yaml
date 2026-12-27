@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local プラグイン API（メールスロット）
-  version: 2.0.0-rc14
+  version: 2.0.0-rc15
   description: |
     ouchi.local のプラグインを作る人向けの定義。プラグイン側がサーバとなり、
     ouchi がイベントを HTTP POST で投函する受け口（メールスロット）を記述する。
@@ -43,8 +43,6 @@ info:
     - PUT /api/devices/{id}/spec（属性報告 spec。Machine/Hostname もここ）
     - PUT /api/services/{id}/status（サービスステータス報告）
     - POST /api/plugin-events（レポート／notify の投函。この冊が正）
-    - PUT /api/networks/{id}/active-ips（応答中 IP の観測報告。揮発、送信元 pluginId 必須）
-    - PUT /api/networks/{id}/active-macs（MAC アドレスの観測報告。揮発、送信元 pluginId 必須）
     - PUT /api/projects/{id}/discovery（探索結果のかけら報告。揮発、送信元 pluginId 必須）
     - PUT /api/projects/{id}/tips（デバイス単位のヒント報告。揮発、送信元 pluginId 必須。概要＋詳細ブロック、ボタンは宣言済みアクション参照か ouchi 内ジャンプ参照（link: kind device＋同一プロジェクトの deviceId）のみ）
     - PUT /api/plugin-properties/{entityType}/{entityId}（レジストリへの書き込み）
@@ -253,7 +251,7 @@ components:
           type: object
           description: ouchi 自身の情報。accepts は POST /api/plugin-events で受け付ける type の一覧（ポートは載せない。送り先は apiBaseUrl が知らせている）
           properties:
-            version: { type: string, example: "2.0.0-rc14" }
+            version: { type: string, example: "2.0.0-rc15" }
             accepts:
               type: array
               items: { type: string, enum: [report, notify] }

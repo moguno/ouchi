@@ -13,9 +13,9 @@ function fakeClient({ pluginId = 5, networks = [] } = {}) {
     async listNetworks() {
       return networks;
     },
-    async reportActiveMacs(networkId, entries) {
-      reports.push({ networkId, entries });
-      return { networkId, pluginId, count: entries.length };
+    async reportDiscovery(projectId, entries) {
+      reports.push({ projectId, entries });
+      return { projectId, pluginId, counts: { interfaces: entries.length } };
     },
   };
 }
@@ -33,7 +33,7 @@ function fakeExec({ stdout = "", error = null } = {}) {
 function makeObserver(overrides = {}) {
   return new LeaseObserver({
     client: fakeClient({
-      networks: [{ id: 2, name: "おうちLAN", cidr: "192.168.0.0/24" }],
+      networks: [{ id: 2, projectId: 10, name: "おうちLAN", cidr: "192.168.0.0/24" }],
     }),
     getSettings: () => ({ routerAddress: "192.168.0.1", networkId: 2 }),
     keypair: { keyPath: "/data/id_ed25519", publicKey: "ssh-ed25519 AAAA" },
@@ -71,10 +71,8 @@ test("観測して報告し、状態に時刻と件数を残す", async () => {
   assert.deepEqual(result, { reported: 1 });
   assert.deepEqual(observer.client.reports, [
     {
-      networkId: 2,
-      entries: [
-        { mac: "aa:bb:cc:dd:ee:01", ip: "192.168.0.101", hostname: "laptop" },
-      ],
+      projectId: 10,
+      entries: [{ mac: "aa:bb:cc:dd:ee:01", ip: "192.168.0.101" }],
     },
   ]);
   assert.equal(observer.state().lastReportAt, NOW_MS);

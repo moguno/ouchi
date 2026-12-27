@@ -521,7 +521,7 @@ export class PortalDatabase {
     const rows = this.database
       .prepare(
         `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
-                ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+                ssh_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
                 meter_enabled, description, announcement, icon_key, properties, plugin_properties, instruction_properties, sort_order,
                 management_interface_id, jump_device_id,
                 admin_forward_interface_id, admin_forward_port
@@ -563,11 +563,11 @@ export class PortalDatabase {
       .prepare(
         `INSERT INTO devices
           (project_id, hostname, petname, category, ssh_user, ssh_port,
-           ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+           ssh_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
            meter_enabled, description, announcement, icon_key, properties, instruction_properties, sort_order,
            management_interface_id, jump_device_id,
            admin_forward_interface_id, admin_forward_port)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
                               FROM devices WHERE project_id = ?)),
                  ?, ?, ?, ?)`,
@@ -580,7 +580,6 @@ export class PortalDatabase {
         nullableText(input.sshUser),
         input.sshPort ?? null,
         input.sshEnabled === false ? 0 : 1,
-        input.sftpEnabled === false ? 0 : 1,
         input.monitorEnabled === false ? 0 : 1,
         input.adminWebEnabled ? 1 : 0,
         input.adminWebScheme ?? null,
@@ -614,7 +613,7 @@ export class PortalDatabase {
         `UPDATE devices
          SET project_id = COALESCE(?, project_id),
              hostname = ?, petname = ?, category = ?, ssh_user = ?,
-             ssh_port = ?, ssh_enabled = ?, sftp_enabled = ?, monitor_enabled = ?, admin_web_enabled = ?,
+             ssh_port = ?, ssh_enabled = ?, monitor_enabled = ?, admin_web_enabled = ?,
              admin_web_scheme = ?, admin_web_port = ?,
              meter_enabled = ?, description = ?, announcement = ?, icon_key = ?,
              properties = COALESCE(?, properties),
@@ -634,7 +633,6 @@ export class PortalDatabase {
         nullableText(input.sshUser),
         input.sshPort ?? null,
         input.sshEnabled === false ? 0 : 1,
-        input.sftpEnabled === false ? 0 : 1,
         input.monitorEnabled === false ? 0 : 1,
         input.adminWebEnabled ? 1 : 0,
         input.adminWebScheme ?? null,

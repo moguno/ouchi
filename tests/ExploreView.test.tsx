@@ -178,18 +178,15 @@ function renderExplore(
   return onRegistered;
 }
 
-/** Open the register popup from the card's own register button
+/** Open the register popup from the card's hamburger menu
  * (no detail pane, no selection). */
 function openRegister(keyText: string) {
   const card = [...document.querySelectorAll(".ouchi-explore-card")].find(
     (item) =>
       item.querySelector(".ouchi-explore-card-key")?.textContent?.includes(keyText),
   )!;
-  fireEvent.click(
-    [...card.querySelectorAll("button")].find(
-      (button) => button.textContent === "台帳に登録",
-    )!,
-  );
+  fireEvent.click(card.querySelector(".ouchi-connect-trigger")!);
+  fireEvent.click(screen.getByRole("menuitem", { name: "台帳に登録" }));
 }
 
 describe("ExploreView", () => {
@@ -201,8 +198,8 @@ describe("ExploreView", () => {
     const onOpenInterface = vi.fn();
     renderExplore(vi.fn(async () => {}), { onOpenInterface });
     expect(screen.getByRole("heading", { name: "探索" })).toBeTruthy();
-    // networks 2 + interfaces 1 + services 3 = 6
-    expect(screen.getByText("未登録 6件")).toBeTruthy();
+    // No unregistered total in the header (2026-12-27).
+    expect(screen.queryByText(/未登録 \d+件/)).toBeNull();
     expect(screen.getByRole("tab", { name: /ネットワーク/ })).toBeTruthy();
     // Card layout; no header row, no reporter filter bar, no
     // add button, no jump counts.
@@ -222,17 +219,23 @@ describe("ExploreView", () => {
     // registered (D案).
     expect(document.querySelectorAll(".ouchi-explore-state-icon.is-unresolved").length).toBe(1);
     expect(document.querySelectorAll(".ouchi-explore-state-icon.is-resolved").length).toBe(1);
-    // Only the unregistered card has a register button.
-    expect(screen.getAllByRole("button", { name: "台帳に登録" }).length).toBe(1);
+    // No 未登録/登録済み chips; only the unregistered card
+    // has a hamburger, whose menu offers register + SSH.
+    expect(screen.queryByText("未登録")).toBeNull();
+    expect(screen.queryByText("登録済み")).toBeNull();
+    expect(document.querySelectorAll(".ouchi-connect-trigger").length).toBe(1);
+    fireEvent.click(document.querySelector(".ouchi-connect-trigger")!);
+    expect(screen.getByRole("menuitem", { name: "台帳に登録" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "SSHで接続" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
 
     // Interface tab first. The registered card's name links to
     // the management screen.
-    expect(screen.getByText("登録済み")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /omv2 eth0/ }));
     expect(onOpenInterface).toHaveBeenCalledWith("100");
-    const registeredCard = screen
-      .getByText("登録済み")
-      .closest(".ouchi-explore-card");
+    const registeredCard = [...document.querySelectorAll(".ouchi-explore-card")].find(
+      (item) => item.querySelector(".ouchi-explore-card-key")?.textContent?.includes("192.168.0.222"),
+    );
     expect(registeredCard?.className).toContain("is-registered");
 
     fireEvent.click(screen.getByRole("tab", { name: /ネットワーク/ }));
@@ -471,16 +474,12 @@ describe("ExploreView", () => {
     expect(screen.queryByText("新規デバイスを作成")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
 
-    // Registered sandbox service card has no register button;
-    // the three unregistered service cards do.
+    // Registered sandbox service card has no hamburger; the
+    // three unregistered service cards do.
     const cards = document.querySelectorAll(".ouchi-explore-card");
     const registered = cards[cards.length - 1];
-    expect(registered.textContent).toContain("登録済み");
-    expect(
-      [...registered.querySelectorAll("button")].some(
-        (button) => button.textContent === "台帳に登録",
-      ),
-    ).toBe(false);
-    expect(screen.getAllByRole("button", { name: "台帳に登録" }).length).toBe(3);
+    expect(registered.className).toContain("is-registered");
+    expect(registered.querySelector(".ouchi-connect-trigger")).toBeNull();
+    expect(document.querySelectorAll(".ouchi-connect-trigger").length).toBe(3);
   });
 });

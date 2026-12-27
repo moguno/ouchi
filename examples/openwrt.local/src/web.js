@@ -107,7 +107,7 @@ export function buildPage(state) {
 <div class="sheet">
   <div class="brand">openwrt<span class="dot">.local</span></div>
   <p>OpenWrt ルーターの DHCP リース表（/tmp/dhcp.leases）を SSH で読み、<br>
-  アクティブMACアドレスとして ouchi.local へ報告するプラグインです。</p>
+  探索かけらとして ouchi.local へ報告するプラグインです。</p>
 
   <h2>いまの状態</h2>
   <table class="state">

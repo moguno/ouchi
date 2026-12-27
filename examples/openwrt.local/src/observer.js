@@ -1,7 +1,7 @@
 // リース観測の本体。60秒周期（tick 駆動、slot.js）で:
 // 1. ルーターへ SSH し /tmp/dhcp.leases を読む
 // 2. 期限切れ等を除いて entries にする（leases.js）
-// 3. 設定で選んだネットワークへ active-macs として報告する
+// 3. 設定で選んだネットワークのプロジェクトへ探索かけらとして報告する
 //
 // 資格情報は専用鍵のみ（keys.js）。SSH はシステム ssh の
 // 子プロセスで、鍵認証だけを許しパスワード認証へは落ちない。
@@ -122,7 +122,12 @@ export class LeaseObserver {
         nowSeconds: Math.floor(this.now() / 1000),
         cidr: network.cidr ?? null,
       });
-      await this.client.reportActiveMacs(settings.networkId, entries);
+      if (!Number.isInteger(network.projectId)) {
+        throw new Error(
+          `対象ネットワーク（id: ${settings.networkId}）のプロジェクトが分かりません`,
+        );
+      }
+      await this.client.reportDiscovery(network.projectId, entries);
       this.lastReportAt = this.now();
       this.lastCount = entries.length;
       this.lastError = null;

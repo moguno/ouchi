@@ -69,7 +69,7 @@ import { parseUpdatesSection } from "./updates.js";
 const PROCESS_STAT_LOOP =
   "for d in /proc/[0-9]*; do s=$(cat \"$d/stat\" 2>/dev/null); [ -n \"$s\" ] && printf 'S|%s\\n' \"$s\"; done";
 // パッケージアップデートチェック（src/updates.js）。対象は
-// Debian 系・RHEL 系・Arch 系のみで、/etc/os-release の
+// Debian 系・RHEL 系・Arch 系・OpenWrt のみで、/etc/os-release の
 // ID / ID_LIKE で振り分ける。更新系コマンド（apt update 等）は
 // 走らせずキャッシュだけを見る。コマンドの生出力と終了コード、
 // 再起動要否の材料、キャッシュ更新日時を運び、解釈は Node 側。
@@ -77,11 +77,16 @@ const PROCESS_STAT_LOOP =
 const UPDATES_COMMAND = [
   "echo __UPDATES__",
   ". /etc/os-release 2>/dev/null",
-  "case \" ${ID:-} ${ID_LIKE:-} \" in *\" debian \"*|*\" ubuntu \"*) fam=debian;; *\" rhel \"*|*\" fedora \"*|*\" centos \"*) fam=rhel;; *\" arch \"*) fam=arch;; *) fam=other;; esac",
+  "case \" ${ID:-} ${ID_LIKE:-} \" in *\" debian \"*|*\" ubuntu \"*) fam=debian;; *\" rhel \"*|*\" fedora \"*|*\" centos \"*) fam=rhel;; *\" arch \"*) fam=arch;; *\" openwrt \"*) fam=openwrt;; *) fam=other;; esac",
   "echo \"family=$fam\"",
   "if [ \"$fam\" = debian ]; then echo __UPD_LIST__; apt list --upgradable 2>/dev/null; echo \"list-exit=$?\"; echo __UPD_META__; if [ -e /var/run/reboot-required ]; then echo reboot-file=yes; else echo reboot-file=no; fi; echo \"cache=$(stat -c %Y /var/lib/apt/lists 2>/dev/null)\"",
   "elif [ \"$fam\" = rhel ]; then echo __UPD_LIST__; dnf check-update --cacheonly -q 2>/dev/null; echo \"list-exit=$?\"; echo __UPD_SECURITY__; dnf check-update --cacheonly --security -q 2>/dev/null; echo \"security-exit=$?\"; echo __UPD_META__; if command -v needs-restarting >/dev/null 2>&1; then needs-restarting -r >/dev/null 2>&1; echo \"needs-restarting-exit=$?\"; fi; echo \"running-kernel=$(uname -r)\"; echo \"installed-kernels=$(rpm -q kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH} ' 2>/dev/null)\"; echo \"cache=$(stat -c %Y /var/cache/dnf 2>/dev/null)\"",
-  "elif [ \"$fam\" = arch ]; then echo __UPD_LIST__; if command -v checkupdates >/dev/null 2>&1; then checkupdates 2>/dev/null; e=$?; [ \"$e\" = 2 ] && e=0; echo \"list-exit=$e\"; else pacman -Qu 2>/dev/null; echo \"list-exit=$?\"; fi; echo __UPD_META__; echo \"running-kernel=$(uname -r)\"; echo \"installed-kernels=$(ls /usr/lib/modules 2>/dev/null | tr '\\n' ' ')\"; echo \"cache=$(stat -c %Y /var/lib/pacman/sync 2>/dev/null)\"; fi",
+  "elif [ \"$fam\" = arch ]; then echo __UPD_LIST__; if command -v checkupdates >/dev/null 2>&1; then checkupdates 2>/dev/null; e=$?; [ \"$e\" = 2 ] && e=0; echo \"list-exit=$e\"; else pacman -Qu 2>/dev/null; echo \"list-exit=$?\"; fi; echo __UPD_META__; echo \"running-kernel=$(uname -r)\"; echo \"installed-kernels=$(ls /usr/lib/modules 2>/dev/null | tr '\\n' ' ')\"; echo \"cache=$(stat -c %Y /var/lib/pacman/sync 2>/dev/null)\"",
+  // OpenWrt は版により apk（新）/ opkg（旧）。stat が無い環境
+  // なのでキャッシュ日時は date -r で取り、索引ファイルの
+  // 最新のものを運ぶ（キャッシュが無ければ空で、Node 側が
+  // 項目ごと省略する）。
+  "elif [ \"$fam\" = openwrt ]; then echo __UPD_LIST__; if command -v apk >/dev/null 2>&1; then apk list --upgradable 2>/dev/null; echo \"list-exit=$?\"; echo __UPD_META__; echo \"cache=$(for f in /var/cache/apk/APKINDEX.*.tar.gz; do [ -e \"$f\" ] && date -r \"$f\" +%s; done | sort -n | tail -1)\"; elif command -v opkg >/dev/null 2>&1; then opkg list-upgradable 2>/dev/null; echo \"list-exit=$?\"; echo __UPD_META__; echo \"cache=$(for f in /var/opkg-lists/*; do [ -e \"$f\" ] && date -r \"$f\" +%s; done | sort -n | tail -1)\"; else echo list-exit=127; echo __UPD_META__; fi; fi",
   "true",
 ].join("; ");
 const REMOTE_SEGMENTS = [
@@ -880,7 +885,7 @@ export function buildSshReport(text, osIcons, enabled = null) {
   const nics = parseNetworkInterfaces(sections.nic);
   const tcpPorts = parseListeningPorts(sections.tcpports, "tcp");
   const udpPorts = parseListeningPorts(sections.udpports, "udp");
-  // パッケージ更新は対象ディストリ（Debian 系・RHEL 系・Arch 系）
+  // パッケージ更新は対象ディストリ（Debian 系・RHEL 系・Arch 系・OpenWrt）
   // だけ。非対応・取得失敗は null で項目ごと省かれる。
   const updates = parseUpdatesSection(sections.updates);
   // プロセス Top3 は SSH 経路のみ。全体 jiffies の差分は /proc/stat

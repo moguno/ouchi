@@ -1106,6 +1106,7 @@ describe("status API", () => {
     });
     await putJson(`/api/devices/${device.id}`, {
       ...device,
+      sshUser: "pi",
       managementInterfaceId: iface.id,
     });
 
@@ -1196,7 +1197,7 @@ describe("status API", () => {
     const device = portal.devices[0];
     // Defaults: SSH offered, no admin web UI.
     expect(device.sshEnabled).toBe(true);
-    expect(device.sftpEnabled).toBe(true);
+    expect(device).not.toHaveProperty("sftpEnabled");
     expect(device.monitorEnabled).toBe(true);
     expect(device.adminWebEnabled).toBe(false);
     expect(device.adminWebScheme).toBeNull();
@@ -1221,7 +1222,7 @@ describe("status API", () => {
       adminWebPort: 8443,
     });
     expect(updated.sshEnabled).toBe(false);
-    expect(updated.sftpEnabled).toBe(false);
+    expect(updated).not.toHaveProperty("sftpEnabled");
     expect(updated.monitorEnabled).toBe(false);
     expect(updated.adminWebEnabled).toBe(true);
     expect(updated.adminWebScheme).toBe("https");
@@ -1239,15 +1240,19 @@ describe("status API", () => {
     // differ from the defaults) and survive the round trip.
     const yaml = await (await app.request("/api/export?project=1")).text();
     expect(yaml).toContain("sshEnabled: false");
-    expect(yaml).toContain("sftpEnabled: false");
+    expect(yaml).not.toContain("sftpEnabled");
     expect(yaml).toContain("monitorEnabled: false");
     expect(yaml).toContain("adminWebEnabled: true");
     expect(yaml).toContain('adminWebScheme: "https"');
     expect(yaml).toContain("adminWebPort: 8443");
+    // Legacy ledger sftpEnabled is accepted and ignored.
     const imported = await app.request("/api/import", {
       method: "POST",
       headers: { "Content-Type": "text/yaml" },
-      body: yaml,
+      body: yaml.replace(
+        "sshEnabled: false",
+        "sshEnabled: false\n    sftpEnabled: false",
+      ),
     });
     expect(imported.status).toBe(200);
     const after = (await (await app.request("/api/portal")).json()) as {
@@ -1257,7 +1262,7 @@ describe("status API", () => {
       (item) => item.hostname === device.hostname,
     )!;
     expect(roundTripped.sshEnabled).toBe(false);
-    expect(roundTripped.sftpEnabled).toBe(false);
+    expect(roundTripped).not.toHaveProperty("sftpEnabled");
     expect(roundTripped.monitorEnabled).toBe(false);
     expect(roundTripped.adminWebEnabled).toBe(true);
     expect(roundTripped.adminWebScheme).toBe("https");
@@ -1281,7 +1286,7 @@ describe("status API", () => {
       (item) => item.hostname === device.hostname,
     )!;
     expect(legacyDevice.sshEnabled).toBe(true);
-    expect(legacyDevice.sftpEnabled).toBe(true);
+    expect(legacyDevice).not.toHaveProperty("sftpEnabled");
     expect(legacyDevice.monitorEnabled).toBe(true);
     expect(legacyDevice.adminWebEnabled).toBe(false);
   });
@@ -1301,6 +1306,7 @@ describe("status API", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...device,
+        sshUser: "pi",
         managementInterfaceId: iface.id,
         monitorEnabled: false,
       }),
@@ -1359,6 +1365,7 @@ describe("status API", () => {
     // expected as well — both channels then take part.
     await putJson(`/api/devices/${device.id}`, {
       ...device,
+      sshUser: "pi",
       managementInterfaceId: iface.id,
     });
 

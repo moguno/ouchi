@@ -9,7 +9,6 @@ import {
   buildMonitorUrl,
   buildRdpFile,
   buildServiceUrl,
-  buildSftpUrl,
   buildSshJumpCommand,
 } from "../src/portal/urls";
 import type {
@@ -350,6 +349,32 @@ describe("shared REST validation", () => {
       path: "petname",
       message: "名前が不正です",
     });
+  });
+
+  it("requires an SSH username when SSH is explicitly on", () => {
+    const device = {
+      hostname: "ssh-test",
+      category: "physical",
+      meterEnabled: false,
+    };
+    const issue = {
+      path: "sshUser",
+      message: "SSH接続がオンのときはSSHユーザー名が必須です",
+    };
+    expect(
+      validateDevicePayload({ ...device, sshEnabled: true, sshUser: null }),
+    ).toContainEqual(issue);
+    expect(
+      validateDevicePayload({ ...device, sshEnabled: true, sshUser: "  " }),
+    ).toContainEqual(issue);
+    expect(
+      validateDevicePayload({ ...device, sshEnabled: true, sshUser: "pi" }),
+    ).toEqual([]);
+    expect(
+      validateDevicePayload({ ...device, sshEnabled: false, sshUser: null }),
+    ).toEqual([]);
+    // Absent sshEnabled (ledger YAML) keeps importing unchanged.
+    expect(validateDevicePayload({ ...device, sshUser: null })).toEqual([]);
   });
 
   it("validates and normalizes shared entity properties", () => {
@@ -724,42 +749,6 @@ describe("URL assembly", () => {
     expect(buildMonitorUrl(ssh, { ip: "192.168.0.19" })).toBeNull();
   });
 
-  it("builds sftp URLs on the same connection as ssh", () => {
-    const ssh = {
-      scheme: "ssh" as const,
-      port: 22,
-      topPath: "/",
-      monitorPath: "/",
-      sshUsername: "root",
-    };
-    expect(buildSftpUrl(ssh, { ip: "192.168.0.19" })).toBe(
-      "sftp://root@192.168.0.19:22",
-    );
-    expect(
-      buildSftpUrl({ ...ssh, sshUsername: undefined }, { ip: "192.168.0.19" }),
-    ).toBe("sftp://192.168.0.19:22");
-    // An explicit ssh:// URL keeps its authority with the scheme swapped.
-    expect(
-      buildSftpUrl(
-        { ...ssh, serviceUrl: "ssh://admin@example.net:2222" },
-        { ip: "" },
-      ),
-    ).toBe("sftp://admin@example.net:2222");
-    // Other schemes and non-ssh explicit URLs have no SFTP form.
-    expect(
-      buildSftpUrl(
-        { ...ssh, scheme: "https" as const },
-        { ip: "192.168.0.19" },
-      ),
-    ).toBeNull();
-    expect(
-      buildSftpUrl(
-        { ...ssh, serviceUrl: "https://example.net/" },
-        { ip: "192.168.0.19" },
-      ),
-    ).toBeNull();
-    expect(buildSftpUrl(ssh, { ip: "" })).toBeNull();
-  });
 
 
   it("builds ssh -J commands through the jump chain", () => {
@@ -816,28 +805,20 @@ describe("URL assembly", () => {
     ];
     const context = { devices, interfaces };
     expect(
-      buildSshJumpCommand(inner, { ip: "10.0.0.3" }, context, "ssh"),
+      buildSshJumpCommand(inner, { ip: "10.0.0.3" }, context),
     ).toBe("ssh -J 192.168.0.1,admin@10.0.0.2:2222 moguno@10.0.0.3");
-    expect(
-      buildSshJumpCommand(inner, { ip: "10.0.0.3" }, context, "sftp"),
-    ).toBe("sftp -J 192.168.0.1,admin@10.0.0.2:2222 moguno@10.0.0.3");
 
-    // A configured destination port prints with -p / -P.
+    // A configured destination port prints with -p.
     const innerPort = { ...inner, sshPort: 2200 };
     expect(
-      buildSshJumpCommand(innerPort, { ip: "10.0.0.3" }, context, "ssh"),
+      buildSshJumpCommand(innerPort, { ip: "10.0.0.3" }, context),
     ).toBe(
       "ssh -J 192.168.0.1,admin@10.0.0.2:2222 -p 2200 moguno@10.0.0.3",
-    );
-    expect(
-      buildSshJumpCommand(innerPort, { ip: "10.0.0.3" }, context, "sftp"),
-    ).toBe(
-      "sftp -J 192.168.0.1,admin@10.0.0.2:2222 -P 2200 moguno@10.0.0.3",
     );
 
     // No jump device, no command.
     expect(
-      buildSshJumpCommand(outer, { ip: "192.168.0.1" }, context, "ssh"),
+      buildSshJumpCommand(outer, { ip: "192.168.0.1" }, context),
     ).toBeNull();
 
     // A backslash username (DOMAIN\user) is single-quoted.
@@ -852,7 +833,6 @@ describe("URL assembly", () => {
         inner,
         { ip: "10.0.0.3" },
         { devices: [domainBastion, inner], interfaces },
-        "ssh",
       ),
     ).toBe("ssh -J 'DOMAIN\\admin@10.0.0.2' moguno@10.0.0.3");
 
@@ -870,7 +850,6 @@ describe("URL assembly", () => {
           inner,
           { ip: "10.0.0.3" },
           { devices: [outer, bad, inner], interfaces },
-          "ssh",
         ),
       ).toBeNull();
     }
@@ -884,7 +863,6 @@ describe("URL assembly", () => {
             item.id === "22" ? { ...item, ip: "host;id" } : item,
           ),
         },
-        "ssh",
       ),
     ).toBeNull();
     expect(
@@ -892,7 +870,6 @@ describe("URL assembly", () => {
         { ...inner, jumpDeviceId: 999 },
         { ip: "10.0.0.3" },
         context,
-        "ssh",
       ),
     ).toBeNull();
     expect(
@@ -907,7 +884,6 @@ describe("URL assembly", () => {
           ],
           interfaces,
         },
-        "ssh",
       ),
     ).toBeNull();
     // A hop with no addressed interface breaks the route.
@@ -919,7 +895,6 @@ describe("URL assembly", () => {
           devices,
           interfaces: interfaces.filter((item) => item.deviceId !== "1"),
         },
-        "ssh",
       ),
     ).toBeNull();
   });
@@ -963,12 +938,8 @@ describe("URL assembly", () => {
       interfaces,
     });
     expect(targets?.sshUrl).toBeNull();
-    expect(targets?.sftpUrl).toBeNull();
     expect(targets?.sshCommand).toBe(
       "ssh -J admin@192.168.0.2 moguno@10.0.0.3",
-    );
-    expect(targets?.sftpCommand).toBe(
-      "sftp -J admin@192.168.0.2 moguno@10.0.0.3",
     );
     // The forward IP + forward port win over the device-side
     // adminWebPort.
@@ -1001,7 +972,7 @@ describe("URL assembly", () => {
     expect(direct?.webUrl).toBe("https://10.0.0.3:8443/");
   });
 
-  it("targets the management IP for SSH/SFTP and the admin web UI, not the card interface", () => {
+  it("targets the management IP for SSH and the admin web UI, not the card interface", () => {
     const device: PortalDevice = {
       id: "3",
       name: "inner",
@@ -1047,8 +1018,10 @@ describe("URL assembly", () => {
     expect(jumped?.sshCommand).toBe(
       "ssh -J admin@192.168.0.2 moguno@10.9.0.3",
     );
-    expect(jumped?.sftpCommand).toBe(
-      "sftp -J admin@192.168.0.2 moguno@10.9.0.3",
+    // The terminal destination line carries the same route
+    // with names and management IPs.
+    expect(jumped?.sshDestinationLabel).toBe(
+      "bastion (192.168.0.2) → inner (10.9.0.3)",
     );
     // Direct URLs likewise.
     const direct = buildDeviceConnectUrls(
@@ -1058,7 +1031,8 @@ describe("URL assembly", () => {
       { devices: [bastion, device], interfaces },
     );
     expect(direct?.sshUrl).toBe("ssh://moguno@10.9.0.3:22");
-    expect(direct?.sftpUrl).toBe("sftp://moguno@10.9.0.3:22");
+    // Direct: the destination line is the device name alone.
+    expect(direct?.sshDestinationLabel).toBe("inner");
     // The admin web URL likewise targets the management IP.
     expect(direct?.webUrl).toBe("https://10.9.0.3:8443/");
     // A configured admin forward source still wins over the

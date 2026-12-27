@@ -230,7 +230,6 @@ const apiData: PortalApiData = {
     sshUser: device.ssh?.user ?? null,
     sshPort: device.ssh?.port ?? null,
     sshEnabled: device.sshEnabled ?? true,
-    sftpEnabled: device.sftpEnabled ?? true,
     monitorEnabled: device.monitorEnabled ?? true,
     adminWebEnabled: device.adminWebEnabled ?? false,
     adminWebScheme: device.adminWebScheme ?? null,
@@ -479,6 +478,7 @@ it("opens management from a relative YAML demo source", async () => {
       "関係",
       "関係名",
       "プラグイン",
+      "鍵",
       "共通設定",
       "ユーティリティ",
     ]);
@@ -1981,6 +1981,7 @@ it("switches to a full-screen seven-tab management view and preserves portal sta
       "関係",
       "関係名",
       "プラグイン",
+      "鍵",
       "共通設定",
       "ユーティリティ",
     ]);
@@ -2670,13 +2671,10 @@ it("has no per-interface monitor switch in the property grid", async () => {
       within(dialog).getByLabelText("管理画面のポート"),
       "8443",
     );
-    // SSH and SFTP are separate switches now, and the monitoring
-    // switch sits above the connect-menu group.
-    const sftpCheckbox = within(dialog).getByLabelText(
-      "SFTPを接続メニューに出す",
-    );
-    expect(sftpCheckbox).toBeChecked();
-    await user.click(sftpCheckbox);
+    // SFTP was removed (2026-12-27); no switch remains.
+    expect(
+      within(dialog).queryByLabelText("SFTPを接続メニューに出す"),
+    ).toBeNull();
     const monitorCheckbox = within(dialog).getByLabelText("監視を有効にする");
     expect(monitorCheckbox).toBeChecked();
     await user.click(monitorCheckbox);
@@ -2689,7 +2687,6 @@ it("has no per-interface monitor switch in the property grid", async () => {
           adminWebScheme: "https",
           adminWebPort: 8443,
           sshEnabled: true,
-          sftpEnabled: false,
           monitorEnabled: false,
         }),
       }),

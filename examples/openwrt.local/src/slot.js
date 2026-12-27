@@ -22,7 +22,7 @@ export function buildJoinEvent(settingsPort) {
     name: "openwrt",
     displayName: "openwrt.local",
     description:
-      "OpenWrt ルーターの DHCP リース表を SSH で読み、アクティブMACアドレスとして報告するプラグイン",
+      "OpenWrt ルーターの DHCP リース表を SSH で読み、探索かけらとして報告するプラグイン",
     settings: { port: settingsPort, path: "/" },
   };
 }

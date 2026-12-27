@@ -50,7 +50,6 @@ export type DeviceRow = {
   ssh_user: string | null;
   ssh_port: number | null;
   ssh_enabled: number;
-  sftp_enabled: number;
   monitor_enabled: number;
   admin_web_enabled: number;
   admin_web_scheme: string | null;
@@ -278,7 +277,6 @@ export function toApiDevice(
     sshUser: row.ssh_user,
     sshPort: row.ssh_port === null ? null : asNumber(row.ssh_port),
     sshEnabled: Boolean(row.ssh_enabled),
-    sftpEnabled: Boolean(row.sftp_enabled),
     monitorEnabled: Boolean(row.monitor_enabled),
     adminWebEnabled: Boolean(row.admin_web_enabled),
     adminWebScheme:

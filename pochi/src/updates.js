@@ -1,5 +1,5 @@
 // パッケージアップデートチェック（2026-12-14 ユーザー決定）。
-// 対象は Debian 系・RHEL 系（Fedora 含む）・Arch 系のみで、
+// 対象は Debian 系・RHEL 系（Fedora 含む）・Arch 系・OpenWrt のみで、
 // 判定は対象ホストの /etc/os-release の ID / ID_LIKE（リモート
 // コマンド側、src/ssh.js）。他ディストリでは項目自体を出さない。
 // pochi から apt update / dnf makecache 等の更新系コマンドは
@@ -19,7 +19,7 @@
 // 件数自体が古い情報になるため鮮度も同じ項目で見せる。
 //
 // リモート出力（__UPDATES__ セクション）の形式:
-//   family=debian|rhel|arch|other
+//   family=debian|rhel|arch|openwrt|other
 //   __UPD_LIST__
 //   <各コマンドの生出力>
 //   list-exit=<終了コード>（Arch は checkupdates の 2=更新なしを
@@ -34,7 +34,7 @@
 //   installed-kernels=<空白区切りの版数列>（RHEL / Arch）
 //   cache=<キャッシュの更新日時 epoch 秒>
 
-const FAMILIES = new Set(["debian", "rhel", "arch"]);
+const FAMILIES = new Set(["debian", "rhel", "arch", "openwrt"]);
 
 /**
  * apt list --upgradable の出力から件数とセキュリティ件数を数える。
@@ -82,6 +82,27 @@ export function parsePacmanUpdates(text) {
   let count = 0;
   for (const line of (text ?? "").split("\n")) {
     if (/^[A-Za-z0-9@._+-]+(\s+\S+\s+->\s+\S+)?$/.test(line.trim())) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * OpenWrt の更新一覧から件数を数える。新しめの版（apk）は
+ * 「パッケージ-版数 アーキテクチャ {由来} (ライセンス)
+ * [upgradable from: 旧パッケージ-版数]」、旧来の版（opkg）は
+ * 「パッケージ - 旧版数 - 新版数」の形式で、どちらの行も数える
+ * （両形式に同時に合う行は無い）。セキュリティ区別は無い。
+ */
+export function parseOpenWrtUpgradable(text) {
+  let count = 0;
+  for (const line of (text ?? "").split("\n")) {
+    const trimmed = line.trim();
+    if (
+      /^\S+\s+\S+\s+.*\[upgradable from: \S+\]$/.test(trimmed) ||
+      /^\S+ - \S+ - \S+$/.test(trimmed)
+    ) {
       count += 1;
     }
   }
@@ -172,13 +193,18 @@ export function parseUpdatesSection(text) {
     if (exits["security-exit"] === 0 || exits["security-exit"] === 100) {
       security = parseDnfCheckUpdate(subsections.security);
     }
+  } else if (family === "openwrt") {
+    if (exits["list-exit"] !== 0) return null;
+    count = parseOpenWrtUpgradable(subsections.list);
   } else {
     if (exits["list-exit"] !== 0) return null;
     count = parsePacmanUpdates(subsections.list);
   }
 
   let rebootRequired = null;
-  if (family === "debian") {
+  if (family === "openwrt") {
+    // 再起動要否の材料は無い（判定不能として行を出さない）。
+  } else if (family === "debian") {
     if (meta["reboot-file"] === "yes") rebootRequired = true;
     else if (meta["reboot-file"] === "no") rebootRequired = false;
   } else {
@@ -196,6 +222,10 @@ export function parseUpdatesSection(text) {
 
   const cacheValue = /^\d+$/.test(meta.cache ?? "") ? Number(meta.cache) : null;
   const cacheEpoch = cacheValue > 0 ? cacheValue : null;
+  // OpenWrt のキャッシュ（apk の APKINDEX / opkg のリスト）は
+  // tmpfs 上で再起動で消える。キャッシュが無い状態の「0件」は
+  // 更新なしと偽るので、項目ごと省略する。
+  if (family === "openwrt" && cacheEpoch === null) return null;
   return { family, count, security, rebootRequired, cacheEpoch };
 }
 
@@ -229,7 +259,7 @@ export function packageUpdatesItems(info, nowMs = Date.now()) {
   if (info.security > 0) {
     updates.alarm = {
       level: "warning",
-      message: `${info.security} security update${info.security === 1 ? "" : "s"}`,
+      message: `セキュリティ更新 ${info.security}件`,
     };
   }
   items.Updates = updates;

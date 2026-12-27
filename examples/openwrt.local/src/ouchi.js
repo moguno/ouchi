@@ -1,9 +1,10 @@
 // ouchi API の最小クライアント。このプラグインが使うのは
 // GET /api/networks（対象ネットワークの選択肢と CIDR）と
-// PUT /api/networks/:id/active-macs（リース観測の報告）だけ。
+// PUT /api/projects/:id/discovery（リース観測の探索かけら
+// 報告）だけ。
 //
 // pluginId は登録済みプラグインの数値 ID で、connect / tick
-// イベントで ouchi から知らされる（active-macs 契約は必須。
+// イベントで ouchi から知らされる（探索かけら契約は必須。
 // 匿名スロットは無い）。未判明の間は報告しない。
 
 import { buildReportBody } from "./leases.js";
@@ -51,12 +52,13 @@ export class OuchiClient {
     return this.request("/api/networks");
   }
 
-  /** リース観測を報告する。戻り値は ouchi のスロット確認応答。 */
-  reportActiveMacs(networkId, entries) {
+  /** リース観測を探索かけらとして報告する。戻り値は ouchi の
+   * スロット確認応答。 */
+  reportDiscovery(projectId, entries) {
     if (!this.pluginId) {
       throw new Error("プラグイン ID が未判明のため報告できません");
     }
-    return this.request(`/api/networks/${networkId}/active-macs`, {
+    return this.request(`/api/projects/${projectId}/discovery`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(buildReportBody(this.pluginId, entries)),

@@ -64,6 +64,7 @@ describe("announcement （アナウンス）", () => {
     expect(created.announcement).toBe("明日22時に止めます");
 
     const { id, interfaces, announcement, ...rest } = created;
+    rest.sshUser = "pi";
     // Omitted on update: kept.
     const kept = await json<any>(await put(`/api/devices/${id}`, rest));
     expect(kept.announcement).toBe("明日22時に止めます");
@@ -179,6 +180,7 @@ describe("announcement （アナウンス）", () => {
     expect(created.announcement).toBe("明日22時に止めます\n再開は明朝");
 
     const { id, interfaces, announcement, ...rest } = created;
+    rest.sshUser = "pi";
     // Five lines of 100 characters each are fine (the old
     // whole-string 100-character cap no longer applies).
     const five = Array.from({ length: 5 }, () => "あ".repeat(100)).join("\n");

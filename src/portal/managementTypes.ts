@@ -5,6 +5,7 @@ export type ManageTab =
   | "relationNames"
   | "settings"
   | "plugins"
+  | "keys"
   | "utility";
 
 export type EntityKind = "network" | "device" | "service";

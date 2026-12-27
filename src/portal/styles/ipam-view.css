@@ -147,8 +147,7 @@
 .ouchi-ipam-cell {
   position: relative;
   min-width: 0;
-  min-height: 0;
-  aspect-ratio: 2.6;
+  min-height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -161,11 +160,10 @@
   border: 1px solid transparent;
 }
 
-/* The hovered cell must clear the "?" badge (z-index 3) on
-   neighbouring cells: the badge competes with this cell, not
-   with the popup inside it, so raising the popup alone would
-   not bring it to the front. Still far below dialogs (1100). */
-.ouchi-ipam-cell:hover {
+/* The hovered cell (and its popup / context menu) must clear
+   neighbouring cells. Still far below dialogs (1100). */
+.ouchi-ipam-cell:hover,
+.ouchi-ipam-cell:has(.ouchi-ipam-cell-menu) {
   z-index: 10;
 }
 
@@ -423,12 +421,13 @@
   margin: 0;
 }
 
-/* Volatile active IPs (2026-12-17): freshness line, a blue
-   frame on every responding address, and a "?" badge on
-   unassigned responders outside the DHCP ranges. Info blue,
-   no motion — this is a standing state, not an alarm; stale
-   lists raise neither frame nor badge and the freshness
-   line dims. */
+/* Responding unregistered addresses (2026-12-27 redesign):
+   derived from pochi's interface discovery fragments only.
+   Registered cells show nothing; an unregistered responder
+   carries a blue dashed frame inset 3px inside the cell (no
+   "?" badge, no outer shadow eating the grid gap). The
+   freshness line dims when pochi's report is stale, and a
+   stale report marks nothing. */
 .ouchi-ipam-active-freshness {
   margin: 0 0 10px;
   color: #1a5fb4;
@@ -442,56 +441,92 @@
   font-weight: 400;
 }
 
-/* Unassigned responder outside the DHCP ranges: white cell
-   with a blue "?" badge on the top-right corner. */
-.ouchi-ipam-cell.is-unknown {
+.ouchi-ipam-cell.is-free.is-responding {
   color: #33304d;
   background: #fff;
 }
 
-.ouchi-ipam-unknown-badge {
+.ouchi-ipam-cell.is-responding::after {
+  content: "";
   position: absolute;
-  top: -6px;
-  right: -6px;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
-  background: #1a5fb4;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 800;
-  line-height: 1;
+  inset: 3px;
+  border: 2px dashed #1a5fb4;
+  border-radius: 4px;
   pointer-events: none;
 }
 
-.ouchi-ipam-legend i.is-unknown-badge {
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  background: #1a5fb4;
-  color: #fff;
-  font-size: 12px;
-  font-style: normal;
-  font-weight: 800;
-  line-height: 17px;
-  text-align: center;
-  vertical-align: -3px;
-}
-
-/* Responding now: blue frame around the cell, whatever its
-   state. Outer shadow so it reads on coloured used cells too
-   and does not shift the grid. */
-.ouchi-ipam-cell.is-active {
-  box-shadow: 0 0 0 2px #1a5fb4;
-}
-
-.ouchi-ipam-legend i.is-active {
+.ouchi-ipam-legend i.is-responding {
   background: #fff;
-  box-shadow: inset 0 0 0 2px #1a5fb4;
+  border: 2px dashed #1a5fb4;
+  width: 13px;
+  height: 13px;
+}
+
+/* Context menu of a responding unregistered cell: address
+   and MAC/vendor on top, then SSH / register (register jumps
+   to 探索 only). */
+.ouchi-ipam-cell-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 240px;
+  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid #e0e2ec;
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(20, 20, 60, 0.22);
+  color: #222;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.ouchi-ipam-cell-menu.is-left {
+  left: auto;
+  right: 0;
+}
+
+.ouchi-ipam-cell-menu.is-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.ouchi-ipam-cell-menu-title {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ouchi-ipam-cell-menu-sub {
+  color: #777d90;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+
+.ouchi-ipam-cell-menu button {
+  padding: 7px 8px;
+  margin: 0 -8px;
+  font: inherit;
+  color: #222;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ouchi-ipam-cell-menu button:hover:not(:disabled) {
+  background: #f0effa;
+}
+
+.ouchi-ipam-cell-menu button:disabled {
+  color: #9aa0ad;
+  cursor: default;
 }
 
 .ouchi-ipam-register-button {

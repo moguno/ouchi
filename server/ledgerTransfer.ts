@@ -85,7 +85,6 @@ type DeviceRow = {
   ssh_user: string | null;
   ssh_port: number | null;
   ssh_enabled: number;
-  sftp_enabled: number;
   monitor_enabled: number;
   admin_web_enabled: number;
   admin_web_scheme: string | null;
@@ -294,7 +293,7 @@ export function createLedgerDocument(
   const devices = database
     .prepare(
       `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
-              ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+              ssh_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
               meter_enabled, description, announcement, icon_key, properties, plugin_properties, instruction_properties, sort_order,
               management_interface_id, jump_device_id,
               admin_forward_interface_id, admin_forward_port
@@ -427,7 +426,6 @@ export function createLedgerDocument(
       // differ from the defaults (SSH on, admin web off), like
       // managementInterface below.
       ...(device.ssh_enabled ? {} : { sshEnabled: false }),
-      ...(device.sftp_enabled ? {} : { sftpEnabled: false }),
       ...(device.monitor_enabled ? {} : { monitorEnabled: false }),
       ...(device.admin_web_enabled ? { adminWebEnabled: true } : {}),
       ...(device.admin_web_scheme === "http" ||
@@ -749,9 +747,9 @@ function importProjectDocument(
   const insertDevice = database.prepare(
     `INSERT INTO devices
       (project_id, hostname, petname, category, ssh_user, ssh_port,
-       ssh_enabled, sftp_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+       ssh_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
        meter_enabled, description, announcement, icon_key, properties, plugin_properties, instruction_properties, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   document.devices.forEach((device, index) => {
     const result = insertDevice.run(
@@ -762,7 +760,6 @@ function importProjectDocument(
       device.sshUser,
       device.sshPort,
       device.sshEnabled === false ? 0 : 1,
-      device.sftpEnabled === false ? 0 : 1,
       device.monitorEnabled === false ? 0 : 1,
       device.adminWebEnabled ? 1 : 0,
       device.adminWebScheme ?? null,

@@ -4,14 +4,13 @@ import {
   parseCidr,
 } from "../src/portal/validationFormats";
 import type { ValidationIssue } from "../src/portal/types";
-import { normalizeMac } from "./activeMacs";
 
 // Volatile discovery fragments (2026-12-22, route redesigned
 // 2026-12-23): network / interface / service pieces a discovery
 // plugin observed, kept out of the ledger until the user
 // promotes one through the ordinary creation APIs. Slots are
-// keyed by project + reporting plugin, exactly like
-// active-ips: each reporter replaces its whole set, freshness
+// keyed by project + reporting plugin: each reporter
+// replaces its whole set, freshness
 // is per reporter, and reads return only fresh reporters'
 // fragments (stale = absent, but the source stays listed for
 // freshness display). Reporters are never merged into one row:
@@ -36,6 +35,21 @@ import { normalizeMac } from "./activeMacs";
 // notice. Ledger matching (registered or not, candidate
 // devices) is computed by the portal from the ledger it
 // already holds; this API returns the raw observations.
+
+const MAC_PATTERN = /^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$/;
+const MAC_HYPHEN_PATTERN = /^[0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){5}$/;
+
+/** Normalize a MAC to lowercase colon form, or null when the
+ * shape is not a MAC. Colon and hyphen separators, any case.
+ * (Moved here when the active-macs resource was abolished
+ * 2026-12-27; interface fragments are the remaining MAC
+ * carrier.) */
+export function normalizeMac(mac: string): string | null {
+  if (!MAC_PATTERN.test(mac) && !MAC_HYPHEN_PATTERN.test(mac)) {
+    return null;
+  }
+  return mac.replace(/-/g, ":").toLowerCase();
+}
 
 /** Default freshness window when the reporter omits ttlSeconds. */
 export const DISCOVERY_DEFAULT_TTL_SECONDS = 300;

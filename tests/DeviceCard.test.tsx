@@ -1,5 +1,21 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/portal/terminal/TerminalDialog", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../src/portal/terminal/TerminalDialog")
+    >();
+  return {
+    ...actual,
+    TerminalDialog: ({ target }: { target: unknown }) => (
+      <div aria-label="ターミナル" role="dialog">
+        {JSON.stringify(target)}
+      </div>
+    ),
+  };
+});
+
 import { DeviceCard, StatusBubble } from "../src/portal/DeviceCard";
 import type {
   PortalDevice,
@@ -59,20 +75,23 @@ function renderCard(service: PortalService) {
 }
 
 describe("DeviceCard service tiles", () => {
-  it("opens the SSH/SFTP chooser from an SSH tile icon", () => {
+  it("opens the SSH connect menu from an SSH tile icon", () => {
     renderCard(sshService);
     const trigger = screen.getByRole("button", { name: "SSH接続を開く" });
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.click(trigger);
+    // SSH opens the built-in terminal, not an ssh:// link.
     expect(
       screen.getByRole("menuitem", { name: "SSHで接続" }).getAttribute("href"),
-    ).toBe("ssh://root@192.168.0.19:22");
-    expect(
-      screen.getByRole("menuitem", { name: "SFTPで接続" }).getAttribute("href"),
-    ).toBe("sftp://root@192.168.0.19:22");
-    // Picking an item closes the menu.
+    ).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "SFTPで接続" })).toBeNull();
+    // Picking SSH closes the menu and opens the terminal with
+    // the ledger username.
     fireEvent.click(screen.getByRole("menuitem", { name: "SSHで接続" }));
     expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "ターミナル" }).textContent).toContain(
+      '"username":"root"',
+    );
   });
 
   it("keeps web tiles as direct links", () => {
@@ -157,6 +176,35 @@ describe("DeviceCard connect button", () => {
     fireEvent.click(screen.getByRole("button", { name: "門番のメニュー" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "デバイスを編集" }));
     expect(onEditDevice).toHaveBeenCalledWith(device.id);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("DeviceCard ステータスを見る", () => {
+  it("hands the device id to onViewDeviceStatus", () => {
+    const onViewDeviceStatus = vi.fn();
+    render(
+      <DeviceCard
+        allowRemoteIcons
+        demoMode={false}
+        device={device}
+        iconBaseUrl=""
+        iface={iface}
+        onDemoServiceClick={() => undefined}
+        onEditDevice={() => undefined}
+        onSelect={() => undefined}
+        onSelectService={() => undefined}
+        onViewDeviceStatus={onViewDeviceStatus}
+        sameDevice={false}
+        services={[sshService]}
+        visual={{ mode: "neutral" }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "門番のメニュー" }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "ステータスを見る" }),
+    );
+    expect(onViewDeviceStatus).toHaveBeenCalledWith(device.id);
     expect(screen.queryByRole("menu")).toBeNull();
   });
 });

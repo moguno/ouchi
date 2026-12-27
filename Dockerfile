@@ -28,6 +28,6 @@ COPY --from=build /app/ICON_LICENSES.md ./ICON_LICENSES.md
 RUN mkdir -p /app/data /run/ouchi && chown -R node:node /app /run/ouchi
 USER node
 
-EXPOSE 3000 3333
+EXPOSE 3000 3333 3443
 VOLUME ["/app/data"]
 CMD ["node", "server-dist/index.js"]

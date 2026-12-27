@@ -25,6 +25,7 @@ const MANAGE_TABS: readonly ManageTab[] = [
   "relationNames",
   "settings",
   "plugins",
+  "keys",
   "utility",
 ];
 

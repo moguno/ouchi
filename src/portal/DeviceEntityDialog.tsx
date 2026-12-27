@@ -102,9 +102,6 @@ export function DeviceEntityDialog({
   const [sshEnabled, setSshEnabled] = useState(
     editing?.sshEnabled ?? true,
   );
-  const [sftpEnabled, setSftpEnabled] = useState(
-    editing?.sftpEnabled ?? true,
-  );
   const [monitorEnabled, setMonitorEnabled] = useState(
     editing?.monitorEnabled ?? true,
   );
@@ -194,7 +191,6 @@ export function DeviceEntityDialog({
       // leave the menu; the admin web scheme/port are retained
       // while disabled once they have been set.
       sshEnabled,
-      sftpEnabled,
       monitorEnabled,
       adminWebEnabled,
       adminWebScheme:
@@ -581,17 +577,6 @@ export function DeviceEntityDialog({
               />
               <span>
                 <strong>SSH</strong>
-              </span>
-            </label>
-            <label className="ouchi-checkbox-field">
-              <input
-                aria-label="SFTPを接続メニューに出す"
-                checked={sftpEnabled}
-                onChange={(event) => setSftpEnabled(event.target.checked)}
-                type="checkbox"
-              />
-              <span>
-                <strong>SFTP</strong>
               </span>
             </label>
             <label className="ouchi-checkbox-field">

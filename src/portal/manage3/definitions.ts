@@ -348,14 +348,6 @@ export function deviceRows(
       device.sshEnabled ?? true,
       (value) => save({ sshEnabled: value }),
     ),
-    booleanRow(
-      "sftpEnabled",
-      "SFTP接続",
-      "監視・管理",
-      "保守メニューに SFTP を出すかどうか。",
-      device.sftpEnabled ?? true,
-      (value) => save({ sftpEnabled: value }),
-    ),
     stringRow(
       "sshUser",
       "SSHユーザー名",
@@ -698,7 +690,7 @@ export function serviceRows(
       "sshUsername",
       "SSHユーザー名",
       "全般",
-      "SSH／SFTP接続用ユーザー名。",
+      "SSH接続用ユーザー名。",
       service.sshUsername ?? "",
       (value) => save({ sshUsername: value || null }),
     ),

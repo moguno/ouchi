@@ -342,7 +342,7 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       // Connect-menu switches (ledger/19): absent keys sit at the
       // defaults, so pre-/19 documents parse unchanged in effect.
       sshEnabled: item.sshEnabled !== false,
-      sftpEnabled: item.sftpEnabled !== false,
+      // Legacy sftpEnabled is accepted and ignored (2026-12-27).
       monitorEnabled: item.monitorEnabled !== false,
       adminWebEnabled: item.adminWebEnabled === true,
       adminWebScheme:

@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import "./styles/launcher-view.css";
 import { ServiceIcon } from "./icons";
 import { deviceName, serviceName } from "./portalPresentation";
-import { buildRdpFile, buildSftpUrl, downloadRdpFile } from "./urls";
+import { buildRdpFile, downloadRdpFile } from "./urls";
 import { SshConnectMenuButton } from "./SshConnectMenu";
 import { PluginActionMenuButton } from "./PluginActionMenu";
 import { StatusBubble } from "./DeviceCard";
@@ -156,12 +156,6 @@ export function LauncherView({
                   <span className="ouchi-launcher-url">{targetLabel}</span>
                 </>
               );
-              // SSH tiles open the SSH/SFTP chooser; SFTP
-              // shares the same connection.
-              const sftpUrl =
-                service.scheme === "ssh" && iface
-                  ? buildSftpUrl(service, iface)
-                  : null;
               let tileNode;
               if (demoMode) {
                 tileNode = (
@@ -183,11 +177,10 @@ export function LauncherView({
                     {content}
                   </button>
                 );
-              } else if (service.scheme === "ssh" && sftpUrl) {
+              } else if (service.scheme === "ssh" && url) {
                 tileNode = (
                   <SshConnectMenuButton
                     menuAlign="left"
-                    sftpUrl={sftpUrl}
                     sshUrl={url}
                     triggerClassName="ouchi-launcher-tile"
                   >

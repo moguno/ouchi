@@ -41,7 +41,6 @@ export function toDeviceInput(device: PortalDevice): PortalDeviceInput {
         ? device.sshPort
         : (device.ssh?.port ?? null),
     sshEnabled: device.sshEnabled ?? true,
-    sftpEnabled: device.sftpEnabled ?? true,
     monitorEnabled: device.monitorEnabled ?? true,
     adminWebEnabled: device.adminWebEnabled ?? false,
     adminWebScheme: device.adminWebScheme ?? null,

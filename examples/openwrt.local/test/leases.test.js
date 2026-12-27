@@ -8,14 +8,14 @@ import {
 
 const NOW = 1_800_000_000;
 
-test("リース表を entries にする（ホスト名 * は hostname なし、MAC は小文字化）", () => {
+test("リース表を entries にする（MAC は小文字化、ホスト名は載せない）", () => {
   const text = [
     `${NOW + 3600} AA:BB:CC:DD:EE:01 192.168.0.101 laptop 01:aa:bb`,
     `${NOW + 3600} aa:bb:cc:dd:ee:02 192.168.0.102 * *`,
     "",
   ].join("\n");
   assert.deepEqual(parseLeases(text, { nowSeconds: NOW }), [
-    { mac: "aa:bb:cc:dd:ee:01", ip: "192.168.0.101", hostname: "laptop" },
+    { mac: "aa:bb:cc:dd:ee:01", ip: "192.168.0.101" },
     { mac: "aa:bb:cc:dd:ee:02", ip: "192.168.0.102" },
   ]);
 });
@@ -32,7 +32,7 @@ test("期限切れ・フィールド数違い・壊れた行は読み飛ばす",
     `${NOW + 60} aa:bb:cc:dd:ee:08 192.168.0.108 alive *`,
   ].join("\n");
   assert.deepEqual(parseLeases(text, { nowSeconds: NOW }), [
-    { mac: "aa:bb:cc:dd:ee:08", ip: "192.168.0.108", hostname: "alive" },
+    { mac: "aa:bb:cc:dd:ee:08", ip: "192.168.0.108" },
   ]);
 });
 
@@ -46,11 +46,10 @@ test("CIDR 外のリースは除外し、同じ (mac, ip) は先勝ちで1件", 
   assert.deepEqual(
     parseLeases(text, { nowSeconds: NOW, cidr: "192.168.0.0/24" }),
     [
-      { mac: "aa:bb:cc:dd:ee:01", ip: "192.168.0.101", hostname: "first" },
+      { mac: "aa:bb:cc:dd:ee:01", ip: "192.168.0.101" },
       {
         mac: "aa:bb:cc:dd:ee:01",
         ip: "192.168.0.102",
-        hostname: "same-mac-other-ip",
       },
     ],
   );
@@ -71,10 +70,20 @@ test("isIpWithinCidr の境界", () => {
   assert.equal(isIpWithinCidr("192.168.0.1", "壊れたCIDR"), false);
 });
 
-test("報告本体は pluginId・ttlSeconds 300・entries", () => {
-  assert.deepEqual(buildReportBody(7, [{ mac: "aa:bb:cc:dd:ee:01" }]), {
-    pluginId: 7,
-    ttlSeconds: 300,
-    entries: [{ mac: "aa:bb:cc:dd:ee:01" }],
-  });
+test("報告本体は探索かけら（pluginId・ttlSeconds 300・interfaces）", () => {
+  assert.deepEqual(
+    buildReportBody(7, [
+      { mac: "aa:bb:cc:dd:ee:01", ip: "192.168.0.101" },
+      { mac: "aa:bb:cc:dd:ee:02", ip: "192.168.0.101" },
+    ]),
+    {
+      pluginId: 7,
+      ttlSeconds: 300,
+      networks: [],
+      interfaces: [
+        { ip: "192.168.0.101", mac: "aa:bb:cc:dd:ee:01", route: [] },
+      ],
+      services: [],
+    },
+  );
 });

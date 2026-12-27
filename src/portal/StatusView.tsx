@@ -52,7 +52,11 @@ export function StatusView({
   onEditDevice,
   onEditDeviceAnnouncement,
   onDetailDeviceChange,
+  focusDeviceId,
 }: {
+  /** Card to select and scroll to on arrival (the map menu's
+   * ステータスを見る, 2026-12-27). */
+  focusDeviceId?: string | null;
   onEditDevice?: (deviceId: string) => void;
   /** Selection for the Tips popup; mirrors the detail device. */
   onDetailDeviceChange?: (deviceId: string | null) => void;
@@ -69,8 +73,20 @@ export function StatusView({
   // Selection outlives the detail popup so the modeless Tips
   // popup stays usable after the detail is closed.
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(
-    null,
+    focusDeviceId ?? null,
   );
+  // Arriving from the map: bring the focused card into view
+  // once it is rendered (status may land after first paint).
+  useEffect(() => {
+    if (!focusDeviceId) {
+      return;
+    }
+    document
+      .querySelector(
+        `[data-status-device-id="${CSS.escape(focusDeviceId)}"]`,
+      )
+      ?.scrollIntoView({ block: "center" });
+  }, [focusDeviceId, status]);
   useEffect(() => {
     onDetailDeviceChange?.(selectedDeviceId);
   }, [selectedDeviceId, onDetailDeviceChange]);
@@ -206,9 +222,12 @@ export function StatusView({
       bubble?.kind === "timeout" || (statusExpected && entry?.timedOut);
     return (
       <article
-        className={`ouchi-status-card${stale ? " is-stale" : ""}${
+        className={`ouchi-status-card${
+          device.id === selectedDeviceId ? " is-selected" : ""
+        }${stale ? " is-stale" : ""}${
           device.monitorEnabled === false ? " is-unmonitored" : ""
         }`}
+        data-status-device-id={device.id}
         key={device.id}
         onClick={() => { setSelectedDeviceId(device.id); setDetailDeviceId(device.id); }}
       >
@@ -692,7 +711,7 @@ function DeviceDetailDialog({
    * the health-check and device bands are one band, ruled like
    * the bubble). No bubble on the card, no band here. */
   bubble: StatusBubbleInfo | undefined;
-  /** The title's connect button (SSH/SFTP/管理画面), or null to hide it. */
+  /** The title's connect button (SSH/管理画面), or null to hide it. */
   connectUrls: DeviceConnectTargets | null;
   device: PortalDevice;
   /** Per-key display modes: hidden keys leave no row (and no

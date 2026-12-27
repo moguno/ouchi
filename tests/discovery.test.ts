@@ -388,6 +388,26 @@ describe("volatile discovery fragments", () => {
     ]);
   });
 
+  it("the abolished active-ips / active-macs routes are 404", async () => {
+    // 2026-12-27: both volatile resources were abolished and
+    // unified into discovery fragments (breaking change; old
+    // reporters get a plain 404 and must not be retried into
+    // a crash loop).
+    for (const path of [
+      "/api/networks/1/active-ips",
+      "/api/networks/1/active-macs",
+    ]) {
+      const getResponse = await app.request(path);
+      expect(getResponse.status, path).toBe(404);
+      const putResponse = await app.request(path, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pluginId: pluginA }),
+      });
+      expect(putResponse.status, path).toBe(404);
+    }
+  });
+
   it("slots are per project", async () => {
     const other = database.createProject({ name: "other" });
     await put({

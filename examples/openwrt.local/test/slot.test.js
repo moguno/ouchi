@@ -8,7 +8,7 @@ test("join 宣言は名前・表示名・説明・設定画面ポート", () => 
     name: "openwrt",
     displayName: "openwrt.local",
     description:
-      "OpenWrt ルーターの DHCP リース表を SSH で読み、アクティブMACアドレスとして報告するプラグイン",
+      "OpenWrt ルーターの DHCP リース表を SSH で読み、探索かけらとして報告するプラグイン",
     settings: { port: 8093, path: "/" },
   });
 });

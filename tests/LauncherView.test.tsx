@@ -136,15 +136,12 @@ describe("LauncherView", () => {
 
   it("includes SSH links and RDP download tiles", () => {
     render(<LauncherView data={data} />);
-    // SSH tiles open the SSH/SFTP chooser instead of navigating.
+    // SSH tiles open the SSH connect menu instead of navigating.
     const sshTile = screen.getByRole("button", { name: /SSH接続/ });
     fireEvent.click(sshTile);
-    expect(screen.getByRole("menuitem", { name: "SSHで接続" }).getAttribute("href")).toBe(
-      "ssh://root@192.168.0.19:22",
-    );
-    expect(
-      screen.getByRole("menuitem", { name: "SFTPで接続" }).getAttribute("href"),
-    ).toBe("sftp://root@192.168.0.19:22");
+    // SSH opens the built-in terminal, not an ssh:// link.
+    expect(screen.getByRole("menuitem", { name: "SSHで接続" }).getAttribute("href")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "SFTPで接続" })).toBeNull();
     const rdp = screen.getByRole("button", { name: /RDP接続/ });
     expect(rdp.textContent).toContain("moguno@192.168.0.19:3389");
   });

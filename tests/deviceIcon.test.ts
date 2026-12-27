@@ -85,6 +85,7 @@ describe("device iconKey （デバイス任意アイコン）", () => {
     ).toBe(400);
 
     const { id, interfaces, iconKey, ...rest } = created;
+    rest.sshUser = "pi";
     expect(
       (await put(`/api/devices/${id}`, { ...rest, iconKey: "wan" }))
         .status,

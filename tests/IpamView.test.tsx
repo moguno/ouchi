@@ -205,271 +205,179 @@ describe("IpamView", () => {
     expect(onOpenInterface).toHaveBeenCalledWith("d1", "i1");
   });
 
-  it("frames active IPs, badges unassigned responders outside DHCP with a question mark, and offers registration", async () => {
-    const fetchActiveIps = vi.fn().mockResolvedValue({
-      networkId: 1,
-      updatedAt: "2026-12-17T00:00:00.000Z",
+  it("keeps the unregistered section and manual SSH entry visible without active-IP data", () => {
+    render(<IpamView data={data} />);
+    expect(screen.getByText("未登録のアクティブIP")).toBeTruthy();
+    const input = screen.getByLabelText("SSH接続先IPアドレス");
+    const button = screen.getByRole("button", { name: "SSHで接続" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "192.168.0.5" } });
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(input, { target: { value: "999.1.1.1" } });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  // Responding display derives from pochi's interface
+  // discovery fragments only (2026-12-27 redesign).
+  function discoveryView(overrides: Record<string, unknown> = {}) {
+    return {
+      projectId: 1,
+      updatedAt: "2026-12-27T00:00:00.000Z",
       stale: false,
       sources: [
         {
           pluginId: 2,
-          updatedAt: "2026-12-17T00:00:00.000Z",
+          pluginName: "pochi.local",
+          updatedAt: "2026-12-27T00:00:00.000Z",
           ttlSeconds: 600,
           stale: false,
           count: 2,
         },
       ],
-      addresses: [
-        { ip: "192.168.0.11", assigned: true, sources: [{ pluginId: 2 }] },
+      networks: [],
+      interfaces: [
+        { ip: "192.168.0.11", route: [], pluginId: 2 },
         {
           ip: "192.168.0.99",
-          assigned: false,
-          sources: [{ pluginId: 2, mac: "aa:bb:cc:dd:ee:ff" }],
+          mac: "b8:27:eb:12:34:56",
+          route: [],
+          pluginId: 2,
         },
       ],
-    });
-    const onRegisterIp = vi.fn().mockResolvedValue(undefined);
+      services: [],
+      ...overrides,
+    };
+  }
+
+  it("marks only unregistered responders with a dashed frame and opens the cell menu", async () => {
+    const onOpenExplore = vi.fn();
     const { container } = render(
       <IpamView
         data={data}
-        fetchActiveIps={fetchActiveIps}
-        onRegisterIp={onRegisterIp}
+        discovery={discoveryView() as never}
+        onOpenExplore={onOpenExplore}
       />,
     );
-    expect((await screen.findAllByText("?")).length).toBeGreaterThan(0);
-    expect(screen.queryByText("Unknown")).toBeNull();
-    expect(
-      container.querySelectorAll(".ouchi-ipam-unknown-badge"),
-    ).toHaveLength(1);
-    // The badge sits on the white unknown cell (.99).
-    const unknownCell = container.querySelector(
-      ".ouchi-ipam-cell.is-unknown.is-active",
+    // No "?" badge anywhere; registered responder (.11) shows
+    // nothing, unregistered (.99) carries the dashed frame.
+    expect(container.querySelectorAll(".ouchi-ipam-unknown-badge")).toHaveLength(0);
+    const responding = container.querySelectorAll(
+      ".ouchi-ipam-cell.is-responding",
     );
-    expect(unknownCell).toBeTruthy();
-    expect(unknownCell!.textContent).toBe("99?");
-    // Blue frame on both the registered (.11) and the
-    // unregistered (.99) responder.
-    expect(container.querySelectorAll(".ouchi-ipam-cell.is-active")).toHaveLength(
-      2,
-    );
+    expect(responding).toHaveLength(1);
+    expect(responding[0].textContent).toBe("99");
     expect(
-      container.querySelector(".ouchi-ipam-cell.is-used.is-active"),
-    ).toBeTruthy();
-    expect(screen.getByText("応答中")).toBeTruthy();
+      container.querySelector(".ouchi-ipam-cell.is-used.is-responding"),
+    ).toBeNull();
     expect(screen.getByText("未登録（応答中）")).toBeTruthy();
     expect(screen.getByText(/アクティブIP 最終更新/)).toBeTruthy();
+    expect(screen.getByText(/2件、未登録 1件/)).toBeTruthy();
     expect(screen.getByText("未登録のアクティブIP")).toBeTruthy();
-    expect(screen.getByText("aa:bb:cc:dd:ee:ff")).toBeTruthy();
-    // Promotion goes through the ordinary register dialog.
-    fireEvent.click(
-      container.querySelector(".ouchi-ipam-unknown-badge")!.parentElement!,
+    expect(screen.getByText("b8:27:eb:12:34:56")).toBeTruthy();
+    // Clicking the dotted cell opens the context menu: IP and
+    // MAC/vendor on top, exactly two items.
+    fireEvent.click(responding[0] as HTMLElement);
+    const menu = container.querySelector(".ouchi-ipam-cell-menu");
+    expect(menu).toBeTruthy();
+    expect(menu!.querySelector(".ouchi-ipam-cell-menu-title")!.textContent).toBe(
+      "192.168.0.99",
     );
-    expect(screen.getByText("192.168.0.99 の登録")).toBeTruthy();
-    fireEvent.click(
-      screen
-        .getAllByRole("button", { name: "登録" })
-        .find((button) => button.getAttribute("type") === "submit")!,
-    );
-    await waitFor(() =>
-      expect(onRegisterIp).toHaveBeenCalledWith(
-        { mode: "new" },
-        "192.168.0.99",
-        "n1",
-      ),
-    );
-  });
-
-  it("raises neither frames nor question-mark badges for a stale active-IP list", async () => {
-    const fetchActiveIps = vi.fn().mockResolvedValue({
-      networkId: 1,
-      updatedAt: "2026-12-17T00:00:00.000Z",
-      stale: true,
-      sources: [
-        {
-          pluginId: 2,
-          updatedAt: "2026-12-17T00:00:00.000Z",
-          ttlSeconds: 600,
-          stale: true,
-          count: 1,
-        },
-      ],
-      addresses: [],
-    });
-    const { container } = render(
-      <IpamView data={data} fetchActiveIps={fetchActiveIps} />,
-    );
-    expect(
-      await screen.findByText(/古い情報のため応答中表示なし/),
-    ).toBeTruthy();
-    expect(
-      container.querySelectorAll(".ouchi-ipam-unknown-badge"),
-    ).toHaveLength(0);
-    expect(container.querySelectorAll(".ouchi-ipam-cell.is-unknown")).toHaveLength(0);
-    expect(container.querySelectorAll(".ouchi-ipam-cell.is-active")).toHaveLength(
-      0,
-    );
-  });
-  it("notes multiple sources in the freshness line, stale ones included", async () => {
-    const fetchActiveIps = vi.fn().mockResolvedValue({
-      networkId: 1,
-      updatedAt: "2026-12-17T00:00:00.000Z",
-      stale: false,
-      sources: [
-        {
-          pluginId: 2,
-          updatedAt: "2026-12-17T00:00:00.000Z",
-          ttlSeconds: 600,
-          stale: false,
-          count: 1,
-        },
-        {
-          pluginId: 3,
-          updatedAt: "2026-12-16T23:00:00.000Z",
-          ttlSeconds: 600,
-          stale: true,
-          count: 5,
-        },
-      ],
-      addresses: [
-        { ip: "192.168.0.99", assigned: false, sources: [{ pluginId: 2 }] },
-      ],
-    });
-    render(<IpamView data={data} fetchActiveIps={fetchActiveIps} />);
-    expect(
-      await screen.findByText(/送信元2件（うち1件は古い情報）/),
-    ).toBeTruthy();
-  });
-
-  it("frames but does not badge unassigned active IPs inside the DHCP range", async () => {
-    const fetchActiveIps = vi.fn().mockResolvedValue({
-      networkId: 1,
-      updatedAt: "2026-12-17T00:00:00.000Z",
-      stale: false,
-      sources: [
-        {
-          pluginId: 2,
-          updatedAt: "2026-12-17T00:00:00.000Z",
-          ttlSeconds: 600,
-          stale: false,
-          count: 2,
-        },
-      ],
-      addresses: [
-        // .210 is inside the DHCP range (.201-.254): expected
-        // responder, blue frame only. .99 is outside: badge.
-        {
-          ip: "192.168.0.210",
-          assigned: false,
-          sources: [{ pluginId: 2, mac: "11:22:33:44:55:66" }],
-        },
-        { ip: "192.168.0.99", assigned: false, sources: [{ pluginId: 2 }] },
-      ],
-    });
-    const { container } = render(
-      <IpamView data={data} fetchActiveIps={fetchActiveIps} />,
-    );
-    expect((await screen.findAllByText("?")).length).toBeGreaterThan(0);
-    expect(screen.queryByText("Unknown")).toBeNull();
-    expect(
-      container.querySelectorAll(".ouchi-ipam-unknown-badge"),
-    ).toHaveLength(1);
-    // The badge sits on the white unknown cell (.99).
-    const unknownCell = container.querySelector(
-      ".ouchi-ipam-cell.is-unknown.is-active",
-    );
-    expect(unknownCell).toBeTruthy();
-    expect(unknownCell!.textContent).toBe("99?");
-    const dhcpCell = container.querySelector(
-      ".ouchi-ipam-cell.is-reserved.is-active",
-    );
-    expect(dhcpCell).toBeTruthy();
-    expect(dhcpCell!.textContent).toBe("210");
-    // No badge, but the registration path stays: the cell is
-    // clickable and the unassigned list keeps its button.
-    expect(dhcpCell!.classList.contains("is-clickable")).toBe(true);
-    fireEvent.click(dhcpCell as HTMLElement);
-    expect(screen.getByText("192.168.0.210 の登録")).toBeTruthy();
-  });
-
-  it("shows observed MAC, vendor and hostname in the cell popup", async () => {
-    const fetchActiveMacs = vi.fn().mockResolvedValue({
-      networkId: 1,
-      updatedAt: "2026-12-17T00:00:00.000Z",
-      stale: false,
-      sources: [
-        {
-          pluginId: 3,
-          updatedAt: "2026-12-17T00:00:00.000Z",
-          ttlSeconds: 600,
-          stale: false,
-          count: 2,
-        },
-      ],
-      entries: [
-        {
-          mac: "b8:27:eb:12:34:56",
-          ip: "192.168.0.99",
-          sources: [{ pluginId: 3, hostname: "raspberrypi" }],
-        },
-        {
-          mac: "02:00:00:00:00:01",
-          ip: "192.168.0.11",
-          sources: [{ pluginId: 3 }],
-        },
-      ],
-    });
-    const { container } = render(
-      <IpamView data={data} fetchActiveMacs={fetchActiveMacs} />,
-    );
-    // Unregistered cell (.99): popup with MAC and vendor on one
-    // line, hostname on its own line below.
-    await waitFor(() => expect(fetchActiveMacs).toHaveBeenCalled());
-    fireEvent.mouseOver(cellByOctet(container, "99", "is-free"));
     const macLine = await screen.findByText(
       "b8:27:eb:12:34:56 ・ Raspberry Pi Foundation",
       undefined,
-      // The vendor table is a lazy chunk; give it room under load.
       { timeout: 10000 },
     );
-    expect(macLine.classList.contains("ouchi-ipam-popup-line")).toBe(true);
-    const hostnameLine = screen.getByText("raspberrypi");
-    expect(hostnameLine.classList.contains("ouchi-ipam-popup-line")).toBe(
-      true,
-    );
-    expect(macLine.nextElementSibling).toBe(hostnameLine);
-    // Registered cell (.11): MAC line joins the existing popup;
-    // an unlisted OUI shows no vendor name.
-    fireEvent.mouseOver(cellByOctet(container, "11", "is-used"));
-    expect(screen.getByText("proxmox1")).toBeTruthy();
-    const noHostnameLine = screen.getByText("02:00:00:00:00:01");
-    expect(noHostnameLine.classList.contains("ouchi-ipam-popup-line")).toBe(
-      true,
-    );
-    // No hostname observed: no empty line follows the MAC line.
-    expect(noHostnameLine.nextElementSibling).toBeNull();
+    expect(macLine.classList.contains("ouchi-ipam-cell-menu-sub")).toBe(true);
+    const items = menu!.querySelectorAll('[role="menuitem"]');
+    expect([...items].map((item) => item.textContent)).toEqual([
+      "SSHで接続",
+      "台帳に登録",
+    ]);
+    // Register jumps to 探索 only; no register dialog here.
+    fireEvent.click(items[1] as HTMLElement);
+    expect(onOpenExplore).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("192.168.0.99 の登録")).toBeNull();
+    expect(container.querySelector(".ouchi-ipam-cell-menu")).toBeNull();
   });
 
-  it("shows no MAC lines for a stale active-MAC list", async () => {
-    const fetchActiveMacs = vi.fn().mockResolvedValue({
-      networkId: 1,
-      updatedAt: "2026-12-17T00:00:00.000Z",
-      stale: true,
-      sources: [
-        {
-          pluginId: 3,
-          updatedAt: "2026-12-17T00:00:00.000Z",
-          ttlSeconds: 600,
-          stale: true,
-          count: 1,
-        },
-      ],
-      entries: [],
-    });
+  it("marks responders inside the DHCP range too", () => {
     const { container } = render(
-      <IpamView data={data} fetchActiveMacs={fetchActiveMacs} />,
+      <IpamView
+        data={data}
+        discovery={
+          discoveryView({
+            interfaces: [
+              { ip: "192.168.0.210", route: [], pluginId: 2 },
+            ],
+          }) as never
+        }
+      />,
     );
-    await waitFor(() => expect(fetchActiveMacs).toHaveBeenCalled());
-    fireEvent.mouseOver(cellByOctet(container, "99", "is-free"));
-    expect(container.querySelector(".ouchi-ipam-popup")).toBeNull();
+    const cell = container.querySelector(
+      ".ouchi-ipam-cell.is-reserved.is-responding",
+    );
+    expect(cell).toBeTruthy();
+    expect(cell!.textContent).toBe("210");
+  });
+
+  it("marks nothing for a stale pochi report", () => {
+    const { container } = render(
+      <IpamView
+        data={data}
+        discovery={
+          discoveryView({
+            stale: true,
+            sources: [
+              {
+                pluginId: 2,
+                pluginName: "pochi.local",
+                updatedAt: "2026-12-27T00:00:00.000Z",
+                ttlSeconds: 600,
+                stale: true,
+                count: 2,
+              },
+            ],
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByText(/古い情報のため応答中表示なし/)).toBeTruthy();
+    expect(
+      container.querySelectorAll(".ouchi-ipam-cell.is-responding"),
+    ).toHaveLength(0);
+  });
+
+  it("does not derive responding marks from lease fragments", () => {
+    const { container } = render(
+      <IpamView
+        data={data}
+        discovery={
+          discoveryView({
+            sources: [
+              {
+                pluginId: 4,
+                pluginName: "openwrt.local",
+                updatedAt: "2026-12-27T00:00:00.000Z",
+                ttlSeconds: 300,
+                stale: false,
+                count: 1,
+              },
+            ],
+            interfaces: [
+              {
+                ip: "192.168.0.99",
+                mac: "b8:27:eb:12:34:56",
+                route: [],
+                pluginId: 4,
+              },
+            ],
+          }) as never
+        }
+      />,
+    );
+    expect(
+      container.querySelectorAll(".ouchi-ipam-cell.is-responding"),
+    ).toHaveLength(0);
+    expect(screen.queryByText(/アクティブIP 最終更新/)).toBeNull();
   });
 });

@@ -51,6 +51,7 @@ import { NetworkIcon, ServiceIcon } from "../icons";
 import { PropertyGrid, type PropertyRow } from "./PropertyGrid";
 import { UtilityTab, type LedgerImportFile } from "../UtilityTab";
 import { PluginsTab } from "../PluginsTab";
+import { KeysTab } from "../terminal/KeysTab";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { ManageDialog } from "../ManageDialog";
 import type { ChangeEvent } from "react";
@@ -261,6 +262,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "relations", label: "関係" },
   { id: "relationNames", label: "関係名" },
   { id: "plugins", label: "プラグイン" },
+  { id: "keys", label: "鍵" },
   { id: "settings", label: "共通設定" },
   { id: "utility", label: "ユーティリティ" },
 ];
@@ -1305,6 +1307,11 @@ export function Manage3Pane({
           <div className="ouchi-m3-own">
             <div className="ouchi-m3-grid-title">プラグイン</div>
             <PluginsTab activeProjectId={activeProjectId} saveDisabled={savingDisabled} />
+          </div>
+        ) : tab === "keys" ? (
+          <div className="ouchi-m3-own">
+            <div className="ouchi-m3-grid-title">鍵</div>
+            <KeysTab />
           </div>
         ) : tab === "utility" && utility ? (
           <div className="ouchi-m3-own">
