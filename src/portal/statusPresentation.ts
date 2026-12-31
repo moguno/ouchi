@@ -11,20 +11,20 @@
 // The device judgement is per device (2026-12-10, replacing the
 // per-interface tiers of 2026-12-08): a device has two report
 // channels, its reachability ("active" — a plain boolean) and
-// its status, and the tiers are (highest first):
-//   1. 到達ステータス不明 — the active report timed out
-//   2. デバイス情報不明 — the device status timed out
-//   3. active NG — a received unreachable (active: false)
-//   4. status alarms — the alarms its properties raise
-// Timeouts lead (fixed display: stale alarms never cycle while
-// a channel is silent), then reachability, then the status's
-// own alarms, which the bubble cycles through (the colour is
-// the worst alarm's). The status body has no level of its own
-// anymore: severity is declared per key as an alarm.
-// An abnormal active wins over the status because reachability
-// is the more basic fact: a stale healthy status must not mask
-// an unreachable device. Device cards exist per network section,
-// but every card of a device carries this same judgement.
+// its status. Since 2026-12-28 they are independent bubble
+// items rather than tiers that mask each other:
+//   - active NG — a red bubble carrying the report's message
+//   - active timeout — a purple 到達ステータス不明 bubble
+//   - status timeout — a purple ステータス取得できません bubble
+//   - status alarms — yellow/red bubbles cycling per alarm
+// When several items coexist the bubble cycles through them
+// (reachability first), so a status gap never hides an
+// unreachable device and vice versa. Stale alarms themselves
+// never cycle: a timed-out status contributes only its fixed
+// unavailable item. The status body has no level of its own:
+// severity is declared per key as an alarm. Device cards exist
+// per network section, but every card of a device carries this
+// same judgement.
 // Services never aggregate into a device; a service's own bubble
 // still follows its own entry (a reported err that later times
 // out keeps the red colour but drops the text).
@@ -342,6 +342,12 @@ export interface StatusEntryView {
   id: number;
   deviceId?: number | null;
   monitorEnabled?: boolean;
+  /** Device entries only: the split monitoring switches.
+   * The bubble judgement follows these per channel (with
+   * activeExpected / statusExpected); absent = derive from
+   * the expected flags alone (older responses). */
+  activeEnabled?: boolean;
+  statusEnabled?: boolean;
   /** Device entries only: a status report is expected because an
    * management interface is configured. Unexpected
    * device entries never drive a bubble (2026-12-05 separation). */
@@ -602,7 +608,7 @@ function worstAlarmLevelOf(alarms: StatusAlarmInfo[]): string | null {
   return worst;
 }
 
-export interface StatusBubbleInfo {
+export interface StatusBubbleItem {
   kind: StatusBubbleKind;
   /** Bubble text from the entry that drives this bubble, if any. */
   message?: string;
@@ -615,6 +621,14 @@ export interface StatusBubbleInfo {
    * card bubbles cycle through them (colour = the worst),
    * the detail popup lists them all. */
   alarms?: StatusAlarmInfo[];
+}
+
+export interface StatusBubbleInfo extends StatusBubbleItem {
+  /** Independent device bubble items (reachability and status)
+   * in cycle order. The top-level fields mirror the first item
+   * for consumers that only need one judgement. Service bubbles
+   * omit this and are a single item. */
+  items?: StatusBubbleItem[];
 }
 
 function infoOf(
@@ -681,50 +695,58 @@ export interface StatusBubbleMaps {
   byService: Map<string, StatusBubbleInfo>;
 }
 
-/** The tiered judgement for one device (2026-12-10 rule):
- * timeouts lead with a fixed display, then reachability, then
- * the status's alarms — a silent channel must never let stale
- * alarms cycle, and an unreachable device outranks its last
- * metrics. */
+/** The independent bubble items for one device (2026-12-28):
+ * reachability and status never mask each other. Reachability
+ * comes first in the cycle; a timed-out status contributes its
+ * fixed unavailable item instead of stale alarms. */
 function deviceBubble(
   entry: StatusEntryView,
   display?: StatusDisplayContext,
 ): StatusBubbleInfo | null {
+  const items: StatusBubbleItem[] = [];
   const active = entry.active;
-  // Tier 1: the reachability report is silent.
-  if (entry.activeExpected && active?.timedOut) {
-    return { kind: "timeout", label: "到達ステータス不明" };
-  }
-  // Tier 2: the device status is silent (expected ones only).
-  if (entry.statusExpected !== false && entry.timedOut) {
-    return { kind: "timeout", label: "デバイス情報不明" };
-  }
-  // Tier 3: a received unreachable. The report's own message
-  // is the bubble text (the sender's one-liner for exactly
-  // this); without one the bubble is colour only.
-  if (entry.activeExpected && active && active.active === false) {
-    return {
+  // Each channel bubbles only while its own switch is on:
+  // activeEnabled gates reachability, statusEnabled gates
+  // the status alarms/timeout. The expected flags already
+  // fold the switches in server-side; checking both keeps
+  // hand-built or older entries honest too.
+  const activeOn =
+    entry.activeEnabled !== false && entry.activeExpected;
+  const statusOn =
+    entry.statusEnabled !== false &&
+    entry.statusExpected !== false;
+  if (activeOn && active?.timedOut) {
+    items.push({ kind: "timeout", label: "到達ステータス不明" });
+  } else if (activeOn && active && active.active === false) {
+    // The report's own message is the bubble text; without one
+    // the fixed wording still names the fact.
+    items.push({
       kind: "alert",
-      message: active.message ?? undefined,
+      message: active.message ?? "到達できません",
       level: "err",
-    };
+    });
   }
-  // Tier 4: the status's alarms, when a status is expected.
-  // Hidden keys raise nothing here either.
-  if (entry.statusExpected !== false) {
-    const alarms = statusAlarms(
-      entry,
-      resolveDisplayModes(entry, display),
-    );
-    if (alarms.length > 0) {
-      const worst = worstAlarmLevelOf(alarms);
-      const kind = worst ? variantOf(worst) : null;
-      if (kind && worst) {
-        return { kind, alarms, level: worst };
+  if (statusOn) {
+    if (entry.timedOut) {
+      items.push({
+        kind: "timeout",
+        label: "ステータス取得できません",
+      });
+    } else {
+      const alarms = statusAlarms(
+        entry,
+        resolveDisplayModes(entry, display),
+      );
+      if (alarms.length > 0) {
+        const worst = worstAlarmLevelOf(alarms);
+        const kind = worst ? variantOf(worst) : null;
+        if (kind && worst) {
+          items.push({ kind, alarms, level: worst });
+        }
       }
     }
   }
-  return null;
+  return items.length > 0 ? { ...items[0], items } : null;
 }
 
 export function statusBubbleMaps(

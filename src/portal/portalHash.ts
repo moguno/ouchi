@@ -22,7 +22,6 @@ const MANAGE_TABS: readonly ManageTab[] = [
   "networks",
   "devices",
   "relations",
-  "relationNames",
   "settings",
   "plugins",
   "keys",
@@ -53,13 +52,16 @@ export function parseViewHash(
     if (name === "manage" && tabParam) {
       // The old monitoring tab merged into common settings;
       // the old services tab merged into the devices tab
-      // (services are subordinate to devices).
+      // (services are subordinate to devices), and the old
+      // relation-names tab merged into the relations tab.
       const normalized =
         tabParam === "monitoring"
           ? "settings"
           : tabParam === "services"
             ? "devices"
-            : tabParam;
+            : tabParam === "relationNames"
+              ? "relations"
+              : tabParam;
       if ((MANAGE_TABS as readonly string[]).includes(normalized)) {
         tab = normalized as ManageTab;
       }

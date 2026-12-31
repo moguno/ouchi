@@ -16,6 +16,7 @@ import {
   validateServicePayload,
   validateSettingsPayload,
 } from "../src/portal/validation";
+import { resolveDeviceMonitorSwitches } from "../src/portal/types";
 import type {
   PortalDeviceInput,
   PortalInterfaceInput,
@@ -343,7 +344,25 @@ export function validateDocument(root: RecordValue): LedgerDocument {
       // defaults, so pre-/19 documents parse unchanged in effect.
       sshEnabled: item.sshEnabled !== false,
       // Legacy sftpEnabled is accepted and ignored (2026-12-27).
-      monitorEnabled: item.monitorEnabled !== false,
+      // Monitoring switches (ledger/28): a specified legacy
+      // monitorEnabled sets both; absent keys default to on.
+      // The parsed device carries only the two split switches
+      // (never the legacy key, so no reader can mistake the
+      // OR for an instruction to set both).
+      ...resolveDeviceMonitorSwitches({
+        monitorEnabled:
+          typeof item.monitorEnabled === "boolean"
+            ? item.monitorEnabled
+            : undefined,
+        activeEnabled:
+          typeof item.activeEnabled === "boolean"
+            ? item.activeEnabled
+            : undefined,
+        statusEnabled:
+          typeof item.statusEnabled === "boolean"
+            ? item.statusEnabled
+            : undefined,
+      }),
       adminWebEnabled: item.adminWebEnabled === true,
       adminWebScheme:
         item.adminWebScheme === "http" || item.adminWebScheme === "https"

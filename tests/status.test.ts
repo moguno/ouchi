@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../server/app";
 import { PortalDatabase } from "../server/db";
 import { StatusStore, worstStatusLevel } from "../server/status";
+import { parse as parseYaml } from "yaml";
 
 const fixtureSeedPath = fileURLToPath(
   new URL("./fixtures/home-lab-seed.sql", import.meta.url),
@@ -1241,7 +1242,18 @@ describe("status API", () => {
     const yaml = await (await app.request("/api/export?project=1")).text();
     expect(yaml).toContain("sshEnabled: false");
     expect(yaml).not.toContain("sftpEnabled");
-    expect(yaml).toContain("monitorEnabled: false");
+    // Ledger/28 emits the split switches (false only), never
+    // the legacy combined key.
+    expect(yaml).toContain("activeEnabled: false");
+    expect(yaml).toContain("statusEnabled: false");
+    // (Services/interfaces still carry their own
+    // monitorEnabled; the device key is gone.)
+    const exportedDevice = (
+      parseYaml(yaml) as { devices: Array<Record<string, unknown>> }
+    ).devices.find((item) => item.hostname === device.hostname)!;
+    expect(exportedDevice).not.toHaveProperty("monitorEnabled");
+    expect(exportedDevice.activeEnabled).toBe(false);
+    expect(exportedDevice.statusEnabled).toBe(false);
     expect(yaml).toContain("adminWebEnabled: true");
     expect(yaml).toContain('adminWebScheme: "https"');
     expect(yaml).toContain("adminWebPort: 8443");
@@ -1271,8 +1283,8 @@ describe("status API", () => {
     // A /18 document (no switch keys at all) still imports,
     // with the devices sitting at the defaults.
     const legacyYaml = yaml
-      .replace("ouchi-ledger/27", "ouchi-ledger/18")
-      .replace(/^.*(sshEnabled|sftpEnabled|monitorEnabled|adminWeb).*$/gm, "");
+      .replace("ouchi-ledger/28", "ouchi-ledger/18")
+      .replace(/^.*(sshEnabled|sftpEnabled|monitorEnabled|activeEnabled|statusEnabled|adminWeb).*$/gm, "");
     const legacyImported = await app.request("/api/import", {
       method: "POST",
       headers: { "Content-Type": "text/yaml" },

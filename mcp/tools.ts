@@ -1208,6 +1208,15 @@ function deviceBody(args: ToolArguments): PortalDeviceInput {
     ...(Object.hasOwn(args, "adminForwardPort")
       ? { adminForwardPort: args.adminForwardPort as number | null }
       : {}),
+    ...(Object.hasOwn(args, "activeEnabled")
+      ? { activeEnabled: args.activeEnabled as boolean }
+      : {}),
+    ...(Object.hasOwn(args, "statusEnabled")
+      ? { statusEnabled: args.statusEnabled as boolean }
+      : {}),
+    ...(Object.hasOwn(args, "monitorEnabled")
+      ? { monitorEnabled: args.monitorEnabled as boolean }
+      : {}),
     meterEnabled: args.meterEnabled as boolean,
     description: args.description as string | null | undefined,
     ...(Object.hasOwn(args, "announcement")

@@ -337,7 +337,7 @@ test("packageUpdatesItems: キャッシュ7日境界（6日は警告なし／7�
     unit: "days",
     alarm: {
       level: "warning",
-      message: "Package cache not updated for 7+ days",
+      message: "パッケージ情報が7日前です",
     },
   });
   assert.ok(cacheAge(packageUpdatesItems(info(daysAgo(30)), nowMs)).alarm);
@@ -373,7 +373,7 @@ test("buildReportFromValues: Package updates は map 1項目で要素警報付�
         unit: "days",
         alarm: {
           level: "warning",
-          message: "Package cache not updated for 7+ days",
+          message: "パッケージ情報が10日前です",
         },
       },
     },

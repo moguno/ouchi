@@ -129,7 +129,7 @@ describe("statusBubbleMaps", () => {
     expect(maps.byDeviceNetwork.size).toBe(0);
   });
 
-  it("ranks the tiers: active timeout, device timeout, active NG, status alarms", () => {
+  it("keeps reachability and status alarms as independent items", () => {
     const maps = statusBubbleMaps(
       {
         timeoutSeconds: 300,
@@ -152,23 +152,28 @@ describe("statusBubbleMaps", () => {
       },
       structure,
     );
-    // Device 1: the active NG (tier 2 — a received unreachable)
-    // outranks the device NG (tier 4) on every card of the
-    // device; the report's message travels with the bubble.
-    expect(maps.byDeviceNetwork.get("1:net-a")).toEqual({
+    // Device 1: the active NG and the status alarm coexist as
+    // independent items on every card; neither masks the other.
+    const expected1 = {
       kind: "alert",
       message: "ping 応答なし",
       level: "err",
-    });
-    expect(maps.byDeviceNetwork.get("1:net-b")).toEqual({
-      kind: "alert",
-      message: "ping 応答なし",
-      level: "err",
-    });
-    // Device 2: the active timeout (tier 1) with its fixed wording.
+      items: [
+        { kind: "alert", message: "ping 応答なし", level: "err" },
+        {
+          kind: "alert",
+          alarms: [{ key: "Disks", level: "err", message: "ディスク満杯" }],
+          level: "err",
+        },
+      ],
+    };
+    expect(maps.byDeviceNetwork.get("1:net-a")).toEqual(expected1);
+    expect(maps.byDeviceNetwork.get("1:net-b")).toEqual(expected1);
+    // Device 2: the active timeout with its fixed wording.
     expect(maps.byDeviceNetwork.get("2:net-a")).toEqual({
       kind: "timeout",
       label: "到達ステータス不明",
+      items: [{ kind: "timeout", label: "到達ステータス不明" }],
     });
   });
 
@@ -189,14 +194,13 @@ describe("statusBubbleMaps", () => {
       },
       structure,
     );
-    expect(timedOut.byDeviceNetwork.get("1:net-a")).toEqual({
+    const timedOutExpected = {
       kind: "timeout",
-      label: "デバイス情報不明",
-    });
-    expect(timedOut.byDeviceNetwork.get("1:net-b")).toEqual({
-      kind: "timeout",
-      label: "デバイス情報不明",
-    });
+      label: "ステータス取得できません",
+      items: [{ kind: "timeout", label: "ステータス取得できません" }],
+    };
+    expect(timedOut.byDeviceNetwork.get("1:net-a")).toEqual(timedOutExpected);
+    expect(timedOut.byDeviceNetwork.get("1:net-b")).toEqual(timedOutExpected);
 
     const ng = statusBubbleMaps(
       {
@@ -233,16 +237,25 @@ describe("statusBubbleMaps", () => {
         { key: "CPU", level: "warning", message: "CPU 99%" },
       ],
       level: "err",
+      items: [
+        {
+          kind: "alert",
+          alarms: [
+            { key: "Disks", level: "err", message: "Disk 98%" },
+            { key: "CPU", level: "warning", message: "CPU 99%" },
+          ],
+          level: "err",
+        },
+      ],
     };
     expect(ng.byDeviceNetwork.get("1:net-a")).toEqual(expected);
     expect(ng.byDeviceNetwork.get("1:net-b")).toEqual(expected);
   });
 
-  it("a device status timeout outranks an active NG", () => {
-    // Timeouts lead the tiers (2026-12-10 priority): while the
-    // status channel is silent, the fixed unknown display wins
-    // over the reachability error — stale alarms never cycle,
-    // and the fresher-looking active word does not mask the gap.
+  it("a device status timeout and an active NG coexist", () => {
+    // Independent items (2026-12-28): the red reachability
+    // message and the purple status-unavailable label cycle;
+    // stale alarms themselves never appear.
     const maps = statusBubbleMaps(
       {
         timeoutSeconds: 300,
@@ -258,8 +271,13 @@ describe("statusBubbleMaps", () => {
       structure,
     );
     expect(maps.byDeviceNetwork.get("1:net-a")).toEqual({
-      kind: "timeout",
-      label: "デバイス情報不明",
+      kind: "alert",
+      message: "到達不可",
+      level: "err",
+      items: [
+        { kind: "alert", message: "到達不可", level: "err" },
+        { kind: "timeout", label: "ステータス取得できません" },
+      ],
     });
   });
 
@@ -639,6 +657,13 @@ describe("display.* three-mode resolution (2026-12-13)", () => {
       kind: "alert",
       alarms: [{ key: "Temp", level: "err", message: "熱い" }],
       level: "err",
+      items: [
+        {
+          kind: "alert",
+          alarms: [{ key: "Temp", level: "err", message: "熱い" }],
+          level: "err",
+        },
+      ],
     });
   });
 });

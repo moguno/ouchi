@@ -10,8 +10,11 @@ import {
   DISCOVERY_TTL_SECONDS,
   DiscoveryFragmentReporter,
   parseArpTable,
+  probeTcpPort,
+  probeUnregisteredPorts,
   FRAGMENT_TTL_SECONDS,
 } from "../src/discovery.js";
+import { createServer } from "node:net";
 
 /** 巡回が有効化されたネットワークのフィクスチャ。 */
 function enabledNetwork(fields) {
@@ -607,9 +610,124 @@ test("runDiscovery: ARP で引けた MAC をインターフェースかけらに
   });
   const arpTableFn = () =>
     new Map([["192.168.0.1", "b8:27:eb:12:34:56"]]);
-  await runDiscovery({ client, ping, ...silent, fragments, arpTableFn });
+  await runDiscovery({
+    client,
+    ping,
+    ...silent,
+    fragments,
+    arpTableFn,
+    probe: async () => false,
+  });
   assert.deepEqual(fragmentReports[0].report.interfaces, [
     { ip: "192.168.0.1", mac: "b8:27:eb:12:34:56", route: [] },
     { ip: "192.168.0.2", route: [] },
+  ]);
+});
+
+test("probeTcpPort: 22 は SSH バナー、他ポートは接続可否で判定する", async () => {
+  const sshServer = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.write("SSH-2.0-test\r\n");
+  });
+  const plainServer = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.write("hello\r\n");
+  });
+  await Promise.all([
+    new Promise((resolve) => sshServer.listen(0, "127.0.0.1", resolve)),
+    new Promise((resolve) => plainServer.listen(0, "127.0.0.1", resolve)),
+  ]);
+  try {
+    // SSH バナー判定（実ポート22は使えないので明示指定）。
+    assert.equal(
+      await probeTcpPort("127.0.0.1", sshServer.address().port, {
+        expectSshBanner: true,
+      }),
+      true,
+    );
+    assert.equal(
+      await probeTcpPort("127.0.0.1", plainServer.address().port, {
+        expectSshBanner: true,
+      }),
+      false,
+    );
+    // バナー不要のポートは接続可否だけ。
+    assert.equal(
+      await probeTcpPort("127.0.0.1", plainServer.address().port),
+      true,
+    );
+  } finally {
+    sshServer.close();
+    plainServer.close();
+  }
+  // 閉じているポートは false。
+  const closed = createServer();
+  await new Promise((resolve) => closed.listen(0, "127.0.0.1", resolve));
+  const closedPort = closed.address().port;
+  await new Promise((resolve) => closed.close(resolve));
+  assert.equal(await probeTcpPort("127.0.0.1", closedPort), false);
+});
+
+test("probeUnregisteredPorts: 登録済みIPを除き 22/80/443 だけ確認する", async () => {
+  const probed = [];
+  const open = await probeUnregisteredPorts(
+    ["192.168.0.11", "192.168.0.87"],
+    new Set(["192.168.0.11"]),
+    async (ip, port) => {
+      probed.push(`${ip}:${port}`);
+      return port !== 443;
+    },
+  );
+  assert.deepEqual(probed.sort(), [
+    "192.168.0.87:22",
+    "192.168.0.87:443",
+    "192.168.0.87:80",
+  ]);
+  assert.deepEqual(open, [
+    { ip: "192.168.0.87", port: 22 },
+    { ip: "192.168.0.87", port: 80 },
+  ]);
+});
+
+test("runDiscovery: 未登録IPの開いているポートをサービスかけらで報告する", async () => {
+  const client = fakeDiscoveryClient({
+    networks: [
+      enabledNetwork({
+        id: 1,
+        projectId: 10,
+        name: "おうちLAN",
+        cidr: "192.168.0.0/29",
+      }),
+    ],
+  });
+  const fragmentReports = [];
+  client.fetchProjects = async () => [{ id: 10 }];
+  // 192.168.0.1 は台帳登録済み（プロジェクト10）。
+  client.fetchDevices = async () => [ledgerDevice(2, 10, "192.168.0.1")];
+  client.reportDiscovery = async (projectId, report) => {
+    fragmentReports.push({ projectId, report });
+    return { ok: true, status: 200 };
+  };
+  const fragments = fragmentReporter(client);
+  const ping = async (ip) => ({
+    kind: "result",
+    lossPercent: ip === "192.168.0.1" || ip === "192.168.0.2" ? 0 : 100,
+  });
+  const probed = [];
+  const probe = async (ip, port) => {
+    probed.push(`${ip}:${port}`);
+    return port === 22 || port === 443;
+  };
+  await runDiscovery({ client, ping, ...silent, fragments, probe });
+  // 登録済みの .1 へは接続確認しない。
+  assert.deepEqual(probed.sort(), [
+    "192.168.0.2:22",
+    "192.168.0.2:443",
+    "192.168.0.2:80",
+  ]);
+  // scheme なし・直接観測（route 空）のサービスかけら。
+  assert.deepEqual(fragmentReports[0].report.services, [
+    { ip: "192.168.0.2", port: 22, protocol: "tcp", route: [] },
+    { ip: "192.168.0.2", port: 443, protocol: "tcp", route: [] },
   ]);
 });

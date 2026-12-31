@@ -286,7 +286,12 @@ export async function runInitialSetup(event, deps = {}) {
       sshUser: device.sshUser ?? null,
       sshPort: device.sshPort ?? null,
       sshEnabled: device.sshEnabled !== false,
-      monitorEnabled: device.monitorEnabled !== false,
+      // 監視スイッチは現在値を保つ（旧 monitorEnabled を送ると
+      // 両方へ反映されて片側だけの設定が潰れる）。
+      activeEnabled:
+        (device.activeEnabled ?? device.monitorEnabled) !== false,
+      statusEnabled:
+        (device.statusEnabled ?? device.monitorEnabled) !== false,
       adminWebEnabled: device.adminWebEnabled === true,
       adminWebScheme: device.adminWebScheme ?? null,
       adminWebPort: device.adminWebPort ?? null,

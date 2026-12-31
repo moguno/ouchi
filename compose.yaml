@@ -2,14 +2,14 @@
 # Bump them when preparing a new release.
 services:
   ouchi-portal:
-    image: ghcr.io/moguno/ouchi:2.0.0-rc15
+    image: ghcr.io/moguno/ouchi:2.0.0-rc16
     container_name: ouchi-portal
     restart: unless-stopped
     ports:
       - "3000:3000"
       # Self-signed HTTPS (same portal). A LAN origin over
-      # HTTPS is a secure context, which the browser-side SSH
-      # key vault (OPFS) and the async Clipboard API require;
+      # HTTPS is a secure context, which the async Clipboard
+      # API requires;
       # the browser shows a warning on first visit because the
       # certificate is self-signed. The certificate is
       # generated on first start and kept in the ouchi-data
@@ -28,37 +28,40 @@ services:
       # pochi talk to it over the socket, and pochi's own
       # event/callback socket (pochi.sock) lives here too.
       OUCHI_SOCKET_DIR: /run/ouchi
+      # ouchi-held SSH keys + the ssh-agent socket shared
+      # only with pochi (signing only; pochi cannot copy keys).
+      OUCHI_KEYS_DIR: /app/keys
+      OUCHI_SSH_AGENT_DIR: /run/ouchi-agent
       # OUCHI_HTTPS_PORT: "3443" # "0" disables HTTPS
       # OUCHI_TLS_CERT: /app/data/tls/custom.crt # real cert…
       # OUCHI_TLS_KEY: /app/data/tls/custom.key  # …and its key
       # Built-in SSH terminal (enabled by default): the portal
       # spawns a disposable sandbox container per session via
-      # the Docker socket mounted below. The sandbox image is
-      # the pochi image (it carries openssh-client).
+      # the Docker socket mounted below. The sandbox uses the
+      # dedicated ouchi-terminal image (shell + OpenSSH client
+      # only; not the pochi image). It is not a compose
+      # service: the portal pulls it on first terminal use.
       OUCHI_TERMINAL_DOCKER_SOCKET: /var/run/docker.sock
-      OUCHI_TERMINAL_IMAGE: ghcr.io/moguno/ouchi-pochi:2.0.0-rc15
+      OUCHI_TERMINAL_IMAGE: ghcr.io/moguno/ouchi-terminal:2.0.0-rc16
     volumes:
       - ouchi-data:/app/data
+      - ouchi-keys:/app/keys
+      - ouchi-agent:/run/ouchi-agent
       - ouchi-sockets:/run/ouchi
       # WARNING: the Docker socket is root-equivalent on the
       # host, and ouchi has no login authentication — anyone
       # who can open the portal can use the terminal (and, via
       # the socket, effectively the host). Trusted LAN only;
       # never expose this to the internet. To disable the
-      # terminal, remove this mount, the two OUCHI_TERMINAL_*
-      # entries above, and group_add below.
+      # terminal, remove this mount and the two
+      # OUCHI_TERMINAL_* entries above.
+      # No group setting is needed: the image entrypoint
+      # reads the socket's group id at startup, grants it to
+      # the node user the portal runs as, then drops to node.
       - /var/run/docker.sock:/var/run/docker.sock
-    # The portal runs as uid 1000 (node); it needs the host's
-    # docker group to open the socket. The group id varies by
-    # distro (999 on Debian/Ubuntu, 989 on Fedora, …). If the
-    # terminal fails to start, set DOCKER_GID to the output of
-    # `getent group docker | cut -d: -f3` on the host, e.g.
-    # `DOCKER_GID=989 docker compose up -d`.
-    group_add:
-      - "${DOCKER_GID:-999}"
 
   ouchi-mcp:
-    image: ghcr.io/moguno/ouchi:2.0.0-rc15
+    image: ghcr.io/moguno/ouchi:2.0.0-rc16
     container_name: ouchi-mcp
     restart: unless-stopped
     command: ["node", "mcp-dist/index.js"]
@@ -88,7 +91,7 @@ services:
   # ping sweep and NIC observation see the real LAN instead
   # of a container bridge. To not run it, remove this service.
   ouchi-pochi:
-    image: ghcr.io/moguno/ouchi-pochi:2.0.0-rc15
+    image: ghcr.io/moguno/ouchi-pochi:2.0.0-rc16
     container_name: ouchi-pochi
     restart: unless-stopped
     network_mode: host
@@ -103,9 +106,12 @@ services:
       # POCHI_INTERVAL_SECONDS: "60"
       # POCHI_WARN_PERCENT: "85"
       # POCHI_ERR_PERCENT: "95"
-    # The SSH key pair and the OS icon table are all pochi persists.
+    # Keys live in ouchi; pochi borrows the agent socket.
+    # Its own volume now only holds the OS icon table (and a
+    # pre-move key, imported into ouchi on first start).
     volumes:
       - ouchi-pochi-data:/data
+      - ouchi-agent:/run/ouchi-agent
       - ouchi-sockets:/run/ouchi
     depends_on:
       - ouchi-portal
@@ -117,6 +123,8 @@ services:
 
 volumes:
   ouchi-data:
+  ouchi-keys:
+  ouchi-agent:
   ouchi-pochi-data:
   # Shared Unix sockets (ouchi.sock / pochi.sock). All bundled
   # containers run as the same uid (node); the images create

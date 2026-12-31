@@ -1,6 +1,12 @@
 import "./styles/portal-board.css";
 import "./styles/portal-board-v2.css";
-import { useEffect, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { GenericServiceMark } from "./genericIcons";
 import { ServiceIcon } from "./icons";
 import { iconifyIconUrl, parseIconReference } from "./iconCatalog";
@@ -27,7 +33,9 @@ import {
   SshConnectMenuButton,
 } from "./SshConnectMenu";
 import type {
+  StatusAlarmInfo,
   StatusBubbleInfo,
+  StatusBubbleItem,
   StatusBubbleKind,
 } from "./statusPresentation";
 import { PluginActionMenuButton } from "./PluginActionMenu";
@@ -47,6 +55,21 @@ const BUBBLE_LABELS: Record<StatusBubbleKind, string> = {
   timeout: "ステータス不明（タイムアウト）",
 };
 
+/** How far a small tile bubble must shift right so its left
+ * edge stops at `minLeft` (relative to the tile). The pill is
+ * right-anchored clear of the hamburger, so on a first-column
+ * tile a wide pill spilled past the card's left edge
+ * (2026-12-28); shifting right keeps the label readable
+ * instead of ellipsizing it away. */
+export function bubbleShiftRight(
+  offsetLeft: number,
+  currentShift: number,
+  minLeft: number,
+): number {
+  const unshiftedLeft = offsetLeft - currentShift;
+  return Math.max(0, minLeft - unshiftedLeft);
+}
+
 export function StatusBubble({
   info,
   announcement,
@@ -60,20 +83,68 @@ export function StatusBubble({
   announcement?: string | null;
   small?: boolean;
 }) {
-  const alarms = info?.alarms ?? [];
   const announcements = announcementLines(announcement);
-  // Cycle slots: one per announcement line, then one per
-  // alarm, or the single non-alarm bubble (timeout / message).
-  const alarmSlots = info ? Math.max(alarms.length, 1) : 0;
-  const slotCount = alarmSlots + announcements.length;
+  // Cycle slots: one per announcement line, then the bubble
+  // items in order — reachability and status are independent
+  // items (2026-12-28), and an alarm item expands to one slot
+  // per alarm. A service bubble is a single item.
+  const bubbleItems = info
+    ? info.items && info.items.length > 0
+      ? info.items
+      : [info]
+    : [];
+  const bubbleSlots: Array<{
+    item: StatusBubbleItem;
+    alarm?: StatusAlarmInfo;
+  }> = [];
+  for (const item of bubbleItems) {
+    if (item.alarms && item.alarms.length > 0) {
+      for (const alarm of item.alarms) {
+        bubbleSlots.push({ item, alarm });
+      }
+    } else {
+      bubbleSlots.push({ item });
+    }
+  }
+  const slotCount = bubbleSlots.length + announcements.length;
   const cycleKey = [
     announcements.join("\n"),
-    ...alarms.map(
-      (alarm) => `${alarm.key}:${alarm.level}:${alarm.message ?? ""}`,
+    ...bubbleSlots.map(
+      ({ item, alarm }) =>
+        `${item.kind}:${item.message ?? ""}:${item.label ?? ""}:${
+          alarm ? `${alarm.key}:${alarm.level}:${alarm.message ?? ""}` : ""
+        }`,
     ),
-    info ? `${info.kind}:${info.message ?? ""}:${info.label ?? ""}` : "",
   ].join("|");
   const [index, setIndex] = useState(0);
+  // Left-edge clamp for small tile bubbles (see bubbleShiftRight):
+  // measured from layout offsets, which ignore the pop/bob
+  // transform, and applied as a negative right margin so the
+  // animation keeps owning `transform`.
+  const bubbleRef = useRef<HTMLSpanElement | null>(null);
+  const [shift, setShift] = useState(0);
+  const shiftRef = useRef(0);
+  useLayoutEffect(() => {
+    if (!small) {
+      return;
+    }
+    const measure = () => {
+      const el = bubbleRef.current;
+      if (!el || !el.offsetParent) {
+        return;
+      }
+      // -11px: the card's 13px padding minus a 2px inset, so a
+      // first-column tile's pill stops at the card's left edge.
+      const next = bubbleShiftRight(el.offsetLeft, shiftRef.current, -11);
+      if (Math.abs(next - shiftRef.current) > 0.5) {
+        shiftRef.current = next;
+        setShift(next);
+      }
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  });
   useEffect(() => {
     setIndex(0);
   }, [cycleKey]);
@@ -104,6 +175,9 @@ export function StatusBubble({
       </span>
     ) : null;
   const showingAnnouncement = slot < announcements.length;
+  const clamped = small && shift > 0;
+  const bubbleStyle =
+    clamped ? { marginRight: -shift } : undefined;
   if (showingAnnouncement) {
     const fullText = announcements[slot];
     const text =
@@ -118,10 +192,13 @@ export function StatusBubble({
           "ouchi-status-bubble--announcement",
           "ouchi-status-bubble--text",
           small ? "ouchi-status-bubble--small" : "",
+          clamped ? "ouchi-status-bubble--clamped-left" : "",
         ]
           .filter(Boolean)
           .join(" ")}
+        ref={bubbleRef}
         role="img"
+        style={bubbleStyle}
       >
         <span className="ouchi-status-bubble-label">
           <MegaphoneIcon size={small ? 11 : 13} />
@@ -131,12 +208,9 @@ export function StatusBubble({
       </span>
     );
   }
-  const { kind, message, label } = info!;
-  const alarmIndex = slot - announcements.length;
-  const currentAlarm =
-    alarms.length > 0
-      ? alarms[alarmIndex % alarms.length]
-      : undefined;
+  const current = bubbleSlots[slot - announcements.length];
+  const { kind, message, label } = current.item;
+  const currentAlarm = current.alarm;
   const alarmText = currentAlarm
     ? (currentAlarm.message ?? currentAlarm.key)
     : null;
@@ -152,10 +226,14 @@ export function StatusBubble({
     fullText && !small && fullText.length > 20
       ? `${fullText.slice(0, 20)}…`
       : fullText;
-  const spoken =
-    alarms.length > 0
-      ? alarms.map((alarm) => alarm.message ?? alarm.key).join("、")
-      : (message ?? label);
+  const spoken = bubbleItems
+    .flatMap((item) =>
+      item.alarms && item.alarms.length > 0
+        ? item.alarms.map((alarm) => alarm.message ?? alarm.key)
+        : [item.message ?? item.label],
+    )
+    .filter(Boolean)
+    .join("、");
   // The icon follows the bubble kind (the worst level, like the
   // colour), not the alarm currently cycling through. A
   // colour-only bubble (no text) shows the icon alone.
@@ -174,10 +252,13 @@ export function StatusBubble({
         // position badge fits inside.
         text || indexBadge ? "ouchi-status-bubble--text" : "",
         icon && !text && !indexBadge ? "ouchi-status-bubble--icon" : "",
+        clamped ? "ouchi-status-bubble--clamped-left" : "",
       ]
         .filter(Boolean)
         .join(" ")}
+      ref={bubbleRef}
       role="img"
+      style={bubbleStyle}
     >
       {text || icon ? (
         <span className="ouchi-status-bubble-label">

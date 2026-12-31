@@ -16,6 +16,7 @@ import {
   type ReportDetailViewData,
   type ReportMetaViewData,
 } from "./apiClient";
+import { ReportIcon } from "./icons";
 
 // Report inbox (2026-12-17): a flat mailbox per project, as in
 // the confirmed mock — list on the left (level icon, title,
@@ -97,6 +98,35 @@ export function reportBodyText(report: ReportDetailViewData): string {
   return parts.join("\n\n");
 }
 
+// Copy button with transient feedback: the label itself becomes
+// 「コピーしました」 for a moment, so no extra notice area is
+// needed (Tips detail relies on this button for the public key).
+function PreCopyButton({ text }: { text: string }) {
+  const [label, setLabel] = useState("コピー");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <button
+      aria-label="このコードをコピー"
+      aria-live="polite"
+      className="ouchi-report-pre-copy"
+      onClick={() => {
+        void navigator.clipboard
+          .writeText(text)
+          .then(() => setLabel("コピーしました"))
+          .catch(() => setLabel("コピーできませんでした"))
+          .finally(() => {
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => setLabel("コピー"), 2000);
+          });
+      }}
+      type="button"
+    >
+      {label}
+    </button>
+  );
+}
+
 // Minimal Markdown for text blocks, rendered as React elements
 // only — raw HTML in the source is shown as text, never
 // interpreted, which is the sanitization the contract requires.
@@ -175,16 +205,7 @@ export function MarkdownText({ text }: { text: string }) {
             <pre>
               <code>{preText}</code>
             </pre>
-            <button
-              aria-label="このコードをコピー"
-              className="ouchi-report-pre-copy"
-              onClick={() => {
-                void navigator.clipboard.writeText(preText).catch(() => {});
-              }}
-              type="button"
-            >
-              コピー
-            </button>
+            <PreCopyButton text={preText} />
           </div>,
         );
         code = null;
@@ -236,16 +257,7 @@ export function MarkdownText({ text }: { text: string }) {
         <pre>
           <code>{preText}</code>
         </pre>
-        <button
-          aria-label="このコードをコピー"
-          className="ouchi-report-pre-copy"
-          onClick={() => {
-            void navigator.clipboard.writeText(preText).catch(() => {});
-          }}
-          type="button"
-        >
-          コピー
-        </button>
+        <PreCopyButton text={preText} />
       </div>,
     );
   }
@@ -435,6 +447,7 @@ export function ReportView({
   return (
     <main className="ouchi-report-view">
       <header className="ouchi-report-view-head">
+        <ReportIcon className="ouchi-view-header-icon" size={24} />
         <h1>レポート</h1>
       </header>
       <div className="ouchi-report-view-body">

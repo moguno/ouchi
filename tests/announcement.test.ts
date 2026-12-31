@@ -247,7 +247,7 @@ describe("announcement （アナウンス）", () => {
       await app.request("/api/export?project=1")
     ).text();
     const document = parseYaml(exported) as any;
-    expect(document.format).toBe("ouchi-ledger/27");
+    expect(document.format).toBe("ouchi-ledger/28");
     expect(
       document.devices.find(
         (item: any) => item.hostname === "announce-ledger",

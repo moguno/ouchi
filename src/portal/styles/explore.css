@@ -1,7 +1,7 @@
 /* 探索 view (2026-12-22, cards 2026-12-24): volatile
    discovery fragments. Layout follows the card mock: title +
-   unregistered total, three kind tabs with badges, fragment
-   cards with registered ones dimmed. No detail pane: each
+   unregistered total, three kind tabs with badges, and
+   unregistered fragment cards only. No detail pane: each
    card carries its detail rows and, while unregistered, a
    top-right hamburger menu. Header/tabs/type unified with
    the other views 2026-12-27. */
@@ -132,9 +132,19 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  cursor: pointer;
   min-height: 122px;
   min-width: 0;
   padding: 14px 16px 13px;
+  transition: border-color 120ms ease;
+}
+
+.ouchi-explore-card:hover {
+  border-color: #c3ccd4;
+}
+
+.ouchi-explore-card.is-selected {
+  border-color: var(--ouchi-accent);
 }
 
 .ouchi-explore-card-top,
@@ -150,18 +160,22 @@
   justify-content: flex-start;
 }
 
-.ouchi-explore-state-icon {
+.ouchi-explore-state {
+  align-items: center;
+  color: #2563eb;
   display: inline-flex;
   flex: none;
+  flex-direction: column;
+  gap: 1px;
   margin-left: -4px;
+  min-width: 36px;
 }
 
-.ouchi-explore-state-icon.is-unresolved {
-  color: #2563eb;
-}
-
-.ouchi-explore-state-icon.is-resolved {
-  color: #2e9e62;
+.ouchi-explore-state-label {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .ouchi-explore-card-key {
@@ -392,4 +406,23 @@
   .ouchi-explore-list {
     padding: 14px 14px 20px;
   }
+}
+
+/* Open probed ports on an unregistered interface card
+   (2026-12-31): rounded lavender chips under the detail rows. */
+.ouchi-explore-port-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.ouchi-explore-port-chip {
+  background: #e7e5fb;
+  border-radius: 999px;
+  color: #4b3fd6;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  padding: 1px 10px;
 }

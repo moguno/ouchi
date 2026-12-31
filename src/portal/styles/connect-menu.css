@@ -51,9 +51,10 @@
   white-space: nowrap;
 }
 
-/* Jump items (ステータスを見る, 2026-12-27): label left,
+/* Jump items (items that move to another screen: edit items,
+   ステータスを見る, 管理画面を開く, 2026-12-27): label left,
    the open-in-new mark at the right end in the portal purple. */
-.ouchi-connect-menu button.ouchi-connect-menu-jump {
+.ouchi-connect-menu .ouchi-connect-menu-jump {
   display: flex;
   align-items: center;
   justify-content: space-between;

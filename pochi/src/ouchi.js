@@ -210,6 +210,21 @@ export class OuchiClient {
         : null;
   }
 
+  async fetchKeys() {
+    const response = await this.fetch(`${this.baseUrl}/api/keys`, {
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!response.ok) throw new Error(`鍵一覧の取得に失敗しました: HTTP ${response.status}`);
+    const payload = await response.json();
+    return Array.isArray(payload?.keys) ? payload.keys : [];
+  }
+
+  async createKey(body) {
+    const response = await this.postJson(`${this.baseUrl}/api/keys`, body);
+    if (!response.ok) throw new Error(`鍵の登録に失敗しました: HTTP ${response.status}`);
+    return response.json();
+  }
+
   async fetchTargets() {
     const response = await this.fetch(`${this.baseUrl}/api/monitoring/targets`, {
       signal: AbortSignal.timeout(this.timeoutMs),

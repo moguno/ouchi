@@ -1,5 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { OuchiPortal } from "./portal";
+import {
+  parseTerminalHash,
+  TerminalWindowPage,
+} from "./portal/terminal/TerminalWindow";
 
 const TAGLINES = [
   "AIと創る、おうちネットワーク",
@@ -10,6 +14,17 @@ const TAGLINES = [
 ];
 
 export default function App() {
+  // The terminal's own window loads `#/terminal?…`: render the
+  // terminal alone, without the portal around it (2026-12-29).
+  const [terminalWindow, setTerminalWindow] = useState(
+    () => parseTerminalHash(window.location.hash) !== null,
+  );
+  useEffect(() => {
+    const onHashChange = () =>
+      setTerminalWindow(parseTerminalHash(window.location.hash) !== null);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
   const yamlDemo = import.meta.env.VITE_PORTAL_DATA_SOURCE === "yaml";
   const yamlUrl =
     import.meta.env.VITE_SAMPLE_LEDGER_URL || "ouchi-ledger.sample.yaml";
@@ -23,6 +38,10 @@ export default function App() {
   const [tagline] = useState(
     () => TAGLINES[Math.floor(Math.random() * TAGLINES.length)],
   );
+
+  if (terminalWindow) {
+    return <TerminalWindowPage />;
+  }
 
   return (
     <main className="demo-page">

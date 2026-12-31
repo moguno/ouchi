@@ -1,46 +1,58 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import "./terminal.css";
-import {
-  addKey,
-  generateKeyPair,
-  legacyKeyCount,
-  loadKeys,
-  migrateLegacyKeys,
-  removeKey,
-  saveKeys,
-  setDefaultKey,
-  type StoredKey,
-} from "./keyVault";
+import { clearBrowserKeys, loadKeys } from "./keyVault";
 
-/** Management-screen 鍵 tab: the browser-side key list. Keys
- * live in OPFS under the portal origin (localStorage on
- * plain-HTTP origins where OPFS is unavailable); there is no
- * passphrase unlock. */
+type KeyPurpose = "monitor" | "terminal" | "plugin";
+const PURPOSE_LABELS: Record<KeyPurpose, string> = {
+  monitor: "監視用",
+  terminal: "対話用",
+  plugin: "プラグイン用",
+};
+
+interface ServerKey {
+  id: string;
+  name: string;
+  purpose: KeyPurpose;
+  publicKey: string;
+  fingerprint: string;
+  isDefault: boolean;
+}
+
+/** Management-screen 鍵 tab: ouchi-held keys (2026-12-28).
+ * Private keys live on the server and are never returned;
+ * this tab shows metadata + public keys. Browser-held keys
+ * from before the move can be imported once, then cleared. */
 export function KeysTab() {
-  const [keys, setKeys] = useState<StoredKey[]>();
-  const [legacyCount, setLegacyCount] = useState(0);
-  const [legacyPassphrase, setLegacyPassphrase] = useState("");
+  const [keys, setKeys] = useState<ServerKey[]>();
+  const [browserCount, setBrowserCount] = useState(0);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
+  const [newPurpose, setNewPurpose] = useState<KeyPurpose>("terminal");
   const [pastePrivate, setPastePrivate] = useState("");
+
+  const reload = useCallback(async () => {
+    const response = await fetch("/api/keys");
+    if (!response.ok) throw new Error("鍵を取得できませんでした");
+    const body = (await response.json()) as { keys: ServerKey[] };
+    setKeys(body.keys);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
+    void reload().catch(() => {
+      if (!cancelled) setKeys([]);
+    });
     void loadKeys()
       .then((loaded) => {
-        if (cancelled) return;
-        setKeys(loaded);
-        setLegacyCount(legacyKeyCount());
+        if (!cancelled) setBrowserCount(loaded.length);
       })
-      .catch(() => {
-        if (!cancelled) setKeys([]);
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reload]);
 
   async function run(action: () => Promise<void>) {
     setError(undefined);
@@ -52,9 +64,21 @@ export function KeysTab() {
     }
   }
 
-  async function adopt(next: StoredKey[]) {
-    await saveKeys(next);
-    setKeys(next);
+  async function api(path: string, init?: RequestInit) {
+    const response = await fetch(path, {
+      ...init,
+      headers: { "content-type": "application/json" },
+    });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        issues?: Array<{ message: string }>;
+      };
+      throw new Error(
+        body.issues?.[0]?.message ?? body.error ?? "失敗しました",
+      );
+    }
+    return response;
   }
 
   function copy(text: string, message: string) {
@@ -77,7 +101,7 @@ export function KeysTab() {
           ＋ 鍵を追加
         </button>
       </div>
-      <p className="ouchi-keys-note">鍵はサーバーに保存しません。</p>
+      <p className="ouchi-keys-note">鍵はouchiに保存します。</p>
 
       {error && (
         <p className="ouchi-keys-error" role="alert">
@@ -86,32 +110,35 @@ export function KeysTab() {
       )}
       {notice && <p className="ouchi-keys-notice">{notice}</p>}
 
-      {legacyCount > 0 && keys && (
-        <form
-          className="ouchi-keys-legacy"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void run(async () => {
-              setKeys(await migrateLegacyKeys(keys, legacyPassphrase));
-              setLegacyPassphrase("");
-              setLegacyCount(0);
-              setNotice("旧形式の鍵を移行しました");
-            });
-          }}
-        >
-          <span>旧形式の鍵が{legacyCount}件あります</span>
-          <input
-            aria-label="旧パスフレーズ"
-            autoComplete="current-password"
-            onChange={(event) => setLegacyPassphrase(event.target.value)}
-            placeholder="旧パスフレーズ"
-            type="password"
-            value={legacyPassphrase}
-          />
-          <button className="ouchi-keys-button" type="submit">
-            移行する
+      {browserCount > 0 && (
+        <div className="ouchi-keys-legacy">
+          <span>ブラウザに鍵が{browserCount}件あります</span>
+          <button
+            className="ouchi-keys-button"
+            onClick={() =>
+              void run(async () => {
+                const browserKeys = await loadKeys();
+                for (const key of browserKeys) {
+                  await api("/api/keys", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      name: key.name,
+                      purpose: "terminal",
+                      privateKey: key.privateKey,
+                    }),
+                  });
+                }
+                await clearBrowserKeys();
+                setBrowserCount(0);
+                await reload();
+                setNotice("ブラウザの鍵をouchiへ移しました");
+              })
+            }
+            type="button"
+          >
+            ouchiへ移す
           </button>
-        </form>
+        </div>
       )}
 
       {adding && keys && (
@@ -124,18 +151,40 @@ export function KeysTab() {
               value={newName}
             />
           </label>
+          <label>
+            用途
+            <select
+              aria-label="鍵の用途"
+              onChange={(event) =>
+                setNewPurpose(event.target.value as KeyPurpose)
+              }
+              value={newPurpose}
+            >
+              {(Object.keys(PURPOSE_LABELS) as KeyPurpose[]).map(
+                (purpose) => (
+                  <option key={purpose} value={purpose}>
+                    {PURPOSE_LABELS[purpose]}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
           <div className="ouchi-keys-add-actions">
             <button
               className="ouchi-keys-button"
               disabled={!newName.trim()}
               onClick={() =>
                 void run(async () => {
-                  const pair = await generateKeyPair(newName.trim());
-                  await adopt(
-                    await addKey(keys, newName.trim(), pair.privateKey),
-                  );
+                  await api("/api/keys", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      name: newName.trim(),
+                      purpose: newPurpose,
+                    }),
+                  });
                   setNewName("");
                   setAdding(false);
+                  await reload();
                 })
               }
               type="button"
@@ -161,12 +210,18 @@ export function KeysTab() {
               }
               onClick={() =>
                 void run(async () => {
-                  await adopt(
-                    await addKey(keys, newName.trim(), pastePrivate),
-                  );
+                  await api("/api/keys", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      name: newName.trim(),
+                      purpose: newPurpose,
+                      privateKey: pastePrivate,
+                    }),
+                  });
                   setNewName("");
                   setPastePrivate("");
                   setAdding(false);
+                  await reload();
                 })
               }
               type="button"
@@ -184,6 +239,7 @@ export function KeysTab() {
           <thead>
             <tr>
               <th>名前</th>
+              <th>用途</th>
               <th>公開鍵</th>
               <th />
             </tr>
@@ -197,6 +253,7 @@ export function KeysTab() {
                     <span className="ouchi-keys-default">既定</span>
                   )}
                 </td>
+                <td>{PURPOSE_LABELS[key.purpose]}</td>
                 <td className="ouchi-keys-public">
                   <code>{publicKeySummary(key.publicKey)}</code>
                   {key.fingerprint && (
@@ -206,16 +263,6 @@ export function KeysTab() {
                 <td className="ouchi-keys-row-actions">
                   <button
                     className="ouchi-keys-button"
-                    onClick={() =>
-                      copy(key.privateKey, "秘密鍵をコピーしました")
-                    }
-                    type="button"
-                  >
-                    秘密鍵をコピー
-                  </button>
-                  <button
-                    className="ouchi-keys-button"
-                    disabled={!key.publicKey}
                     onClick={() =>
                       copy(key.publicKey, "公開鍵をコピーしました")
                     }
@@ -227,9 +274,13 @@ export function KeysTab() {
                     <button
                       className="ouchi-keys-button"
                       onClick={() =>
-                        void run(async () =>
-                          adopt(setDefaultKey(keys, key.id)),
-                        )
+                        void run(async () => {
+                          await api(`/api/keys/${key.id}`, {
+                            method: "PATCH",
+                            body: JSON.stringify({ isDefault: true }),
+                          });
+                          await reload();
+                        })
                       }
                       type="button"
                     >
@@ -239,7 +290,12 @@ export function KeysTab() {
                   <button
                     className="ouchi-keys-delete"
                     onClick={() =>
-                      void run(async () => adopt(removeKey(keys, key.id)))
+                      void run(async () => {
+                        await api(`/api/keys/${key.id}`, {
+                          method: "DELETE",
+                        });
+                        await reload();
+                      })
                     }
                     type="button"
                   >
@@ -262,7 +318,6 @@ function publicKeySummary(publicKey: string): string {
 }
 
 function fingerprintSummary(fingerprint: string): string {
-  // SHA256:xxxx…yyyy, as in the mock.
   if (fingerprint.length <= 18) return fingerprint;
   return `${fingerprint.slice(0, 11)}…${fingerprint.slice(-4)}`;
 }

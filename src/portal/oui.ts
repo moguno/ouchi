@@ -19,9 +19,14 @@ import {
  * OUIs the table does not list (locally administered and
  * unassigned blocks included).
  */
-export function macVendorName(mac: string): string | undefined {
+function macHex(mac: string): string | undefined {
   const hex = mac.replace(/[:\-]/g, "").toUpperCase();
-  if (!/^[0-9A-F]{12}$/.test(hex)) {
+  return /^[0-9A-F]{12}$/.test(hex) ? hex : undefined;
+}
+
+export function macVendorName(mac: string): string | undefined {
+  const hex = macHex(mac);
+  if (!hex) {
     return undefined;
   }
   const oui = hex.slice(0, 6);
@@ -43,4 +48,24 @@ export function macVendorName(mac: string): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * Display label for a MAC's vendor, shared by the IPAM hover
+ * and the 探索 card so both read the same: the vendor name
+ * when the OUI table resolves it, ランダムMAC when the
+ * locally administered bit (first octet, bit 1) is set, and
+ * ベンダー不明 otherwise. Undefined only for malformed input.
+ */
+export function macVendorLabel(mac: string): string | undefined {
+  const hex = macHex(mac);
+  if (!hex) {
+    return undefined;
+  }
+  const vendor = macVendorName(mac);
+  if (vendor) {
+    return vendor;
+  }
+  const firstOctet = parseInt(hex.slice(0, 2), 16);
+  return firstOctet & 0x02 ? "ランダムMAC" : "ベンダー不明";
 }

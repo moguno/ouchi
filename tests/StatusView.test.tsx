@@ -7,20 +7,17 @@ import {
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/portal/terminal/TerminalDialog", async (importOriginal) => {
-  const actual =
-    await importOriginal<
-      typeof import("../src/portal/terminal/TerminalDialog")
-    >();
-  return {
-    ...actual,
-    TerminalDialog: ({ target }: { target: unknown }) => (
-      <div aria-label="ターミナル" role="dialog">
-        {JSON.stringify(target)}
-      </div>
-    ),
-  };
-});
+// SSH opens the terminal in its own window (2026-12-29);
+// record the opens instead of spawning windows.
+const terminalOpens = vi.hoisted(
+  () => [] as Array<{ target: unknown; label?: string | null }>,
+);
+vi.mock("../src/portal/terminal/TerminalWindow", () => ({
+  openTerminalWindow: (target: unknown, label?: string | null) => {
+    terminalOpens.push({ target, label });
+    return true;
+  },
+}));
 
 import { StatusView } from "../src/portal/StatusView";
 import type { StatusResponseView } from "../src/portal/statusPresentation";
@@ -165,8 +162,141 @@ describe("StatusView", () => {
     expect(screen.queryByText("おうちGit")).toBeNull();
     // The timed-out device's metrics read as unknown — stale
     // numbers must not look alive.
-    expect(screen.getAllByText("デバイス情報不明").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("ステータス取得できません").length).toBeGreaterThan(0);
     expect(screen.queryByText("6 %")).toBeNull();
+  });
+
+  it("pairs each network name with its interface IP in one tuple row", () => {
+    const multi: PortalDataV2 = {
+      ...data,
+      networks: [
+        { id: "n1", name: "おうちLAN", accent: "#2563eb", sortOrder: 0 },
+        {
+          id: "n2",
+          name: "インターネット手前ネットワーク",
+          accent: "#4d7c0f",
+          sortOrder: 1,
+        },
+        { id: "n3", name: "OCIネットワーク", accent: "#b45309", sortOrder: 2 },
+      ],
+      devices: [
+        {
+          id: "1",
+          name: "fortigate",
+          petname: "FortiGate",
+          category: "network",
+          managementInterfaceId: "i1",
+        },
+      ],
+      // Interface order deliberately differs from the network
+      // display order: each row must still pair the IP with the
+      // network its own interface belongs to.
+      interfaces: [
+        { id: "i3", deviceId: "1", name: "wan2", networkId: "n3", ip: "192.168.10.2" },
+        { id: "i1", deviceId: "1", name: "lan", networkId: "n1", ip: "192.168.0.1" },
+        { id: "i2", deviceId: "1", name: "wan1", networkId: "n2", ip: "192.168.253.2" },
+        { id: "i4", deviceId: "1", name: "dmz", networkId: null, ip: "10.0.0.9" },
+      ],
+      services: [],
+    };
+    const { container } = render(<StatusView data={multi} status={status} />);
+    const card = container.querySelector('[data-status-device-id="1"]');
+    const rows = [
+      ...(card?.querySelectorAll(".ouchi-status-card-network-ip") ?? []),
+    ];
+    expect(
+      rows.map((row) => [
+        row.querySelector(".ouchi-status-card-network-name")?.textContent,
+        row.querySelector(".ouchi-status-card-network-ip-value")
+          ?.textContent,
+      ]),
+    ).toEqual([
+      ["おうちLAN", "192.168.0.1（管理）"],
+      ["インターネット手前ネットワーク", "192.168.253.2"],
+      ["OCIネットワーク", "192.168.10.2"],
+      ["", "10.0.0.9"],
+    ]);
+    // The network name keeps its network colour and carries the
+    // full name as a title for when CSS truncates it.
+    const longName = rows[1]?.querySelector(
+      ".ouchi-status-card-network-name",
+    ) as HTMLElement;
+    expect(longName.style.color).toBe("rgb(77, 124, 15)");
+    expect(longName.title).toBe("インターネット手前ネットワーク");
+    // The old separate network list / IP list are gone.
+    expect(card?.querySelector(".ouchi-status-card-networks")).toBeNull();
+    expect(card?.querySelector(".ouchi-status-card-ips")).toBeNull();
+  });
+
+  it("puts each card summary key and value in one row, with every range-map gauge", () => {
+    const summary: StatusResponseView = {
+      ...status,
+      devices: status.devices.map((device) =>
+        device.id === 1
+          ? {
+              ...device,
+              properties: {
+                CPU: {
+                  type: "range-double",
+                  current: 0.5,
+                  max: 100,
+                  unit: "%",
+                  important: true,
+                },
+                Disks: {
+                  type: "range-map-int",
+                  important: true,
+                  value: [
+                    {
+                      label: "/overlay",
+                      current: 19,
+                      max: 21,
+                      unit: "MB",
+                      alarm: { level: "warning", message: "ディスク91%" },
+                    },
+                  ],
+                },
+                Temp: {
+                  type: "range-map-double",
+                  important: true,
+                  value: Array.from({ length: 13 }, (_, index) => ({
+                    label: `temp${index}`,
+                    current: 40 + index,
+                    max: 100,
+                    unit: "°C",
+                  })),
+                },
+              },
+            }
+          : device,
+      ),
+    };
+    const { container } = render(
+      <StatusView data={data} status={summary} />,
+    );
+    const card = container.querySelector('[data-status-device-id="1"]');
+    const metrics = card?.querySelector(".ouchi-status-card-metrics");
+    const rows = metrics?.querySelectorAll(":scope > .ouchi-status-metric-row");
+    expect(rows).toHaveLength(3);
+    expect(rows?.[0].querySelector("dt")?.textContent).toBe("CPU");
+    expect(rows?.[0].querySelector("dd")?.textContent).toContain(
+      "0.5 / 100 %",
+    );
+    // The alarmed Disks row tints as a whole; its gauge is in
+    // the same row as the key, with no numeric value.
+    expect(rows?.[1].className).toContain(
+      "ouchi-status-metric-alarm--warning",
+    );
+    expect(rows?.[1].querySelector("dt")?.textContent).toBe("Disks");
+    expect(
+      rows?.[1].querySelectorAll(".ouchi-status-segmeter"),
+    ).toHaveLength(1);
+    expect(rows?.[1].querySelector("dd")?.textContent).toBe("");
+    // All thirteen Temp gauges stay in the Temp row.
+    expect(rows?.[2].querySelector("dt")?.textContent).toBe("Temp");
+    expect(
+      rows?.[2].querySelectorAll(".ouchi-status-segmeter"),
+    ).toHaveLength(13);
   });
 
   it("shows the map view's alarm bubble on cards, cycling several alarms", () => {
@@ -224,7 +354,7 @@ describe("StatusView", () => {
       const timeout = container.querySelector(
         ".ouchi-status-bubble--timeout",
       );
-      expect(timeout?.textContent).toBe("デバイス情報不明");
+      expect(timeout?.textContent).toBe("ステータス取得できません");
       // The header warning/error chip is abolished (2026-12-14):
       // the bubble carries the alarm state on its own.
       expect(container.querySelector(".ouchi-status-chip")).toBeNull();
@@ -233,11 +363,24 @@ describe("StatusView", () => {
     }
   });
 
-  it("dims the card of a monitoring-off device", () => {
+  it("dims the card only when both monitoring switches are off", () => {
     const unmonitored: PortalDataV2 = {
       ...data,
       devices: data.devices.map((device) =>
-        device.id === "2" ? { ...device, monitorEnabled: false } : device,
+        device.id === "2"
+          ? {
+              ...device,
+              monitorEnabled: false,
+              activeEnabled: false,
+              statusEnabled: false,
+            }
+          : {
+              ...device,
+              // Reachability-only still reads as monitored.
+              monitorEnabled: true,
+              activeEnabled: true,
+              statusEnabled: false,
+            },
       ),
     };
     render(<StatusView data={unmonitored} status={status} />);
@@ -323,18 +466,24 @@ describe("StatusView", () => {
     expect(categoryHeadings[2]).toContain("VM");
     expect(categoryHeadings[3]).toContain("SaaS");
     // NanoPi-R2S is on both networks but renders once; its card
-    // names both networks and lists every interface's IP, the
-    // management one marked.
+    // pairs each network name with that interface's IP in one
+    // tuple row, the management one marked.
     expect(screen.getAllByText("NanoPi-R2S")).toHaveLength(1);
     expect(screen.getByText("Notion")).toBeTruthy();
     expect(screen.getByText("OCI-Kuro")).toBeTruthy();
-    const nanoCard =
-      screen.getByText("NanoPi-R2S").closest("article")
-        ?.textContent ?? "";
-    expect(nanoCard).toContain("おうちLAN・OCI");
-    expect(nanoCard).toContain("192.168.0.19（管理）");
-    expect(nanoCard).toContain("192.168.253.19");
-    expect(nanoCard).not.toContain("192.168.253.19（管理）");
+    const nanoCard = screen.getByText("NanoPi-R2S").closest("article");
+    const tupleRows = [
+      ...(nanoCard?.querySelectorAll(".ouchi-status-card-network-ip") ??
+        []),
+    ].map((row) => [
+      row.querySelector(".ouchi-status-card-network-name")?.textContent,
+      row.querySelector(".ouchi-status-card-network-ip-value")
+        ?.textContent,
+    ]);
+    expect(tupleRows).toEqual([
+      ["おうちLAN", "192.168.0.19（管理）"],
+      ["OCI", "192.168.253.19"],
+    ]);
   });
 
   it("offers the admin web UI in the connect menu and hides the button when everything is off", () => {
@@ -351,11 +500,21 @@ describe("StatusView", () => {
           : { ...device, sshEnabled: false },
       ),
     };
-    render(<StatusView data={withWeb} status={status} />);
+    const { unmount } = render(
+      <StatusView data={withWeb} status={status} />,
+    );
     // Device 1 has SSH switched off and no admin web UI: no button.
     expect(
       screen.queryByRole("button", { name: "NanoPi-R2Sのメニュー" }),
     ).toBeNull();
+    unmount();
+    render(
+      <StatusView
+        data={withWeb}
+        onEditDevice={() => undefined}
+        status={status}
+      />,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Beelinkのメニュー" }));
     expect(
       screen.getByRole("menuitem", { name: "SSHで接続" }).getAttribute("href"),
@@ -364,6 +523,20 @@ describe("StatusView", () => {
     expect(
       screen.getByRole("menuitem", { name: "管理画面を開く" }).getAttribute("href"),
     ).toBe("https://192.168.0.12:8443/");
+    // デバイスを編集 and 保守's 管理画面を開く stay; there is no
+    // separate 管理画面で開く item (2026-12-28).
+    const labels = [...screen.getByRole("menu").children].map((node) =>
+      node.textContent?.trim(),
+    );
+    expect(labels).toEqual([
+      "デバイスを編集",
+      "保守",
+      "SSHで接続",
+      "管理画面を開く",
+    ]);
+    expect(
+      screen.queryByRole("menuitem", { name: "管理画面で開く" }),
+    ).toBeNull();
   });
 
 
@@ -392,7 +565,15 @@ describe("StatusView", () => {
       node.textContent?.trim(),
     );
     expect(labels).toEqual(["デバイスを編集", "アナウンスを設定"]);
-    fireEvent.click(screen.getByRole("menuitem", { name: "デバイスを編集" }));
+    // No 管理画面で開く item: editing already jumps to the
+    // management screen, and the device's own admin UI is
+    // 保守's 管理画面を開く (2026-12-28).
+    expect(
+      screen.queryByRole("menuitem", { name: "管理画面で開く" }),
+    ).toBeNull();
+    const edit = screen.getByRole("menuitem", { name: "デバイスを編集" });
+    expect(edit.querySelector("svg")).not.toBeNull();
+    fireEvent.click(edit);
     expect(onEditDevice).toHaveBeenCalledWith("1");
   });
 
@@ -433,13 +614,15 @@ describe("StatusView", () => {
     expect(
       screen.getByRole("menuitem", { name: "管理画面を開く" }).getAttribute("href"),
     ).toBe("https://192.168.0.19:18443/");
+    const opensBefore = terminalOpens.length;
     fireEvent.click(sshItem);
-    // The terminal target carries the jump hop and destination
-    // ledger usernames.
-    const terminal = screen.getByRole("dialog", { name: "ターミナル" });
-    expect(terminal.textContent).toContain('"username":"moguno"');
-    expect(terminal.textContent).toContain('"username":"admin"');
-    expect(terminal.textContent).toContain('"host":"192.168.0.19"');
+    // The terminal window's target carries the jump hop and
+    // destination ledger usernames.
+    expect(terminalOpens).toHaveLength(opensBefore + 1);
+    const target = JSON.stringify(terminalOpens.at(-1)?.target);
+    expect(target).toContain('"username":"moguno"');
+    expect(target).toContain('"username":"admin"');
+    expect(target).toContain('"host":"192.168.0.19"');
     expect(writeText).not.toHaveBeenCalled();
   });
 
@@ -448,9 +631,10 @@ describe("StatusView", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "NanoPi-R2Sのメニュー" }),
     );
+    const opensBefore = terminalOpens.length;
     fireEvent.click(screen.getByRole("menuitem", { name: "SSHで接続" }));
-    // The terminal opens; the card detail popup does not.
-    expect(screen.getByRole("dialog", { name: "ターミナル" })).toBeTruthy();
+    // The terminal window opens; the card detail popup does not.
+    expect(terminalOpens).toHaveLength(opensBefore + 1);
     expect(screen.queryByRole("dialog", { name: /詳細/ })).toBeNull();
   });
 
@@ -485,6 +669,13 @@ describe("StatusView", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBeTruthy();
+    // No hamburger menu in the detail header (2026-12-28): the
+    // card's menu already carries edit / announcement / SSH.
+    expect(
+      dialog.querySelector(
+        '.ouchi-status-detail-head [aria-haspopup="menu"]',
+      ),
+    ).toBeNull();
     // The status side: every property, untruncated. The report's
     // summary description is not repeated here (2026-12-07).
     expect(screen.getByText(longNote)).toBeTruthy();
@@ -504,11 +695,11 @@ describe("StatusView", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("shows the integrated band in the detail popup", () => {
-    // The popup's single band mirrors the opened card's bubble:
-    // here the reachability (active) NG wins the tiers, so the
-    // band carries its message — and the health section itself
-    // keeps only the plain reachability line.
+  it("shows no health-check section in the detail popup", () => {
+    // The detail popup carries no colour band and no
+    // health-check section (2026-12-28); liveness lives in the
+    // card bubble, so the reachability report is not repeated
+    // here even when it is down.
     const reachStatus: StatusResponseView = {
       ...status,
       devices: status.devices.map((device) =>
@@ -529,66 +720,19 @@ describe("StatusView", () => {
     };
     render(<StatusView data={data} status={reachStatus} />);
     fireEvent.click(screen.getByText("NanoPi-R2S"));
-    expect(screen.getByText("ヘルスチェック")).toBeTruthy();
     const dialog = screen.getByRole("dialog");
-    const band = dialog.querySelector(".ouchi-status-reach");
-    expect(band?.className).toContain("ouchi-status-reach--alert");
-    expect(band?.textContent).toBe("ping 応答なし");
-    // The band sits above the sections, and the health section
-    // keeps the reachability report's own line as a solid band
-    // of its own (2026-12-10): the same message, red for down.
-    const text = dialog.textContent ?? "";
-    expect(text.indexOf("ping 応答なし")).toBeLessThan(
-      text.indexOf("ヘルスチェック"),
-    );
-    const line = dialog.querySelector(".ouchi-status-reach-line");
-    expect(line?.textContent).toBe("ping 応答なし");
-    expect(line?.className).toContain("is-down");
+    expect(within(dialog).queryByText("ヘルスチェック")).toBeNull();
+    expect(dialog.querySelector(".ouchi-status-reach")).toBeNull();
+    expect(dialog.querySelector(".ouchi-status-reach-line")).toBeNull();
+    expect(within(dialog).queryByText("到達確認の対象ではありません")).toBeNull();
+    // The remaining sections still render.
+    expect(within(dialog).getByText("リソース")).toBeTruthy();
+    expect(within(dialog).getByText("スペック")).toBeTruthy();
   });
 
-  it("bands the health line yellow-green when reachable, gray when not a target", () => {
-    const healthyStatus: StatusResponseView = {
-      ...status,
-      devices: status.devices.map((device) =>
-        device.id === 1
-          ? {
-              ...device,
-              activeExpected: true,
-              active: {
-                active: true,
-                message: null,
-                lastModified: recent,
-                timedOut: false,
-                effectiveLevel: "healthy",
-              },
-            }
-          : device,
-      ),
-    };
-    const { unmount } = render(
-      <StatusView data={data} status={healthyStatus} />,
-    );
-    fireEvent.click(screen.getByText("NanoPi-R2S"));
-    const line = screen
-      .getByRole("dialog")
-      .querySelector(".ouchi-status-reach-line");
-    expect(line?.textContent).toBe("到達しています");
-    expect(line?.className).toContain("is-healthy");
-    unmount();
-
-    // No reachability expected: the gray not-a-target band.
-    render(<StatusView data={data} status={status} />);
-    fireEvent.click(screen.getByText("NanoPi-R2S"));
-    const none = screen
-      .getByRole("dialog")
-      .querySelector(".ouchi-status-reach-line");
-    expect(none?.textContent).toBe("到達確認の対象ではありません");
-    expect(none?.className).toContain("is-none");
-  });
-
-  it("mirrors the device judgement in the popup band", () => {
-    // Two networks, one card: the judgement is device-level
-    // (2026-12-10), so the band mirrors the card's bubble.
+  it("keeps the popup free of a judgement band", () => {
+    // Two networks, one card; the popup carries no colour band
+    // mirroring the card's bubble (2026-12-28).
     const dualData: PortalDataV2 = {
       ...data,
       networks: [
@@ -643,12 +787,10 @@ describe("StatusView", () => {
     expect(screen.getAllByText("NanoPi-R2S")).toHaveLength(1);
     fireEvent.click(screen.getByText("NanoPi-R2S"));
     const dialog = screen.getByRole("dialog");
-    const band = dialog.querySelector(".ouchi-status-reach");
-    expect(band?.className).toContain("ouchi-status-reach--warning");
-    expect(band?.textContent).toContain("ディスク 88.7%");
+    expect(dialog.querySelector(".ouchi-status-reach")).toBeNull();
   });
 
-  it("shows デバイス情報不明 as the popup band when the device status timed out", () => {
+  it("shows no popup band when the device status timed out", () => {
     const infoData: PortalDataV2 = {
       ...data,
       devices: [
@@ -679,14 +821,14 @@ describe("StatusView", () => {
     render(<StatusView data={infoData} status={staleStatus} />);
     fireEvent.click(screen.getByText("NanoPi-R2S"));
     const dialog = screen.getByRole("dialog");
-    const band = within(dialog).getByText("デバイス情報不明");
-    expect(band.className).toContain("ouchi-status-reach--timeout");
+    expect(dialog.querySelector(".ouchi-status-reach")).toBeNull();
+    expect(within(dialog).queryByText("ステータス取得できません")).toBeNull();
   });
 
   it("keeps an unexpected device's alarms out of the detail popup", () => {
     // A device with no status expected never raises its alarms
-    // into a bubble or a popup band (2026-12-05 separation, kept
-    // under the alarm redesign).
+    // into a bubble (2026-12-05 separation, kept under the
+    // alarm redesign).
     const msgStatus: StatusResponseView = {
       ...status,
       devices: status.devices.map((deviceEntry) =>

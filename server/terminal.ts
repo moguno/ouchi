@@ -4,9 +4,8 @@
 // only: a thin shell wrapper prompts, in route order, for each
 // username the ledger did not give (jump hops, then the
 // destination), then execs ssh (with -J for jump chains). The
-// private key — either the browser vault's default key, sent
-// once at session creation, or a throwaway pair generated
-// inside the container — lives only in the container's ~/.ssh
+// private key — ouchi-held (server/keys.ts), or a throwaway
+// pair generated inside the container — lives only in ~/.ssh
 // and dies with it. Nothing is stored in the ledger DB or YAML;
 // sessions are memory only.
 //
@@ -14,7 +13,8 @@
 // socket. That socket is root-equivalent on the host and ouchi
 // has no login authentication, so this is a trusted-LAN-only
 // feature; the bundled compose file enables it by default
-// (socket mount + OUCHI_TERMINAL_DOCKER_SOCKET + group_add).
+// (socket mount + OUCHI_TERMINAL_DOCKER_SOCKET; the image
+// entrypoint grants the socket group to node at startup).
 // When the variable is unset or the socket unreachable,
 // session creation answers 503 and the rest of ouchi is
 // unaffected.
@@ -29,16 +29,20 @@ export interface TerminalJumpHop {
 }
 
 export interface TerminalSessionRequest {
-  host: string;
+  /** Absent only for a global (device-less) terminal. */
+  host?: string;
+  /** Global terminal: a plain shell in the sandbox with all
+   * ouchi-held keys placed in ~/.ssh, so ssh / ssh-copy-id
+   * work as usual. */
+  global?: boolean;
+  /** ouchi-held key to use (default: default terminal key). */
+  keyId?: string;
   username?: string;
   /** Prompt default when username is omitted: the shell asks
    * `ユーザー名 [default]:` and an empty answer uses it. */
   defaultUsername?: string;
   port?: number;
   jump?: TerminalJumpHop[];
-  /** OpenSSH/PEM private key from the browser vault. Injected
-   * into the container's ~/.ssh; never stored server-side. */
-  privateKey?: string;
   /** Initial tty size in character cells (xterm.js fit). */
   cols?: number;
   rows?: number;
@@ -81,12 +85,22 @@ export function terminalRequestIssues(input: unknown): string[] {
   }
   const issues: string[] = [];
   for (const key of Object.keys(input)) {
-    if (!["host", "username", "defaultUsername", "port", "jump", "privateKey", "cols", "rows"].includes(key)) {
+    if (!["host", "global", "keyId", "username", "defaultUsername", "port", "jump", "cols", "rows"].includes(key)) {
       issues.push(`未知のフィールドです: ${key}`);
     }
   }
-  if (!validHost(input.host)) {
+  if (input.global !== undefined && typeof input.global !== "boolean") {
+    issues.push("global が不正です");
+  }
+  if (input.global === true) {
+    if (input.host !== undefined || input.jump !== undefined) {
+      issues.push("global では host / jump を指定できません");
+    }
+  } else if (!validHost(input.host)) {
     issues.push("host が不正です");
+  }
+  if (input.keyId !== undefined && (typeof input.keyId !== "string" || !input.keyId)) {
+    issues.push("keyId が不正です");
   }
   if (input.username !== undefined && !validUsername(input.username)) {
     issues.push("username が不正です");
@@ -132,16 +146,6 @@ export function terminalRequestIssues(input: unknown): string[] {
       issues.push(`${key} が不正です`);
     }
   }
-  if (input.privateKey !== undefined) {
-    if (
-      typeof input.privateKey !== "string" ||
-      input.privateKey.length > 16384 ||
-      !input.privateKey.startsWith("-----BEGIN ") ||
-      !input.privateKey.includes("PRIVATE KEY-----")
-    ) {
-      issues.push("privateKey が不正です");
-    }
-  }
   return issues;
 }
 
@@ -166,6 +170,12 @@ export function jumpSpec(jump: TerminalJumpHop[]): string {
 // the script, so nothing here needs quoting. When no key was
 // injected, a throwaway pair is generated and its public half
 // printed once so it can be registered on the target by hand.
+export const GLOBAL_TERMINAL_WRAPPER = [
+  "mkdir -p ~/.ssh && chmod 700 ~/.ssh",
+  "chmod 600 ~/.ssh/id_* 2>/dev/null; chmod 644 ~/.ssh/*.pub 2>/dev/null; chmod 600 ~/.ssh/config 2>/dev/null",
+  "exec bash -l",
+].join("\n");
+
 export const TERMINAL_WRAPPER = [
   "mkdir -p ~/.ssh && chmod 700 ~/.ssh",
   "if [ ! -f ~/.ssh/id_ouchi ]; then",
@@ -202,11 +212,16 @@ export const TERMINAL_WRAPPER = [
   "exec ssh \"$@\" \"$user@$OUCHI_TERM_HOST\"",
 ].join("\n");
 
+export interface TerminalKeyFile {
+  name: string;
+  content: string;
+  mode: number;
+}
+
 export interface TerminalTransport {
-  /** Start a session; resolves with a handle whose socket is
-   * the container's tty (read = output, write = input). */
   start(
     session: TerminalSessionRequest,
+    keyFiles?: TerminalKeyFile[],
   ): Promise<{
     socket: Socket;
     dispose: () => Promise<void>;
@@ -220,20 +235,96 @@ interface DockerResponse {
   body: Buffer;
 }
 
+/** Split a Docker image reference into repository and tag
+ * (or digest) for the image-pull API. A colon before the
+ * last slash is a registry port, not a tag. */
+export function parseImageReference(image: string): {
+  repository: string;
+  tag: string;
+} {
+  const digest = image.indexOf("@");
+  if (digest >= 0) {
+    return { repository: image.slice(0, digest), tag: image.slice(digest + 1) };
+  }
+  const colon = image.lastIndexOf(":");
+  if (colon > image.lastIndexOf("/")) {
+    return { repository: image.slice(0, colon), tag: image.slice(colon + 1) };
+  }
+  return { repository: image, tag: "latest" };
+}
+
+/** The pull API streams JSON lines and can report failure in
+ * the body even with HTTP 200. */
+export function imagePullError(body: Buffer): string | null {
+  for (const line of body.toString("utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as {
+        error?: string;
+        errorDetail?: { message?: string };
+      };
+      const message = parsed.errorDetail?.message ?? parsed.error;
+      if (message) return message;
+    } catch {
+      // Progress lines are JSON; ignore anything else.
+    }
+  }
+  return null;
+}
+
 /** Minimal Docker API client over the Unix socket. Only the
- * calls the terminal needs: create, put archive (key
- * injection), attach (hijacked tty), start, resize, remove. */
+ * calls the terminal needs: image inspect/pull, create, put
+ * archive (key injection), attach (hijacked tty), start,
+ * resize, remove. */
 export class DockerTerminalTransport implements TerminalTransport {
+  private imageReady = false;
+
   constructor(
     private readonly socketPath: string,
     private readonly image: string,
   ) {}
+
+  /** The terminal image is not a compose service, so nothing
+   * pulls it ahead of time. Inspect it once and pull it on
+   * first use when the host does not have it yet. */
+  private async ensureImage(): Promise<void> {
+    if (this.imageReady) return;
+    const inspect = await this.call(
+      "GET",
+      `/images/${encodeURIComponent(this.image)}/json`,
+    );
+    if (inspect.status === 404) {
+      const { repository, tag } = parseImageReference(this.image);
+      const pulled = await this.call(
+        "POST",
+        `/images/create?fromImage=${encodeURIComponent(repository)}&tag=${encodeURIComponent(tag)}`,
+        undefined,
+        "application/json",
+        600_000,
+      );
+      const failure =
+        pulled.status >= 300
+          ? pulled.body.toString("utf8")
+          : imagePullError(pulled.body);
+      if (failure) {
+        throw new Error(
+          `ターミナルイメージ ${this.image} を取得できません: ${failure}`,
+        );
+      }
+    } else if (inspect.status >= 300) {
+      throw new Error(
+        `Docker API GET /images/${this.image}/json: ${inspect.body.toString("utf8")}`,
+      );
+    }
+    this.imageReady = true;
+  }
 
   private call(
     method: string,
     path: string,
     body?: Buffer,
     contentType = "application/json",
+    timeoutMs = 15_000,
   ): Promise<DockerResponse> {
     return new Promise((resolve, reject) => {
       const req = httpRequest(
@@ -260,7 +351,7 @@ export class DockerTerminalTransport implements TerminalTransport {
         },
       );
       req.on("error", reject);
-      req.setTimeout(15000, () =>
+      req.setTimeout(timeoutMs, () =>
         req.destroy(new Error("Docker API が応答しません")),
       );
       if (body) req.write(body);
@@ -315,14 +406,15 @@ export class DockerTerminalTransport implements TerminalTransport {
     });
   }
 
-  async start(session: TerminalSessionRequest) {
+  async start(session: TerminalSessionRequest, keyFiles: TerminalKeyFile[] = []) {
+    await this.ensureImage();
     const name = `ouchi-terminal-${randomUUID().slice(0, 8)}`;
     const createBody = Buffer.from(
       JSON.stringify({
         Image: this.image,
-        Cmd: ["sh", "-c", TERMINAL_WRAPPER],
+        Cmd: ["sh", "-c", session.global ? GLOBAL_TERMINAL_WRAPPER : TERMINAL_WRAPPER],
         Env: [
-          `OUCHI_TERM_HOST=${session.host}`,
+          `OUCHI_TERM_HOST=${session.host ?? ""}`,
           `OUCHI_TERM_USER=${session.username ?? ""}`,
           `OUCHI_TERM_DEFAULT_USER=${session.defaultUsername ?? ""}`,
           `OUCHI_TERM_PORT=${session.port ?? 22}`,
@@ -364,13 +456,11 @@ export class DockerTerminalTransport implements TerminalTransport {
       ).catch(() => undefined);
     };
     try {
-      if (session.privateKey) {
-        // Inject as ~/.ssh/id_ouchi via a tar archive; the key
-        // never appears in the container config or environment.
+      if (keyFiles.length > 0) {
         await this.expect(
           "PUT",
           `/containers/${containerId}/archive?path=${encodeURIComponent("/home/node")}`,
-          tarArchive(".ssh/id_ouchi", session.privateKey, 0o600),
+          tarArchiveFiles(keyFiles),
           "application/x-tar",
         );
       }
@@ -392,6 +482,38 @@ export class DockerTerminalTransport implements TerminalTransport {
     }
   }
 
+}
+
+export function tarArchiveFiles(files: TerminalKeyFile[]): Buffer {
+  // Include the .ssh directory itself (node-owned, 0700):
+  // without it Docker creates it root-owned and ssh-copy-id
+  // cannot make its temp directory under ~/.ssh.
+  const dirs = files.some((f) => f.name.startsWith(".ssh/"))
+    ? [tarDirectory(".ssh", 0o700).subarray(0, -1024)]
+    : [];
+  return Buffer.concat([
+    ...dirs,
+    ...files.map((f) => tarArchive(f.name, f.content, f.mode).subarray(0, -1024)),
+    Buffer.alloc(1024),
+  ]);
+}
+
+function tarDirectory(name: string, mode: number): Buffer {
+  const header = Buffer.alloc(512);
+  header.write(`${name}/`, 0, 100, "utf8");
+  header.write(mode.toString(8).padStart(7, "0") + "\0", 100, 8, "ascii");
+  header.write("00000000000\0", 124, 12, "ascii");
+  header.write("00000000000\0", 136, 12, "ascii");
+  header.write("        ", 148, 8, "ascii");
+  header.write("5", 156, 1, "ascii");
+  header.write("ustar\0", 257, 6, "ascii");
+  header.write("00", 263, 2, "ascii");
+  header.write((1000).toString(8).padStart(7, "0") + "\0", 108, 8, "ascii");
+  header.write((1000).toString(8).padStart(7, "0") + "\0", 116, 8, "ascii");
+  let checksum = 0;
+  for (const byte of header) checksum += byte;
+  header.write(checksum.toString(8).padStart(6, "0") + "\0 ", 148, 8, "ascii");
+  return Buffer.concat([header, Buffer.alloc(1024)]);
 }
 
 /** One-file ustar archive, enough for the Docker archive API. */
@@ -442,7 +564,12 @@ export class TerminalSessions {
   private readonly sessions = new Map<string, LiveSession>();
   private sweeper: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly transport: TerminalTransport | null) {}
+  constructor(
+    private readonly transport: TerminalTransport | null,
+    private readonly keyFilesFor?: (
+      session: TerminalSessionRequest,
+    ) => TerminalKeyFile[],
+  ) {}
 
   get available(): boolean {
     return this.transport !== null;
@@ -453,13 +580,15 @@ export class TerminalSessions {
       throw new TerminalUnavailableError();
     }
     if (this.sessions.size >= MAX_SESSIONS) {
-      throw new Error("ターミナルセッションが多すぎます");
+      throw new Error(`開いているターミナルが多すぎます（上限${MAX_SESSIONS}）`);
     }
-    const { socket, dispose, resize } =
-      await this.transport.start(session);
+    const { socket, dispose, resize } = await this.transport.start(
+      session,
+      this.keyFilesFor?.(session) ?? [],
+    );
     const live: LiveSession = {
       id: randomUUID(),
-      host: session.host,
+      host: session.host ?? "",
       socket,
       dispose,
       resize,
@@ -567,18 +696,22 @@ export class TerminalUnavailableError extends Error {
 /** Sessions from the environment: enabled when
  * OUCHI_TERMINAL_DOCKER_SOCKET names the Docker socket (the
  * bundled compose file sets it); the sandbox image defaults to
- * the bundled pochi image (it already carries openssh-client)
- * and can be overridden with OUCHI_TERMINAL_IMAGE. */
-export function terminalSessionsFromEnv(): TerminalSessions {
+ * the dedicated ouchi-terminal image (shell + OpenSSH client
+ * only, no pochi) and can be overridden with
+ * OUCHI_TERMINAL_IMAGE. It is pulled on first use. */
+export function terminalSessionsFromEnv(
+  keyFilesFor?: (session: TerminalSessionRequest) => TerminalKeyFile[],
+): TerminalSessions {
   const socketPath = process.env.OUCHI_TERMINAL_DOCKER_SOCKET;
   if (!socketPath) {
-    return new TerminalSessions(null);
+    return new TerminalSessions(null, keyFilesFor);
   }
   return new TerminalSessions(
     new DockerTerminalTransport(
       socketPath,
       process.env.OUCHI_TERMINAL_IMAGE ??
-        "ghcr.io/moguno/ouchi-pochi:latest",
+        "ghcr.io/moguno/ouchi-terminal:latest",
     ),
+    keyFilesFor,
   );
 }

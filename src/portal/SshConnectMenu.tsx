@@ -8,10 +8,10 @@ import type { PluginActionTargetInput } from "./apiClient";
 import { OpenInNewIcon } from "./icons";
 import "./styles/connect-menu.css";
 import {
-  TerminalDialog,
   lastTerminalUsername,
   terminalTargetFrom,
-} from "./terminal/TerminalDialog";
+} from "./terminal/TerminalScreen";
+import { openTerminalWindow } from "./terminal/TerminalWindow";
 
 interface SshConnectMenuButtonProps {
   sshUrl?: string | null;
@@ -44,6 +44,11 @@ interface SshConnectMenuButtonProps {
    * network menu passes ネットワークを編集, the map header
    * menu 関係を追加). */
   editLabel?: string;
+  /** Whether the edit item jumps to another screen (device /
+   * network edit -> management screen, 2026-12-27): marked
+   * with the jump icon. The map header's 関係を追加 opens a
+   * window on the same screen, so it passes false. */
+  editJump?: boolean;
   /** Class for the trigger button (the host's tile/icon styling). */
   triggerClassName: string;
   /** Accessible name for the trigger; omit when the content names it. */
@@ -72,13 +77,13 @@ export function SshConnectMenuButton({
   onViewStatus,
   pluginTarget,
   editLabel = "デバイスを編集",
+  editJump = true,
   triggerClassName,
   triggerLabel,
   menuAlign = "center",
   children,
 }: SshConnectMenuButtonProps) {
   const [open, setOpen] = useState(false);
-  const [terminalOpen, setTerminalOpen] = useState(false);
   // SSH lives in the built-in terminal (2026-12-26): the
   // target — jump chain included — is parsed from the ssh://
   // URL / copyable ssh -J command the ledger built, so hops
@@ -183,6 +188,7 @@ export function SshConnectMenuButton({
           >
             {onEdit && (
               <button
+                className={editJump ? "ouchi-connect-menu-jump" : undefined}
                 onClick={() => {
                   setOpen(false);
                   onEdit();
@@ -190,7 +196,8 @@ export function SshConnectMenuButton({
                 role="menuitem"
                 type="button"
               >
-                {editLabel}
+                <span>{editLabel}</span>
+                {editJump && <OpenInNewIcon size={18} />}
               </button>
             )}
             {onViewStatus && (
@@ -227,7 +234,7 @@ export function SshConnectMenuButton({
               <button
                 onClick={() => {
                   setOpen(false);
-                  setTerminalOpen(true);
+                  openTerminalWindow(terminalTarget, destinationLabel);
                 }}
                 role="menuitem"
                 type="button"
@@ -263,13 +270,15 @@ export function SshConnectMenuButton({
             ) : null}
             {webUrl && (
               <a
+                className="ouchi-connect-menu-jump"
                 href={webUrl}
                 onClick={() => setOpen(false)}
                 rel="noreferrer"
                 role="menuitem"
                 target="_blank"
               >
-                管理画面を開く
+                <span>管理画面を開く</span>
+                <OpenInNewIcon size={18} />
               </a>
             )}
             {pluginTarget && (
@@ -281,13 +290,6 @@ export function SshConnectMenuButton({
           </div>,
           document.body,
         )}
-      {terminalOpen && terminalTarget && (
-        <TerminalDialog
-          destinationLabel={destinationLabel}
-          onClose={() => setTerminalOpen(false)}
-          target={terminalTarget}
-        />
-      )}
     </>
   );
 }
@@ -431,6 +433,7 @@ export function MapMenuButton({
 }) {
   return (
     <SshConnectMenuButton
+      editJump={false}
       editLabel="関係を追加"
       menuAlign="right"
       onEdit={onAddRelation}

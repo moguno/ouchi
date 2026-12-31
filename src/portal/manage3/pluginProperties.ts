@@ -2,6 +2,9 @@
 // (2026-12-11): each registered plugin's propertySchema for
 // the selected entity kind becomes a category named after the
 // plugin, edited with the same editors as the main rows.
+// pochi-family plugins share the single "pochi" category
+// (with the legacy hardcoded rows) and start collapsed;
+// other plugin categories start open.
 // Values live in the registry instruction layer under
 // "<plugin>.<name>"; clearing a value deletes the key so the
 // plugin-layer value or the declared default applies again.
@@ -250,7 +253,12 @@ export function pluginPropertyRows(
   for (const plugin of plugins) {
     const declarations = plugin.propertySchema?.[target] ?? [];
     if (!plugin.name || declarations.length === 0) continue;
-    const category = plugin.displayName || plugin.name;
+    const isPochi =
+      /^pochi($|[.-])/.test(plugin.name) ||
+      /^pochi($|[.-])/.test(plugin.displayName ?? "");
+    const category = isPochi
+      ? "pochi"
+      : plugin.displayName || plugin.name;
     for (const declaration of declarations) {
       const key = `${plugin.name}.${declaration.name}`;
       declaredKeys.push(key);
@@ -280,6 +288,7 @@ export function pluginPropertyRows(
         key: `plugin:${plugin.id}:${declaration.name}`,
         label: declaration.displayName,
         category,
+        categoryInitiallyCollapsed: isPochi || undefined,
         keyLabel: key,
         description: declaration.description ?? "",
         editor: declaration.type,
@@ -300,5 +309,10 @@ export function pluginPropertyRows(
       });
     }
   }
-  return { rows, declaredKeys };
+  // The pochi category sits right after the main categories,
+  // ahead of other plugin categories (the caller appends the
+  // memo category last).
+  const pochiRows = rows.filter((row) => row.category === "pochi");
+  const otherRows = rows.filter((row) => row.category !== "pochi");
+  return { rows: [...pochiRows, ...otherRows], declaredKeys };
 }

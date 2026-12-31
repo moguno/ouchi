@@ -9,7 +9,8 @@ import type {
   PortalInterfaceKind,
 } from "../src/portal/types";
 
-export const LEDGER_FORMAT = "ouchi-ledger/27";
+export const LEDGER_FORMAT = "ouchi-ledger/28";
+export const V28_LEDGER_FORMAT = "ouchi-ledger/28";
 export const V27_LEDGER_FORMAT = "ouchi-ledger/27";
 export const V26_LEDGER_FORMAT = "ouchi-ledger/26";
 export const V25_LEDGER_FORMAT = "ouchi-ledger/25";
@@ -70,9 +71,17 @@ export interface LedgerDevice {
    * sshEnabled means true; the admin web fields describe the
    * device's admin UI next to SSH. */
   sshEnabled?: boolean;
-  /** Device-level monitoring switch. Absent means true; emitted
-   * only when false, like the connect-menu switches. */
+  /** Legacy combined monitoring switch (pre-/28). On import a
+   * specified value sets both switches below; /28 exports
+   * never emit it. */
   monitorEnabled?: boolean;
+  /** Reachability monitoring switch (ledger/28). Absent means
+   * true; emitted only when false, like the connect-menu
+   * switches. */
+  activeEnabled?: boolean;
+  /** Status monitoring switch (ledger/28). Absent means true;
+   * emitted only when false. */
+  statusEnabled?: boolean;
   adminWebEnabled?: boolean;
   adminWebScheme?: "http" | "https" | null;
   adminWebPort?: number | null;

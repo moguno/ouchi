@@ -15,6 +15,7 @@ import {
   type PluginActionView,
   type PluginViewData,
 } from "./apiClient";
+import { OpenInNewIcon } from "./icons";
 import "./styles/plugin-actions.css";
 
 /** Fallback label for a plugin that has not joined yet. */
@@ -467,6 +468,7 @@ export function PluginActionMenuButton({
           >
             {onEdit && (
               <button
+                className="ouchi-plugin-action-menu-jump"
                 onClick={() => {
                   setOpen(false);
                   onEdit();
@@ -474,7 +476,8 @@ export function PluginActionMenuButton({
                 role="menuitem"
                 type="button"
               >
-                サービスを編集
+                <span>サービスを編集</span>
+                <OpenInNewIcon size={18} />
               </button>
             )}
             {onEditAnnouncement && (

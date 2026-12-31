@@ -4,6 +4,7 @@ import type {
   DiscoveryServiceFragment,
   DiscoveryView,
 } from "./apiClient";
+import { PROBED_PORT_KINDS } from "./openPorts";
 import { deviceName } from "./portalPresentation";
 import type {
   PortalDataV2,
@@ -61,6 +62,10 @@ export interface ExploreRow {
   /** The ledger service a registered service fragment
    * matched, when exactly one service matches. */
   resolvedService?: PortalService;
+  /** Open probed ports (22/80/443) reported for this
+   * interface fragment's address by the same reporter through
+   * the same route, as service fragments (2026-12-31). */
+  openPorts?: number[];
 }
 
 export interface ExploreCounts {
@@ -216,6 +221,24 @@ export function exploreRows(
       resolvedNetwork,
     });
   }
+  // Open probed ports per interface identity: service
+  // fragments from the same reporter through the same route
+  // at the same address. A registered device's listen ports
+  // (route ends at that device) never attach to an
+  // unregistered interface card.
+  const openPortsByInterface = new Map<string, Set<number>>();
+  for (const fragment of discovery.services) {
+    if (
+      fragment.protocol !== "tcp" ||
+      !(fragment.port in PROBED_PORT_KINDS)
+    ) {
+      continue;
+    }
+    const key = `${fragment.pluginId}|${fragment.route.join(">")}|${fragment.ip}`;
+    const ports = openPortsByInterface.get(key) ?? new Set<number>();
+    ports.add(fragment.port);
+    openPortsByInterface.set(key, ports);
+  }
   for (const fragment of discovery.interfaces) {
     const candidates = candidatesForIp(data, fragment.ip);
     rows.interfaces.push({
@@ -232,6 +255,11 @@ export function exploreRows(
         candidates.length === 1 && candidates[0].interfaces.length === 1
           ? candidates[0].interfaces[0]
           : undefined,
+      openPorts: [
+        ...(openPortsByInterface.get(
+          `${fragment.pluginId}|${fragment.route.join(">")}|${fragment.ip}`,
+        ) ?? []),
+      ].sort((a, b) => a - b),
     });
   }
   for (const fragment of discovery.services) {

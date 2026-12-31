@@ -30,11 +30,15 @@
 // 利用者の指示層編集は種より優先され、種書き込みは指示層に
 // 触らない。
 //
-// SSH ユーザー名もプロジェクト単位（2026-12-22）: projects 向けに
-// ssh.user の string を宣言し、値は指示層に置かれる。未設定・
-// 不正値は環境変数 POCHI_SSH_USER 由来の初期値（無ければ ouchi）
-// に倒す。旧 settings.yaml の sshUser はプラグイン層へ移行される
-// （src/legacy-settings.js と main.js）。
+// SSH ユーザー名はプロジェクト単位が全体設定（2026-12-22）で、
+// デバイス単位の上書きもできる（2026-12-27）: projects / devices
+// 向けに同名 ssh.user の string を宣言し、値はそれぞれの指示層に
+// 置かれる。解決順はデバイス＞プロジェクト＞環境変数
+// POCHI_SSH_USER 由来の初期値（無ければ ouchi）。未設定・空・
+// 不正値は次段へ倒す。旧 settings.yaml の sshUser はプロジェクトの
+// プラグイン層へ移行される（src/legacy-settings.js と main.js）。
+// 踏み台ホップは従来どおりプロジェクト設定を使い、デバイス上書きは
+// 接続先デバイス自身にだけ効く。
 //
 // SSH タイムアウトもデバイス単位（2026-12-21）: devices 向けに
 // ssh.timeout の number（秒）を宣言し、値は指示層に置かれる。
@@ -83,7 +87,7 @@ export const SSH_TIMEOUT_MAX_SECONDS = 300;
 /** デバイスのレジストリで SSH タイムアウトを読むキー。 */
 export const SSH_TIMEOUT_REGISTRY_KEY = "pochi.ssh.timeout";
 
-/** プロジェクトのレジストリで SSH ユーザー名を読むキー。 */
+/** プロジェクト／デバイスのレジストリで SSH ユーザー名を読むキー。 */
 export const SSH_USER_REGISTRY_KEY = "pochi.ssh.user";
 
 /** デバイスのレジストリでしきい値を読むキー（指示層・プラグイン層共通）。 */
@@ -136,6 +140,16 @@ export function resolveSshUser(projectEntity, fallback = DEFAULT_SSH_USER) {
   );
 }
 
+/**
+ * デバイス1件分の SSH ユーザー名を解決する。デバイスの
+ * pochi.ssh.user（指示層＞プラグイン層）が妥当ならそれを使い、
+ * 未設定・空・形式不正なら projectSshUser（プロジェクト全体設定の
+ * 解決値）へ、それも不正なら組み込み既定 ouchi へ倒す。
+ */
+export function resolveDeviceSshUser(deviceEntity, projectSshUser) {
+  return resolveSshUser(deviceEntity, projectSshUser);
+}
+
 function displayDeclarations() {
   // COLLECTION_ITEMS が項目定義の単一の源。ステータス項目は重要既定を
   // 写し、defaultImportant を持たないスペック項目は normal になる。
@@ -175,7 +189,8 @@ function thresholdDeclarations() {
  * join で送る propertySchema 全体。projects 向けが SSH ユーザー名
  * （ssh.user、default は環境変数 POCHI_SSH_USER 由来の初期値）と
  * 表示3値、devices 向けがファイル指定（log.files / file.files）と
- * 警報しきい値（threshold.*）と SSH タイムアウト
+ * 警報しきい値（threshold.*）と SSH ユーザー名の上書き
+ * （ssh.user、未設定時はプロジェクト設定）と SSH タイムアウト
  * （ssh.timeout、既定20秒）、networks 向けがネットワーク
  * 巡回の有効化（discovery、既定オフ。2026-12-17）。
  * join は全量置き換えなので、毎回この完全な形を送る。
@@ -218,6 +233,16 @@ export function buildPropertySchema({ sshUserDefault } = {}) {
         description: "ファイルとして宣言するファイル（全文）",
       },
       ...thresholdDeclarations(),
+      {
+        name: "ssh.user",
+        displayName: "SSHユーザー名",
+        type: "string",
+        placeholder: "プロジェクト設定",
+        description:
+          "このデバイスだけの SSH 接続ユーザー名。" +
+          "未設定・空・形式不正のときはプロジェクト設定を使う。" +
+          "踏み台経由の踏み台側はプロジェクト設定のまま",
+      },
       {
         name: "ssh.timeout",
         displayName: "SSHタイムアウト（秒）",

@@ -115,6 +115,15 @@ const JOIN = {
       ...thresholdDeclarations("Swap", "swap", "%"),
       ...thresholdDeclarations("Disks", "disks", "%"),
       ...thresholdDeclarations("Temp", "temp", "℃"),
+      // SSH ユーザー名のデバイス上書き（未設定時はプロジェクト設定）
+      {
+        name: "ssh.user",
+        displayName: "SSHユーザー名",
+        type: "string",
+        placeholder: "プロジェクト設定",
+        description:
+          "このデバイスだけの SSH 接続ユーザー名。未設定・空・形式不正のときはプロジェクト設定を使う。踏み台経由の踏み台側はプロジェクト設定のまま",
+      },
       // SSH タイムアウトもデバイス単位（既定20秒）
       {
         name: "ssh.timeout",
@@ -449,7 +458,7 @@ test("createPochi: アクション実行でSSHユーザー名と公開鍵と監�
   assert.match(guide.text, /chmod 700 \/home\/monitor\/\.ssh/);
   assert.match(guide.text, /chmod 600 \/home\/monitor\/\.ssh\/authorized_keys/);
   assert.match(guide.text, /管理インターフェース/);
-  assert.match(guide.text, /監視を有効にする/);
+  assert.match(guide.text, /ステータス監視/);
   // 手順ブロックに公開鍵そのものは混ぜない（鍵は単体ブロックでコピー）
   assert.doesNotMatch(guide.text, /AAAAPUBLIC/);
   // 秘密鍵らしきものはどこにも入らない

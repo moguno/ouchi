@@ -102,8 +102,11 @@ export function DeviceEntityDialog({
   const [sshEnabled, setSshEnabled] = useState(
     editing?.sshEnabled ?? true,
   );
-  const [monitorEnabled, setMonitorEnabled] = useState(
-    editing?.monitorEnabled ?? true,
+  const [activeEnabled, setActiveEnabled] = useState(
+    editing?.activeEnabled ?? editing?.monitorEnabled ?? true,
+  );
+  const [statusEnabled, setStatusEnabled] = useState(
+    editing?.statusEnabled ?? editing?.monitorEnabled ?? true,
   );
   const [adminWebEnabled, setAdminWebEnabled] = useState(
     editing?.adminWebEnabled ?? false,
@@ -191,7 +194,11 @@ export function DeviceEntityDialog({
       // leave the menu; the admin web scheme/port are retained
       // while disabled once they have been set.
       sshEnabled,
-      monitorEnabled,
+      // Split switches; monitorEnabled rides along as the OR
+      // for display only (saves send the two switches).
+      activeEnabled,
+      statusEnabled,
+      monitorEnabled: activeEnabled || statusEnabled,
       adminWebEnabled,
       adminWebScheme:
         adminWebEnabled ||
@@ -556,13 +563,24 @@ export function DeviceEntityDialog({
       <section className="ouchi-form-section">
         <label className="ouchi-checkbox-field">
           <input
-            aria-label="監視を有効にする"
-            checked={monitorEnabled}
-            onChange={(event) => setMonitorEnabled(event.target.checked)}
+            aria-label="死活監視を有効にする"
+            checked={activeEnabled}
+            onChange={(event) => setActiveEnabled(event.target.checked)}
             type="checkbox"
           />
           <span>
-            <strong>監視を有効にする</strong>
+            <strong>死活監視</strong>
+          </span>
+        </label>
+        <label className="ouchi-checkbox-field">
+          <input
+            aria-label="ステータス監視を有効にする"
+            checked={statusEnabled}
+            onChange={(event) => setStatusEnabled(event.target.checked)}
+            type="checkbox"
+          />
+          <span>
+            <strong>ステータス監視</strong>
           </span>
         </label>
         <div className="ouchi-connect-group">

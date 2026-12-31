@@ -68,6 +68,24 @@ test("parseDf は疑似FSを除き使用量を取る", () => {
   assert.equal(disks[0].sizeBytes, 7800000000);
 });
 
+test("parseDf は BusyBox の -k 出力（1024-blocks）をバイトへ換算する", () => {
+  // OpenWrt 実測形。squashfs / tmpfs / overlay は除き、
+  // jffs2 の /overlay だけが残る。
+  const text = [
+    "Filesystem           Type       1024-blocks    Used Available Capacity Mounted on",
+    "/dev/root            squashfs        3072      3072         0 100% /rom",
+    "tmpfs                tmpfs        1032764    109728    923036  11% /tmp",
+    "/dev/mtdblock7       jffs2          21632     17556      4076  81% /overlay",
+    "overlayfs:/overlay   overlay        21632     17556      4076  81% /",
+  ].join("\n");
+  const disks = parseDf(text);
+  assert.equal(disks.length, 1);
+  assert.equal(disks[0].mountpoint, "/overlay");
+  assert.equal(disks[0].sizeBytes, 21632 * 1024);
+  assert.equal(disks[0].usedBytes, 17556 * 1024);
+  assert.ok(Math.abs(disks[0].percent - (17556 / 21632) * 100) < 1e-9);
+});
+
 test("parseDf は overlay / overlayfs を対象外にする", () => {
   const text = [
     "Filesystem     Type      1B-blocks        Used   Available Use% Mounted on",
@@ -625,10 +643,15 @@ test("storageIconFor は種類判定の優先順どおりにアイコンを決�
   assert.equal(storageIconFor("nvme0n1", "0", "0"), "iconify:bi:nvme-fill");
   // 3. SD / MMC も名前で判定し、rotational = 0 でも SSD にしない
   assert.equal(storageIconFor("mmcblk0", "", "0"), "iconify:mdi:sd-card");
+  // MTD / UBI フラッシュも rotational = 0 でも SSD にしない
+  assert.equal(storageIconFor("mtdblock0", "", "0"), "iconify:mdi:chip");
+  assert.equal(storageIconFor("ubiblock0_0", "", "0"), "iconify:mdi:chip");
   // 4. HDD は rotational = 1
   assert.equal(storageIconFor("sda", "0", "1"), "iconify:mdi:harddisk");
-  // 5. SSD は rotational = 0
+  // 5. SSD は sd* で rotational = 0
   assert.equal(storageIconFor("sdb", "0", "0"), "iconify:clarity:ssd-solid");
+  // rotational = 0 だけでは SSD とは限らない（virtio 等は汎用）
+  assert.equal(storageIconFor("vda", "", "0"), "iconify:mdi:database");
   // 6. 判定できない場合は汎用
   assert.equal(storageIconFor("vda", "", ""), "iconify:mdi:database");
   assert.equal(storageIconFor("sda", undefined, undefined), "iconify:mdi:database");
@@ -653,6 +676,36 @@ test("parseStorageDevices はデバイス種別と rotational から種類アイ
     { device: "mmcblk0", model: "USD00 32GB", icon: "iconify:mdi:sd-card" },
     { device: "vda", model: "SOME DISK 107GB", icon: "iconify:mdi:database" },
   ]);
+});
+
+test("parseStorageDevices は mtdblock を数値順に並べフラッシュアイコンにする", () => {
+  // /sys/block の glob 順（文字列順）で届く OpenWrt の MTD 一覧
+  const text = [
+    "mtdblock0|u-boot|3584||0",
+    "mtdblock1|firmware-info|128||0",
+    "mtdblock10|part1|36864||0",
+    "mtdblock11|part2|36864||0",
+    "mtdblock12|config|61440||0",
+    "mtdblock2|dtb|128||0",
+    "mtdblock3|u-boot-env|128||0",
+  ].join("\n");
+  assert.deepEqual(
+    parseStorageDevices(text).map((entry) => entry.device),
+    [
+      "mtdblock0",
+      "mtdblock1",
+      "mtdblock2",
+      "mtdblock3",
+      "mtdblock10",
+      "mtdblock11",
+      "mtdblock12",
+    ],
+  );
+  assert.ok(
+    parseStorageDevices(text).every(
+      (entry) => entry.icon === "iconify:mdi:chip",
+    ),
+  );
 });
 
 // Storage セクション付きのサンプル（USB の後ろに Storage が並ぶことも見る）
@@ -1150,6 +1203,15 @@ test("buildRemoteCommand: 省略時は全面コマンドと一致し、無効な
   assert.ok(!command.includes("__NPROC__"));
 });
 
+test("buildRemoteCommand: 各セクションは失敗しても全体を落とさず、df は BusyBox 向けに倒す", () => {
+  const command = buildRemoteCommand(new Set(["Disks", "OS"]));
+  // セクション単位で || true に包み、1項目の失敗で他項目を巻き込まない
+  assert.ok(command.includes("( echo __OS__;"));
+  assert.ok(command.includes(") || true"));
+  // BusyBox df は -B1 非対応なので -k へフォールバックする
+  assert.ok(command.includes("df -PT -B1 2>/dev/null || df -PT -k 2>/dev/null"));
+});
+
 test("buildRemoteCommand: IOWait だけでも /proc/stat の全体行は残る", () => {
   // IOWait は全体行の iowait 内訳から出すので、CPU と Top CPU が
   // 無効でも全体行の2回読みは残る（専用の読み取りは増えない）
@@ -1377,6 +1439,21 @@ test("collectViaSsh: 不正な port は無視して -p を付けない", async (
   }
 });
 
+test("collectViaSsh: デバイス上書きユーザーは接続先だけ、踏み台側は jumpUser", async () => {
+  const captured = {};
+  await collectViaSsh("192.0.2.10", {
+    keyPath: "/tmp/key",
+    user: "pi",
+    jumpUser: "monitor",
+    jumpRoute: [{ deviceId: 2, deviceName: "jump", ip: "192.0.2.11" }],
+    exec: capturingExec(captured),
+  });
+  assert.ok(captured.args.includes("pi@192.0.2.10"));
+  const proxy = captured.args.find((arg) => arg.startsWith("ProxyCommand="));
+  assert.ok(proxy.includes("'monitor@192.0.2.11'"));
+  assert.ok(!proxy.includes("pi@"));
+});
+
 test("classifySshFailure: stderr から段階と詳細1行を取り出す", () => {
   const cases = [
     [{ code: 255 }, "ouchi@192.0.2.10: Permission denied (publickey).", "認証"],
@@ -1391,6 +1468,28 @@ test("classifySshFailure: stderr から段階と詳細1行を取り出す", () =
     assert.equal(result.stage, stage, stderr);
     assert.ok(!result.detail.includes("\n"));
   }
+  // 実物の execFile エラー形: message に実行コマンド全体
+  // （-o ConnectTimeout=20 を含む）が入る。分類は stderr だけを
+  // 見るので、認証失敗がタイムアウトに倒れない。
+  const realError = new Error(
+    "Command failed: ssh -o ConnectTimeout=20 -o BatchMode=yes ouchi@192.0.2.10\n" +
+      "ouchi@192.0.2.10: Permission denied (publickey,password).",
+  );
+  realError.code = 255;
+  assert.equal(
+    classifySshFailure(
+      realError,
+      "ouchi@192.0.2.10: Permission denied (publickey,password).",
+    ).stage,
+    "認証",
+  );
+  assert.equal(
+    classifySshFailure(
+      realError,
+      "ssh: connect to host 192.0.2.10 port 22: Connection refused",
+    ).stage,
+    "接続",
+  );
   // 踏み台経由は段階に明記する
   const viaJump = classifySshFailure(
     { code: 255 },
@@ -1402,7 +1501,9 @@ test("classifySshFailure: stderr から段階と詳細1行を取り出す", () =
 
 test("collectViaSsh: 失敗時は段階と詳細を付けた例外になる", async () => {
   const failingExec = (_cmd, _args, _options, callback) => {
-    const error = new Error("Command failed: ssh");
+    const error = new Error(
+      "Command failed: ssh -o ConnectTimeout=20 -o BatchMode=yes ouchi@192.0.2.10",
+    );
     error.code = 255;
     callback(error, "", "Warning: Permanently added '192.0.2.10' to known hosts.\nouchi@192.0.2.10: Permission denied (publickey).\n");
   };
@@ -1414,6 +1515,42 @@ test("collectViaSsh: 失敗時は段階と詳細を付けた例外になる", as
       assert.ok(!error.message.includes("\n"));
       return true;
     },
+  );
+});
+
+test("collectViaSsh: リモートコマンドが一部失敗しても取れた項目は部分報告する", async () => {
+  // df のような1項目のコマンド失敗（終了コード1）で全体を落とさない。
+  // 取れた Memory は報告し、失敗した Disks はキーごと省く。
+  const partialExec = (_cmd, _args, _options, callback) => {
+    const error = new Error("Command failed: ssh ouchi@192.0.2.10");
+    error.code = 1;
+    callback(
+      error,
+      "__MEM__\nMemTotal:       16384000 kB\nMemAvailable:  8192000 kB\n__DF__\n",
+      "df: unrecognized option: B\n",
+    );
+  };
+  const { properties } = await collectViaSsh("192.0.2.10", {
+    keyPath: "/tmp/key",
+    exec: partialExec,
+  });
+  assert.ok(properties.Memory);
+  assert.equal(properties.Disks, undefined);
+});
+
+test("collectViaSsh: 認証失敗（255）は部分出力があっても失敗にする", async () => {
+  const authExec = (_cmd, _args, _options, callback) => {
+    const error = new Error("Command failed: ssh ouchi@192.0.2.10");
+    error.code = 255;
+    callback(
+      error,
+      "__MEM__\nMemTotal:       16384000 kB\nMemAvailable:  8192000 kB\n",
+      "ouchi@192.0.2.10: Permission denied (publickey).\n",
+    );
+  };
+  await assert.rejects(
+    collectViaSsh("192.0.2.10", { keyPath: "/tmp/key", exec: authExec }),
+    (error) => error.stage === "認証",
   );
 });
 

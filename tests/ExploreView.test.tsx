@@ -178,8 +178,7 @@ function renderExplore(
   return onRegistered;
 }
 
-/** Open the register popup from the card's hamburger menu
- * (no detail pane, no selection). */
+/** Open the register popup from the card's hamburger menu. */
 function openRegister(keyText: string) {
   const card = [...document.querySelectorAll(".ouchi-explore-card")].find(
     (item) =>
@@ -201,62 +200,62 @@ describe("ExploreView", () => {
     // No unregistered total in the header (2026-12-27).
     expect(screen.queryByText(/未登録 \d+件/)).toBeNull();
     expect(screen.getByRole("tab", { name: /ネットワーク/ })).toBeTruthy();
+    // Tab counts stay even though the left-nav badge is gone.
+    const tabBadges = document.querySelectorAll(".ouchi-explore-tab-badge");
+    expect(tabBadges).toHaveLength(3);
+    expect([...tabBadges].every((badge) => /^\d+$/.test(badge.textContent ?? ""))).toBe(true);
     // Card layout; no header row, no reporter filter bar, no
     // add button, no jump counts.
     expect(document.querySelector(".ouchi-explore-header-row")).toBeNull();
-    expect(document.querySelectorAll(".ouchi-explore-card").length).toBe(2);
+    expect(document.querySelectorAll(".ouchi-explore-card").length).toBe(1);
     expect(screen.queryByText(/最終報告/)).toBeNull();
     expect(screen.queryByText(/期限切れ/)).toBeNull();
     expect(screen.queryByRole("button", { name: "追加" })).toBeNull();
     expect(screen.queryByText(/踏み台/)).toBeNull();
     expect(screen.queryByText(/観測経路/)).toBeNull();
     // Cards carry the reporter name with freshness; no detail
-    // pane and no selection state.
+    // pane, and nothing is selected until a card is clicked.
     expect(document.querySelector(".ouchi-explore-detail")).toBeNull();
     expect(document.querySelector(".ouchi-explore-card.is-selected")).toBeNull();
     expect(screen.getAllByText(/snake\.local（たった今）/).length).toBeGreaterThan(0);
-    // State icons: blue help on unregistered, green check on
-    // registered (D案).
-    expect(document.querySelectorAll(".ouchi-explore-state-icon.is-unresolved").length).toBe(1);
-    expect(document.querySelectorAll(".ouchi-explore-state-icon.is-resolved").length).toBe(1);
-    // No 未登録/登録済み chips; only the unregistered card
-    // has a hamburger, whose menu offers register + SSH.
-    expect(screen.queryByText("未登録")).toBeNull();
+    // Registered cards are hidden. The unregistered card
+    // carries mdi:help-circle-outline at 24px with 未登録
+    // under it.
+    expect(screen.queryByText("192.168.0.222")).toBeNull();
+    expect(document.querySelectorAll(".ouchi-explore-state").length).toBe(1);
+    expect(
+      document.querySelector(".ouchi-explore-state svg")?.getAttribute("width"),
+    ).toBe("24");
+    expect(screen.getByText("未登録")).toBeTruthy();
     expect(screen.queryByText("登録済み")).toBeNull();
     expect(document.querySelectorAll(".ouchi-connect-trigger").length).toBe(1);
     fireEvent.click(document.querySelector(".ouchi-connect-trigger")!);
     expect(screen.getByRole("menuitem", { name: "台帳に登録" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "SSHで接続" })).toBeTruthy();
+    // No open probed ports for this address: no connect
+    // entries and no 保守 heading (2026-12-31).
+    expect(document.querySelector(".ouchi-connect-menu-heading")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "SSHで接続" })).toBeNull();
     fireEvent.keyDown(document, { key: "Escape" });
 
-    // Interface tab first. The registered card's name links to
-    // the management screen.
-    fireEvent.click(screen.getByRole("button", { name: /omv2 eth0/ }));
-    expect(onOpenInterface).toHaveBeenCalledWith("100");
-    const registeredCard = [...document.querySelectorAll(".ouchi-explore-card")].find(
-      (item) => item.querySelector(".ouchi-explore-card-key")?.textContent?.includes("192.168.0.222"),
-    );
-    expect(registeredCard?.className).toContain("is-registered");
+    expect(onOpenInterface).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("tab", { name: /ネットワーク/ }));
-    // The bound CIDR resolves to おうちLAN and is dimmed; the
-    // jump-observed and direct ones stay unregistered. The
-    // observing device name only, no jump count.
-    expect(screen.getByText("192.168.0.0/24")).toBeTruthy();
-    expect(screen.getByText(/おうちLAN/)).toBeTruthy();
-    expect(screen.getAllByText("sandbox").length).toBeGreaterThan(0);
+    // The registered bound CIDR is hidden; the jump-observed
+    // and direct ones stay unregistered. The observing device
+    // name only, no jump count.
+    expect(screen.queryByText("192.168.0.0/24")).toBeNull();
+    expect(screen.queryByText(/おうちLAN/)).toBeNull();
+    expect(document.querySelectorAll(".ouchi-explore-card").length).toBe(2);
     expect(screen.getAllByText("omv2").length).toBeGreaterThan(0);
-    const networkRegisteredCard = screen
-      .getByText("192.168.0.0/24")
-      .closest(".ouchi-explore-card");
-    expect(networkRegisteredCard?.className).toContain("is-registered");
 
     fireEvent.click(screen.getByRole("tab", { name: /サービス/ }));
     // Unregistered resolved service shows the device name in
-    // the card without a link; the registered one links
-    // as "device / service".
+    // the card without a link; the registered service card
+    // is hidden.
     expect(screen.getAllByText("sandbox").length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: /sandbox \/ ouchi/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /sandbox \/ ouchi/ })).toBeNull();
+    expect(screen.queryByText("192.168.0.32:3001/tcp")).toBeNull();
+    expect(document.querySelectorAll(".ouchi-explore-card").length).toBe(3);
     expect(screen.getAllByText("HTTP").length).toBeGreaterThan(0);
   });
 
@@ -287,6 +286,122 @@ describe("ExploreView", () => {
     expect(serviceCard.textContent).toContain("omv2");
     expect(serviceCard.textContent).not.toContain("192.168.0.222");
     expect(serviceCard.textContent).not.toContain("sandbox 192.168.0.32");
+  });
+
+  it("labels random and unknown MAC vendors on cards", async () => {
+    const labelled: DiscoveryView = {
+      ...discovery,
+      interfaces: [
+        { ip: "192.168.0.87", mac: "02:11:22:33:44:55", route: [], pluginId: 2 },
+        { ip: "192.168.0.88", mac: "04:11:22:33:44:55", route: [], pluginId: 2 },
+      ],
+      services: [],
+    };
+    render(
+      <ExploreView
+        data={data}
+        discovery={labelled}
+        onRegistered={vi.fn(async () => {})}
+        projectId={1}
+      />,
+    );
+    const cardFor = (ip: string) =>
+      [...document.querySelectorAll(".ouchi-explore-card")].find((item) =>
+        item.textContent?.includes(ip),
+      )!;
+    await waitFor(() =>
+      expect(cardFor("192.168.0.87").textContent).toContain("ランダムMAC"),
+    );
+    expect(cardFor("192.168.0.87").textContent).toContain("ベンダー");
+    expect(cardFor("192.168.0.88").textContent).toContain("ベンダー不明");
+  });
+
+  it("open probed ports show as chips and connect entries only", () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    const probed: DiscoveryView = {
+      ...discovery,
+      interfaces: [
+        { ip: "192.168.0.87", mac: "b8:27:eb:12:34:56", route: [], pluginId: 2 },
+        { ip: "192.168.0.140", route: [], pluginId: 2 },
+      ],
+      services: [
+        { ip: "192.168.0.87", port: 22, protocol: "tcp", route: [], pluginId: 2 },
+        { ip: "192.168.0.87", port: 80, protocol: "tcp", route: [], pluginId: 2 },
+        // Another reporter's fragment does not attach.
+        { ip: "192.168.0.140", port: 443, protocol: "tcp", route: [], pluginId: 3 },
+      ],
+    };
+    render(
+      <ExploreView
+        data={data}
+        discovery={probed}
+        onRegistered={vi.fn(async () => {})}
+        projectId={1}
+      />,
+    );
+    const card = [...document.querySelectorAll(".ouchi-explore-card")].find(
+      (item) => item.textContent?.includes("192.168.0.87"),
+    )!;
+    expect(
+      [...card.querySelectorAll(".ouchi-explore-port-chip")].map(
+        (chip) => chip.textContent,
+      ),
+    ).toEqual(["SSH", "HTTP"]);
+    const quiet = [...document.querySelectorAll(".ouchi-explore-card")].find(
+      (item) => item.textContent?.includes("192.168.0.140"),
+    )!;
+    expect(quiet.querySelectorAll(".ouchi-explore-port-chip")).toHaveLength(0);
+    fireEvent.click(card.querySelector(".ouchi-connect-trigger")!);
+    expect(
+      document.querySelector(".ouchi-connect-menu-heading")?.textContent,
+    ).toBe("保守");
+    expect(screen.getByRole("menuitem", { name: "SSHで接続" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "HTTPSで開く" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "HTTPで開く" }));
+    expect(open).toHaveBeenCalledWith(
+      "http://192.168.0.87/",
+      "_blank",
+      "noopener",
+    );
+  });
+
+  it("card click selects, and focusIp selects that interface card", () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    renderExplore();
+    const card = [...document.querySelectorAll(".ouchi-explore-card")].find(
+      (item) =>
+        item
+          .querySelector(".ouchi-explore-card-key")
+          ?.textContent?.includes("192.168.0.5"),
+    )!;
+    fireEvent.click(card);
+    expect(card.className).toContain("is-selected");
+    expect(card.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(card);
+    expect(card.className).not.toContain("is-selected");
+  });
+
+  it("focusIp arrival selects and scrolls to the interface card", () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    render(
+      <ExploreView
+        data={data}
+        discovery={discovery}
+        focusIp="192.168.0.5"
+        onRegistered={vi.fn(async () => {})}
+        projectId={1}
+      />,
+    );
+    const selected = document.querySelector(
+      ".ouchi-explore-card.is-selected",
+    );
+    expect(
+      selected?.querySelector(".ouchi-explore-card-key")?.textContent,
+    ).toContain("192.168.0.5");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
   });
 
   it("network popup registers name, CIDR and color", async () => {
@@ -474,12 +589,10 @@ describe("ExploreView", () => {
     expect(screen.queryByText("新規デバイスを作成")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
 
-    // Registered sandbox service card has no hamburger; the
-    // three unregistered service cards do.
-    const cards = document.querySelectorAll(".ouchi-explore-card");
-    const registered = cards[cards.length - 1];
-    expect(registered.className).toContain("is-registered");
-    expect(registered.querySelector(".ouchi-connect-trigger")).toBeNull();
+    // Registered sandbox service card is hidden; the three
+    // unregistered service cards each have a hamburger.
+    expect(document.querySelectorAll(".ouchi-explore-card").length).toBe(3);
+    expect(screen.queryByText("192.168.0.32:3001/tcp")).toBeNull();
     expect(document.querySelectorAll(".ouchi-connect-trigger").length).toBe(3);
   });
 });

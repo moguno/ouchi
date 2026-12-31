@@ -6,7 +6,8 @@ import { packageUpdatesItems } from "./updates.js";
 
 const ITEM_BY_NAME = new Map(COLLECTION_ITEMS.map((item) => [item.name, item]));
 
-const GIB = 1024 * 1024 * 1024;
+const MIB = 1024 * 1024;
+const GIB = 1024 * MIB;
 
 /**
  * 文字列系プロパティ（short-string / long-string）を作る。ouchi の上限
@@ -246,15 +247,21 @@ export function buildReportFromValues(
     const value = [];
     const elements = [];
     for (const disk of kept) {
-      const max = Math.round(disk.sizeBytes / GIB);
-      if (max <= 0) continue;
       const label = `${disk.mountpoint ?? ""}`.trim().slice(0, 64);
       if (!label) continue;
+      // 1 GiB 未満（OpenWrt の /overlay 等）は GB 整数に丸めると
+      // max が 0 になって要素ごと消えるため、MB 整数で出す。
+      // それ以上は従来どおり GB 整数。MB でも 0 に丸まる極小
+      // サイズだけ省く（契約上 max は 0 より大）。
+      const small = disk.sizeBytes < GIB;
+      const divisor = small ? MIB : GIB;
+      const max = Math.round(disk.sizeBytes / divisor);
+      if (max <= 0) continue;
       value.push({
         label,
-        current: Math.round(disk.usedBytes / GIB),
+        current: Math.round(disk.usedBytes / divisor),
         max,
-        unit: "GB",
+        unit: small ? "MB" : "GB",
       });
       elements.push({ label, percent: disk.percent });
     }

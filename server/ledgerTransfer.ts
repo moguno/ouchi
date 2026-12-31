@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { stringify } from "yaml";
 import { normalizeServiceIconReference } from "../src/portal/iconCatalog";
 import { normalizeAnnouncement } from "../src/portal/announcement";
+import { resolveDeviceMonitorSwitches } from "../src/portal/types";
 import type {
   PortalDeviceInput,
   PortalLineEndpointShape,
@@ -37,6 +38,7 @@ import {
   upgradeV24LedgerDocument,
   upgradeV25LedgerDocument,
   upgradeV26LedgerDocument,
+  upgradeV27LedgerDocument,
   upgradeV2LedgerDocument,
   upgradeV3LedgerDocument,
   upgradeV4LedgerDocument,
@@ -86,6 +88,8 @@ type DeviceRow = {
   ssh_port: number | null;
   ssh_enabled: number;
   monitor_enabled: number;
+  active_enabled: number;
+  status_enabled: number;
   admin_web_enabled: number;
   admin_web_scheme: string | null;
   admin_web_port: number | null;
@@ -217,6 +221,7 @@ export function parseLedgerYaml(input: string): LedgerDocument[] {
   // project independently importable.
   return splitV15LedgerDocuments(root).map((doc) =>
     validateDocument(
+      upgradeV27LedgerDocument(
       upgradeV26LedgerDocument(
       upgradeV25LedgerDocument(
       upgradeV24LedgerDocument(
@@ -231,6 +236,7 @@ export function parseLedgerYaml(input: string): LedgerDocument[] {
         ),
         ),
         ),
+      ),
       ),
       ),
       ),
@@ -293,7 +299,7 @@ export function createLedgerDocument(
   const devices = database
     .prepare(
       `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
-              ssh_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+              ssh_enabled, monitor_enabled, active_enabled, status_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
               meter_enabled, description, announcement, icon_key, properties, plugin_properties, instruction_properties, sort_order,
               management_interface_id, jump_device_id,
               admin_forward_interface_id, admin_forward_port
@@ -426,7 +432,10 @@ export function createLedgerDocument(
       // differ from the defaults (SSH on, admin web off), like
       // managementInterface below.
       ...(device.ssh_enabled ? {} : { sshEnabled: false }),
-      ...(device.monitor_enabled ? {} : { monitorEnabled: false }),
+      // Monitoring switches (ledger/28): each emitted only
+      // when false; the legacy monitorEnabled is never emitted.
+      ...(device.active_enabled ? {} : { activeEnabled: false }),
+      ...(device.status_enabled ? {} : { statusEnabled: false }),
       ...(device.admin_web_enabled ? { adminWebEnabled: true } : {}),
       ...(device.admin_web_scheme === "http" ||
       device.admin_web_scheme === "https"
@@ -747,11 +756,12 @@ function importProjectDocument(
   const insertDevice = database.prepare(
     `INSERT INTO devices
       (project_id, hostname, petname, category, ssh_user, ssh_port,
-       ssh_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+       ssh_enabled, monitor_enabled, active_enabled, status_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
        meter_enabled, description, announcement, icon_key, properties, plugin_properties, instruction_properties, sort_order)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   document.devices.forEach((device, index) => {
+    const monitor = resolveDeviceMonitorSwitches(device);
     const result = insertDevice.run(
       projectId,
       device.hostname,
@@ -760,7 +770,10 @@ function importProjectDocument(
       device.sshUser,
       device.sshPort,
       device.sshEnabled === false ? 0 : 1,
-      device.monitorEnabled === false ? 0 : 1,
+      // monitor_enabled is the compatibility column (the OR).
+      monitor.activeEnabled || monitor.statusEnabled ? 1 : 0,
+      monitor.activeEnabled ? 1 : 0,
+      monitor.statusEnabled ? 1 : 0,
       device.adminWebEnabled ? 1 : 0,
       device.adminWebScheme ?? null,
       device.adminWebPort ?? null,

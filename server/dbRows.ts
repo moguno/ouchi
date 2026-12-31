@@ -51,6 +51,8 @@ export type DeviceRow = {
   ssh_port: number | null;
   ssh_enabled: number;
   monitor_enabled: number;
+  active_enabled: number;
+  status_enabled: number;
   admin_web_enabled: number;
   admin_web_scheme: string | null;
   admin_web_port: number | null;
@@ -277,7 +279,13 @@ export function toApiDevice(
     sshUser: row.ssh_user,
     sshPort: row.ssh_port === null ? null : asNumber(row.ssh_port),
     sshEnabled: Boolean(row.ssh_enabled),
-    monitorEnabled: Boolean(row.monitor_enabled),
+    // The legacy combined switch reads as the OR of the two
+    // split switches (061); the stored monitor_enabled column
+    // is kept at the same OR on write.
+    monitorEnabled:
+      Boolean(row.active_enabled) || Boolean(row.status_enabled),
+    activeEnabled: Boolean(row.active_enabled),
+    statusEnabled: Boolean(row.status_enabled),
     adminWebEnabled: Boolean(row.admin_web_enabled),
     adminWebScheme:
       row.admin_web_scheme === "http" || row.admin_web_scheme === "https"

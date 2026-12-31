@@ -2,7 +2,6 @@ export type ManageTab =
   | "networks"
   | "devices"
   | "relations"
-  | "relationNames"
   | "settings"
   | "plugins"
   | "keys"

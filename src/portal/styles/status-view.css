@@ -107,12 +107,11 @@
   /* Clickable again since the detail popup arrived (2026-12-06):
      a click opens the full status / spec window. */
   cursor: pointer;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition: border-color 120ms ease;
 }
 
 .ouchi-status-card:hover {
   border-color: #c3ccd4;
-  box-shadow: 0 4px 14px rgba(21, 31, 39, 0.08);
 }
 
 .ouchi-status-card.is-selected {
@@ -163,22 +162,48 @@
   font-size: 11px;
 }
 
-/* The card's network names, each in its network colour
-   (2026-12-20 A案), over one IP line per interface. */
-.ouchi-status-card-networks {
-  margin: 3px 0 0;
-  font-size: 11px;
+/* One tuple row per interface (2026-12-29 mock): the network
+   name in its network colour on the left, the IP right-aligned
+   on the same line, so the pairing reads directly. A long
+   network name truncates with an ellipsis instead of pushing
+   into the IP; the IP never shrinks. */
+.ouchi-status-card-network-ips {
+  margin-top: 5px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid #eef1f5;
+}
+
+.ouchi-status-card-network-ip {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.ouchi-status-card-network-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 700;
 }
 
-.ouchi-status-card-network-sep {
+.ouchi-status-card-network-ip-value {
+  flex: none;
+  margin-left: auto;
   color: #889;
-  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-/* Stacked property layout (2026-12-12): small gray title over
-   the value, values right-aligned, no rules between rows.
-   Array lines keep their label + value + meter on one line. */
+/* Card summary layout (2026-12-27): the key and its value
+   share one row, values right-aligned, no rules between rows.
+   Range-map values (Disks / Temp) show every element gauge on
+   that same row. The detail popup keeps its own table layout
+   below. */
 .ouchi-status-metrics {
   margin: 0;
 }
@@ -205,22 +230,64 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Alarmed property (2026-12-12): the value area tints amber
- * for warning, red for err and above. The negative side
- * margins keep the value column where it was. */
-.ouchi-status-metric-row dd.ouchi-status-metric-alarm--warning,
-.ouchi-status-metric-row dd.ouchi-status-metric-alarm--alert {
-  margin: 1px -6px 0;
-  padding: 4px 6px;
+.ouchi-status-card-metrics .ouchi-status-metric-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -6px;
+  padding: 7px 6px;
   border-radius: 6px;
 }
 
-.ouchi-status-metric-row dd.ouchi-status-metric-alarm--warning {
+.ouchi-status-card-metrics .ouchi-status-metric-row:first-child {
+  margin-top: 4px;
+}
+
+.ouchi-status-card-metrics .ouchi-status-metric-row dt {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.ouchi-status-card-metrics .ouchi-status-metric-row dd {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+/* Alarmed property: the whole summary row tints amber for
+ * warning, red for err and above (2026-12-27 mock). */
+.ouchi-status-card-metrics
+  .ouchi-status-metric-row.ouchi-status-metric-alarm--warning {
   background: #fdf3e0;
 }
 
-.ouchi-status-metric-row dd.ouchi-status-metric-alarm--alert {
+.ouchi-status-card-metrics
+  .ouchi-status-metric-row.ouchi-status-metric-alarm--alert {
   background: #fdecec;
+}
+
+/* Element alarms inside a card collection tint within the
+ * value column, never over the key. */
+.ouchi-status-card-metrics
+  .ouchi-status-metric-item.ouchi-status-metric-alarm--warning,
+.ouchi-status-card-metrics
+  .ouchi-status-metric-item.ouchi-status-metric-alarm--alert {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+/* Every range-map gauge stays on the summary row: gauges
+ * squeeze narrower instead of wrapping or dropping. */
+.ouchi-status-card-metrics .ouchi-status-range-map-gauges {
+  width: 100%;
+}
+
+.ouchi-status-card-metrics
+  .ouchi-status-range-map-gauges
+  .ouchi-status-segmeter {
+  flex: 0 1 7px;
+  min-width: 2px;
 }
 
 .ouchi-status-metric-item {
@@ -536,9 +603,6 @@
   padding: 0 22px 22px;
 }
 
-.ouchi-status-detail-body > .ouchi-status-reach {
-  margin-top: 14px;
-}
 
 /* Two-column layout (2026-12-10): the popup widened so the
    health/resources column and the files/spec column sit side
@@ -643,7 +707,7 @@
    value right on one line, hairlines between rows. A collection
    property turns its name into a small group head and indents
    its lines; an alarmed property tints the whole row. Cards
-   keep the stacked layout — this is popup-only. */
+   use the one-row summary — this is popup-only. */
 .ouchi-status-detail-metrics {
   font-size: 13px;
   line-height: 1.4;
@@ -780,88 +844,6 @@
   .ouchi-status-metric-row[class*="ouchi-status-metric-alarm--"]
   dd {
   font-weight: 700;
-}
-
-/* Reachability bands in the detail popup: the bubble colours as
-   full-width message backgrounds (yellow warning with dark text,
-   red err+ and purple timeout with white). */
-.ouchi-status-reach {
-  margin: 0 0 8px;
-  padding: 9px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-.ouchi-status-reach--warning {
-  background: #f5b921;
-  color: #4d3800;
-}
-
-.ouchi-status-reach--alert {
-  background: #e5484d;
-  color: #fff;
-}
-
-.ouchi-status-reach--timeout {
-  background: #6259d8;
-  color: #fff;
-}
-
-/* The healthcheck line is a solid band in the alarm band's
-   language (2026-12-10): healthy is yellow-green, down the
-   alert red, unknown the timeout purple, not-a-target gray. */
-.ouchi-status-reach-line {
-  margin: 0 0 8px;
-  padding: 9px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-.ouchi-status-reach-line.is-healthy {
-  background: #9acd32;
-  color: #2f4208;
-  font-weight: 600;
-}
-
-.ouchi-status-reach-line.is-down {
-  background: #e5484d;
-  color: #fff;
-}
-
-.ouchi-status-reach-line.is-unknown {
-  background: #6259d8;
-  color: #fff;
-}
-
-.ouchi-status-reach-line.is-none {
-  background: #dfe4ea;
-  color: #55606a;
-}
-
-.ouchi-status-detail-dialog .ouchi-status-reach-line {
-  margin-top: 8px;
-}
-
-.ouchi-status-reach-row {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-}
-
-.ouchi-status-reach-row .ouchi-status-reach-line {
-  flex: 1 1 auto;
-}
-
-/* Every raised alarm listed in the popup's band: one line each,
-   no cycling here. */
-.ouchi-status-reach-alarm {
-  margin: 0;
-}
-
-.ouchi-status-reach-alarm + .ouchi-status-reach-alarm {
-  margin-top: 4px;
 }
 
 /* Reported files in the detail popup (2026-12-10): rows carry

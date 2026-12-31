@@ -16,13 +16,13 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 340px;
-  max-width: min(560px, 92vw);
+  min-width: min(340px, 92vw);
+  max-width: min(720px, 92vw);
   background: #23283b;
   color: #fff;
   border-radius: 12px;
-  padding: 11px 14px;
-  font-size: 14px;
+  padding: 13px 18px;
+  font-size: 15px;
   box-shadow: 0 10px 30px rgba(35, 40, 59, 0.35);
   position: relative;
   overflow: hidden;
@@ -73,10 +73,15 @@
   background: none;
   border: none;
   color: #c9cffc;
-  font-size: 13.5px;
+  font-size: 15px;
+  font-weight: 700;
   padding: 2px 4px;
   cursor: pointer;
   flex: none;
+}
+
+.ouchi-snackbar-open + .ouchi-snackbar-close {
+  margin-left: 0;
 }
 
 .ouchi-snackbar-body {

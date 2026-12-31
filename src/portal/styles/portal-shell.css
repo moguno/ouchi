@@ -205,3 +205,11 @@
   gap: 16px;
 }
 
+
+/* View header icon: the same glyph as the left nav, left of
+   the view name. Header bands already use a 16px gap; pull
+   the icon 6px closer to the name. */
+.ouchi-view-header-icon {
+  flex: none;
+  margin-right: -6px;
+}

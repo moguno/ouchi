@@ -112,8 +112,16 @@ export interface PortalDevice {
   ssh?: PortalSshInfo;
   /** Connect-menu switches (absent = SSH on, admin web off). */
   sshEnabled?: boolean;
-  /** Device-level monitoring switch (absent = on). */
+  /** Legacy combined monitoring switch: the OR of the two
+   * switches below, kept for compatibility (absent = on). */
   monitorEnabled?: boolean;
+  /** Reachability (active) monitoring switch (absent = on,
+   * or monitorEnabled when only that is carried). */
+  activeEnabled?: boolean;
+  /** Status (info) monitoring switch (absent = on, or
+   * monitorEnabled when only that is carried). Service
+   * monitoring follows this switch too. */
+  statusEnabled?: boolean;
   adminWebEnabled?: boolean;
   adminWebScheme?: "http" | "https" | null;
   adminWebPort?: number | null;
@@ -396,9 +404,16 @@ export interface PortalApiDevice {
   sshPort: number | null;
   /** Whether the connect menu offers SSH for this device. */
   sshEnabled: boolean;
-  /** Whether this device takes part in monitoring at all:
-   * targets and the status judgement skip it when false. */
+  /** Legacy combined switch, always the OR of activeEnabled
+   * and statusEnabled; false only when both are off. */
   monitorEnabled: boolean;
+  /** Reachability monitoring: targets.reachability and the
+   * active judgement skip the device when false. */
+  activeEnabled: boolean;
+  /** Status monitoring: targets.info / targets.services and
+   * the status judgement skip the device (and its services)
+   * when false. */
+  statusEnabled: boolean;
   /** The admin web UI offered next to SSH in the connect
    * menu: enabled flag plus its scheme and port (port null =
    * the scheme's default). */
@@ -542,7 +557,12 @@ export interface PortalDeviceInput {
   sshUser?: string | null;
   sshPort?: number | null;
   sshEnabled?: boolean;
+  /** Legacy combined switch: when specified it sets both
+   * activeEnabled and statusEnabled (compatibility). New
+   * clients send the two switches below instead. */
   monitorEnabled?: boolean;
+  activeEnabled?: boolean;
+  statusEnabled?: boolean;
   adminWebEnabled?: boolean;
   adminWebScheme?: "http" | "https" | null;
   adminWebPort?: number | null;
@@ -695,3 +715,40 @@ export const DEVICE_CATEGORY_LABELS: Record<PortalDeviceCategory, string> = {
   // this category is for SaaS pseudo-devices (Notion, pCloud).
   service: "SaaS",
 };
+
+/**
+ * Resolve a device's two monitoring switches from an input
+ * that may carry the legacy combined monitorEnabled, the
+ * individual activeEnabled / statusEnabled, or neither.
+ * A specified monitorEnabled sets both (the compatibility
+ * rule: older clients flipping it — including ones spreading
+ * a GET response that also carries the individual fields —
+ * keep working). Otherwise each switch falls back to the
+ * current stored value when updating, or to on when creating
+ * / importing.
+ */
+export function resolveDeviceMonitorSwitches(
+  input: {
+    monitorEnabled?: boolean;
+    activeEnabled?: boolean;
+    statusEnabled?: boolean;
+  },
+  current?: { activeEnabled: boolean; statusEnabled: boolean },
+): { activeEnabled: boolean; statusEnabled: boolean } {
+  if (typeof input.monitorEnabled === "boolean") {
+    return {
+      activeEnabled: input.monitorEnabled,
+      statusEnabled: input.monitorEnabled,
+    };
+  }
+  return {
+    activeEnabled:
+      typeof input.activeEnabled === "boolean"
+        ? input.activeEnabled
+        : (current?.activeEnabled ?? true),
+    statusEnabled:
+      typeof input.statusEnabled === "boolean"
+        ? input.statusEnabled
+        : (current?.statusEnabled ?? true),
+  };
+}

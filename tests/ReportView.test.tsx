@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MarkdownText,
@@ -127,6 +127,28 @@ describe("ReportView", () => {
     expect(screen.getByText("項目")).toBeTruthy();
     expect(container.querySelector("script")).toBeNull();
     expect(container.textContent).toContain("<script>");
+  });
+
+
+  it("shows コピーしました on the code copy button, then reverts", async () => {
+    vi.useFakeTimers();
+    try {
+      const writeText = vi.fn(async (_text: string) => {});
+      Object.assign(navigator, { clipboard: { writeText } });
+      render(<MarkdownText text={"```\nssh-ed25519 AAAA pochi@ouchi\n```"} />);
+      const button = screen.getByRole("button", { name: "このコードをコピー" });
+      expect(button.textContent).toBe("コピー");
+      fireEvent.click(button);
+      await act(async () => {});
+      expect(writeText).toHaveBeenCalledWith("ssh-ed25519 AAAA pochi@ouchi");
+      expect(button.textContent).toBe("コピーしました");
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(button.textContent).toBe("コピー");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("builds copy text from blocks", () => {

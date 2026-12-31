@@ -71,6 +71,56 @@ describe("IpamView", () => {
     expect(screen.getByText(/lan ・ 192\.168\.0\.1/)).toBeTruthy();
   });
 
+  it("shows ledger MAC and vendor on a used cell hover", async () => {
+    const withMac: PortalDataV2 = {
+      ...data,
+      interfaces: data.interfaces.map((iface) =>
+        iface.id === "i1" ? { ...iface, mac: "b8:27:eb:12:34:56" } : iface,
+      ),
+    };
+    const { container } = render(<IpamView data={withMac} />);
+    const cell = cellByOctet(container, "1", "is-used");
+    fireEvent.mouseOver(cell);
+    expect(
+      await screen.findByText("Raspberry Pi Foundation", undefined, {
+        timeout: 10000,
+      }),
+    ).toBeTruthy();
+    expect(
+      [...cell.querySelectorAll(".ouchi-ipam-popup-sub")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual([
+      "lan ・ 192.168.0.1",
+      "b8:27:eb:12:34:56",
+      "Raspberry Pi Foundation",
+    ]);
+  });
+
+  it("labels random and unknown MAC vendors on a used cell hover", async () => {
+    const withMacs: PortalDataV2 = {
+      ...data,
+      interfaces: data.interfaces.map((iface) =>
+        iface.id === "i1"
+          ? { ...iface, mac: "02:11:22:33:44:55" }
+          : iface.id === "i2"
+            ? { ...iface, mac: "04:11:22:33:44:55" }
+            : iface,
+      ),
+    };
+    const { container } = render(<IpamView data={withMacs} />);
+    const randomCell = cellByOctet(container, "1", "is-used");
+    fireEvent.mouseOver(randomCell);
+    expect(
+      await screen.findByText("ランダムMAC", undefined, { timeout: 10000 }),
+    ).toBeTruthy();
+    const unknownCell = cellByOctet(container, "11", "is-used");
+    fireEvent.mouseOver(unknownCell);
+    expect(
+      await screen.findByText("ベンダー不明", undefined, { timeout: 10000 }),
+    ).toBeTruthy();
+  });
+
   it("colors used cells by device category and labels them in the legend", () => {
     const { container } = render(<IpamView data={data} />);
     expect(
@@ -196,13 +246,112 @@ describe("IpamView", () => {
     await waitFor(() => expect(onRegisterIp).not.toHaveBeenCalled());
   });
 
-  it("opens the owning interface from a used cell", () => {
+  it("opens the registered cell menu and edits the device from it", () => {
     const onOpenInterface = vi.fn();
     const { container } = render(
       <IpamView data={data} onOpenInterface={onOpenInterface} />,
     );
-    fireEvent.click(cellByOctet(container, "1", "is-used"));
+    const cell = cellByOctet(container, "1", "is-used");
+    // Hovering shows the device popup; clicking opens the
+    // menu instead of jumping straight to the management
+    // screen (2026-12-29), and the popup gives way to it.
+    fireEvent.mouseOver(cell);
+    expect(screen.getByText("fortigate")).toBeTruthy();
+    fireEvent.click(cell);
+    expect(onOpenInterface).not.toHaveBeenCalled();
+    expect(cell.querySelector(".ouchi-ipam-popup")).toBeNull();
+    const menu = container.querySelector(".ouchi-ipam-cell-menu");
+    expect(menu).toBeTruthy();
+    const items = menu!.querySelectorAll('[role="menuitem"]');
+    expect([...items].map((item) => item.textContent)).toEqual([
+      "デバイスを編集",
+      "SSHで接続",
+    ]);
+    // SSH sits under the 保守 heading, after the edit item.
+    expect(
+      menu!.querySelector(".ouchi-ipam-cell-menu-heading")?.textContent,
+    ).toBe("保守");
+    // Jump mark on デバイスを編集 (another screen), none on SSH.
+    expect(items[0]!.querySelector("svg")).toBeTruthy();
+    expect(items[1]!.querySelector("svg")).toBeNull();
+    fireEvent.click(items[0] as HTMLElement);
     expect(onOpenInterface).toHaveBeenCalledWith("d1", "i1");
+    expect(container.querySelector(".ouchi-ipam-cell-menu")).toBeNull();
+  });
+
+  it("hides the SSH entry when the device's SSH switch is off", () => {
+    const sshOff: PortalDataV2 = {
+      ...data,
+      devices: data.devices.map((device) =>
+        device.id === "d1" ? { ...device, sshEnabled: false } : device,
+      ),
+    };
+    const { container } = render(
+      <IpamView data={sshOff} onOpenInterface={vi.fn()} />,
+    );
+    fireEvent.click(cellByOctet(container, "1", "is-used"));
+    const menu = container.querySelector(".ouchi-ipam-cell-menu");
+    expect(menu).toBeTruthy();
+    expect(
+      [...menu!.querySelectorAll('[role="menuitem"]')].map(
+        (item) => item.textContent,
+      ),
+    ).toEqual(["デバイスを編集"]);
+    expect(menu!.querySelector(".ouchi-ipam-cell-menu-heading")).toBeNull();
+  });
+
+  it("offers the device admin UI beside SSH when enabled", () => {
+    const withAdmin: PortalDataV2 = {
+      ...data,
+      devices: data.devices.map((device) =>
+        device.id === "d1"
+          ? { ...device, adminWebEnabled: true, adminWebScheme: "https" as const }
+          : device,
+      ),
+    };
+    const { container } = render(
+      <IpamView data={withAdmin} onOpenInterface={vi.fn()} />,
+    );
+    fireEvent.click(cellByOctet(container, "1", "is-used"));
+    const menu = container.querySelector(".ouchi-ipam-cell-menu")!;
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual([
+      "デバイスを編集",
+      "SSHで接続",
+      "管理画面を開く",
+    ]);
+    expect(menu.querySelector(".ouchi-ipam-cell-menu-heading")?.textContent).toBe("保守");
+    const admin = items[2] as HTMLAnchorElement;
+    expect(admin.getAttribute("href")).toBe("https://192.168.0.1:443/");
+    expect(admin.target).toBe("_blank");
+    expect(admin.querySelector("svg")).toBeTruthy();
+  });
+
+  it("offers the admin UI alone when SSH is off", () => {
+    const adminOnly: PortalDataV2 = {
+      ...data,
+      devices: data.devices.map((device) =>
+        device.id === "d1"
+          ? {
+              ...device,
+              sshEnabled: false,
+              adminWebEnabled: true,
+              adminWebScheme: "http" as const,
+            }
+          : device,
+      ),
+    };
+    const { container } = render(
+      <IpamView data={adminOnly} onOpenInterface={vi.fn()} />,
+    );
+    fireEvent.click(cellByOctet(container, "1", "is-used"));
+    const menu = container.querySelector(".ouchi-ipam-cell-menu")!;
+    expect(
+      [...menu.querySelectorAll('[role="menuitem"]')].map(
+        (item) => item.textContent,
+      ),
+    ).toEqual(["デバイスを編集", "管理画面を開く"]);
+    expect(menu.querySelector(".ouchi-ipam-cell-menu-heading")?.textContent).toBe("保守");
   });
 
   it("keeps the unregistered section and manual SSH entry visible without active-IP data", () => {
@@ -236,7 +385,12 @@ describe("IpamView", () => {
       ],
       networks: [],
       interfaces: [
-        { ip: "192.168.0.11", route: [], pluginId: 2 },
+        {
+          ip: "192.168.0.11",
+          mac: "b8:27:eb:aa:bb:cc",
+          route: [],
+          pluginId: 2,
+        },
         {
           ip: "192.168.0.99",
           mac: "b8:27:eb:12:34:56",
@@ -274,30 +428,108 @@ describe("IpamView", () => {
     expect(screen.getByText(/2件、未登録 1件/)).toBeTruthy();
     expect(screen.getByText("未登録のアクティブIP")).toBeTruthy();
     expect(screen.getByText("b8:27:eb:12:34:56")).toBeTruthy();
-    // Clicking the dotted cell opens the context menu: IP and
-    // MAC/vendor on top, exactly two items.
+    // Registered cell without a ledger MAC falls back to the
+    // discovery fragment MAC.
+    const registeredCell = cellByOctet(container, "11", "is-used");
+    fireEvent.mouseOver(registeredCell);
+    expect(
+      await screen.findByText("Raspberry Pi Foundation", undefined, {
+        timeout: 10000,
+      }),
+    ).toBeTruthy();
+    expect(
+      [...registeredCell.querySelectorAll(".ouchi-ipam-popup-sub")].map(
+        (line) => line.textContent,
+      ),
+    ).toContain("b8:27:eb:aa:bb:cc");
+    // Hovering the dotted cell shows the IP and MAC/vendor in
+    // the hover popup.
+    fireEvent.mouseOver(responding[0] as HTMLElement);
+    const popup = responding[0].querySelector(".ouchi-ipam-popup");
+    expect(popup).toBeTruthy();
+    expect(
+      popup!.querySelector(".ouchi-ipam-popup-title")!.textContent,
+    ).toBe("192.168.0.99");
+    expect(
+      await screen.findByText("Raspberry Pi Foundation", undefined, {
+        timeout: 10000,
+      }),
+    ).toBeTruthy();
+    expect(
+      [...popup!.querySelectorAll(".ouchi-ipam-popup-sub")].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual(["b8:27:eb:12:34:56", "Raspberry Pi Foundation"]);
+    // Clicking the dotted cell opens the context menu with
+    // exactly two items and no address/MAC header; the hover
+    // popup gives way to the menu.
     fireEvent.click(responding[0] as HTMLElement);
     const menu = container.querySelector(".ouchi-ipam-cell-menu");
     expect(menu).toBeTruthy();
-    expect(menu!.querySelector(".ouchi-ipam-cell-menu-title")!.textContent).toBe(
-      "192.168.0.99",
-    );
-    const macLine = await screen.findByText(
-      "b8:27:eb:12:34:56 ・ Raspberry Pi Foundation",
-      undefined,
-      { timeout: 10000 },
-    );
-    expect(macLine.classList.contains("ouchi-ipam-cell-menu-sub")).toBe(true);
+    expect(menu!.querySelector(".ouchi-ipam-cell-menu-title")).toBeNull();
+    expect(menu!.querySelector(".ouchi-ipam-cell-menu-sub")).toBeNull();
+    expect(menu!.textContent).not.toContain("192.168.0.99");
+    expect(menu!.textContent).not.toContain("b8:27:eb:12:34:56");
+    expect(responding[0].querySelector(".ouchi-ipam-popup")).toBeNull();
     const items = menu!.querySelectorAll('[role="menuitem"]');
+    // No open probed ports: register only, no 保守 heading
+    // and no connect entries (2026-12-31).
     expect([...items].map((item) => item.textContent)).toEqual([
-      "SSHで接続",
       "台帳に登録",
     ]);
+    expect(menu!.querySelector(".ouchi-ipam-cell-menu-heading")).toBeNull();
+    // Jump mark on 台帳に登録 (another screen).
+    expect(items[0]!.querySelector("svg")).toBeTruthy();
     // Register jumps to 探索 only; no register dialog here.
-    fireEvent.click(items[1] as HTMLElement);
-    expect(onOpenExplore).toHaveBeenCalledTimes(1);
+    fireEvent.click(items[0] as HTMLElement);
+    expect(onOpenExplore).toHaveBeenCalledWith("192.168.0.99");
     expect(screen.queryByText("192.168.0.99 の登録")).toBeNull();
     expect(container.querySelector(".ouchi-ipam-cell-menu")).toBeNull();
+  });
+
+  it("shows open probed ports as hover tags and menu entries", () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    const { container } = render(
+      <IpamView
+        data={data}
+        discovery={
+          discoveryView({
+            services: [
+              { ip: "192.168.0.99", port: 22, protocol: "tcp", route: [], pluginId: 2 },
+              { ip: "192.168.0.99", port: 443, protocol: "tcp", route: [], pluginId: 2 },
+              // Registered address ports never tag a cell.
+              { ip: "192.168.0.11", port: 80, protocol: "tcp", route: [2], pluginId: 2 },
+            ],
+          }) as never
+        }
+      />,
+    );
+    const responding = container.querySelector(
+      ".ouchi-ipam-cell.is-responding",
+    )!;
+    fireEvent.mouseOver(responding);
+    expect(
+      [...responding.querySelectorAll(".ouchi-ipam-popup-port-tag")].map(
+        (tag) => tag.textContent,
+      ),
+    ).toEqual(["SSH", "HTTPS"]);
+    fireEvent.click(responding);
+    const menu = container.querySelector(".ouchi-ipam-cell-menu")!;
+    expect(
+      [...menu.querySelectorAll('[role="menuitem"]')].map(
+        (item) => item.textContent,
+      ),
+    ).toEqual(["台帳に登録", "SSHで接続", "HTTPSで開く"]);
+    expect(
+      menu.querySelector(".ouchi-ipam-cell-menu-heading")?.textContent,
+    ).toBe("保守");
+    fireEvent.click(screen.getByRole("menuitem", { name: "HTTPSで開く" }));
+    expect(open).toHaveBeenCalledWith(
+      "https://192.168.0.99/",
+      "_blank",
+      "noopener",
+    );
   });
 
   it("marks responders inside the DHCP range too", () => {

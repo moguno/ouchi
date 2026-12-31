@@ -53,9 +53,6 @@
   border-bottom: 1px solid #dfc66a;
 }
 
-.ouchi-manage-notice--error {
-  color: #8a1f1f;
-}
 
 .ouchi-manage-tabs {
   display: flex;

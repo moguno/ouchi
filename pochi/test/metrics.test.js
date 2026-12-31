@@ -53,6 +53,26 @@ test("buildReportFromValues: Memory と Disks を構造化する", () => {
   assert.deepEqual(percents.diskElements, [{ label: "/", percent: 80 }]);
 });
 
+test("buildReportFromValues: Disks は 1 GiB 未満を MB で出し、極小だけ省く", () => {
+  const { properties, percents } = buildReportFromValues({
+    disks: [
+      // OpenWrt（FortiGate 50E）の /overlay 実測形: 21632 KiB 中 19712 KiB 使用
+      { mountpoint: "/overlay", usedBytes: 19712 * 1024, sizeBytes: 21632 * 1024, percent: 91 },
+      { mountpoint: "/", usedBytes: 5 * 1024 ** 3, sizeBytes: 10 * 1024 ** 3, percent: 50 },
+      // MB でも 0 に丸まる極小サイズは省く
+      { mountpoint: "/tiny", usedBytes: 0, sizeBytes: 100 * 1024, percent: 0 },
+    ],
+  });
+  assert.deepEqual(properties.Disks.value, [
+    { label: "/", current: 5, max: 10, unit: "GB" },
+    { label: "/overlay", current: 19, max: 21, unit: "MB" },
+  ]);
+  assert.deepEqual(percents.diskElements, [
+    { label: "/", percent: 50 },
+    { label: "/overlay", percent: 91 },
+  ]);
+});
+
 test("buildReportFromValues: Memory は GB の小数1桁で、警報判定は使用率のまま", () => {
   const gib = 1024 * 1024 * 1024;
   // 総量 16 GiB、使用量 7.3 GiB → 7.3 / 16.0 GB

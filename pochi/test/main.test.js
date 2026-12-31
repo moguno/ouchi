@@ -49,7 +49,9 @@ function fakeClient({
   specMissing = false,
   activeResults = [],
   info = null,
-  reachability = [],
+  // 既定は両監視ONのデバイス1台が info / reachability の
+  // 両方に載る実形（片側だけの形は明示して作る）。
+  reachability = null,
   registryFiles = null,
   registryError = null,
   registryEntity = null,
@@ -72,7 +74,9 @@ function fakeClient({
     projectFetches,
     async fetchTargets() {
       return {
-        reachability,
+        reachability:
+          reachability ??
+          [{ deviceId: 1, deviceName: "host-a", ip: "192.0.2.10" }],
         info: info ?? [{ deviceId: 1, deviceName: "host-a", ip: "192.0.2.10" }],
         timeoutSeconds: 300,
         reportTemplates: {
@@ -582,6 +586,33 @@ test("createPochi: reachability だけのデバイスもデバイス単位で ac
   assert.deepEqual(byDevice.get(2), { active: true });
 });
 
+test("createPochi: ステータスのみのデバイスへ ping せず、死活のみのデバイスを SSH 収集しない", async () => {
+  const pinged = [];
+  const collected = [];
+  const client = fakeClient({
+    // device 1: ステータスのみ（info だけ）。device 2: 死活のみ
+    // （reachability だけ）。
+    info: [{ deviceId: 1, deviceName: "host-a", ip: "192.0.2.10" }],
+    reachability: [{ deviceId: 2, deviceName: "host-b", ip: "192.0.2.11" }],
+  });
+  const pochi = makePochiForActive(client, {
+    pingImpl: async (ip) => {
+      pinged.push(ip);
+      return { kind: "result", lossPercent: 0 };
+    },
+    sshCollect: async (ip, osIcons, enabled) => {
+      collected.push(ip);
+      return fakeSshCollect(VALUES_WITH_OS)(ip, osIcons, enabled);
+    },
+  });
+  await pochi.runCycle();
+  assert.deepEqual(collected, ["192.0.2.10"]);
+  assert.deepEqual(pinged, ["192.0.2.11"]);
+  assert.equal(client.activeReports.length, 1);
+  assert.equal(client.activeReports[0].target.deviceId, 2);
+  assert.equal(client.statusReports.length, 1);
+});
+
 test("createPochi: targets の sshPort が SSH 収集へ伝わる", async () => {
   const calls = [];
   const pochi = createPochi(CONFIG, {
@@ -637,6 +668,80 @@ test("createPochi: プロジェクトの ssh.user が SSH 収集へ伝わる", a
   await pochi.runCycle();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].sshUser, "monitor");
+});
+
+test("createPochi: デバイスの ssh.user がプロジェクト設定より優先し、踏み台側はプロジェクト設定のまま", async () => {
+  const calls = [];
+  const fileCalls = [];
+  const client = fakeClient({
+    registryEntity: {
+      projectId: 7,
+      pluginProperties: {},
+      instructionProperties: {
+        "pochi.ssh.user": "pi",
+        "pochi.file.files": "/var/log/messages",
+      },
+    },
+    projectEntity: {
+      id: 7,
+      instructionProperties: { "pochi.ssh.user": "monitor" },
+    },
+  });
+  const pochi = createPochi(CONFIG, {
+    client,
+    ping: async () => ({ kind: "result", lossPercent: 0 }),
+    keypair: null,
+    sshCollect: async (_ip, _osIcons, _enabled, _sshPort, sshUser, _jumpRoute, _sshTimeoutMs, jumpSshUser) => {
+      calls.push({ sshUser, jumpSshUser });
+      return buildReportFromValues({
+        memTotalBytes: 17179869184,
+        memAvailableBytes: 8589934592,
+      });
+    },
+    sshFilesCollect: async (_ip, requests, _sshPort, sshUser, _jumpRoute, _sshTimeoutMs, jumpSshUser) => {
+      fileCalls.push({ sshUser, jumpSshUser });
+      return requests.map((request) => ({
+        path: request.path,
+        mode: request.mode,
+        content: Buffer.from("full text"),
+      }));
+    },
+    loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+    loadLegacySettings: async () => null,
+  });
+  await pochi.runCycle();
+  assert.deepEqual(calls, [{ sshUser: "pi", jumpSshUser: "monitor" }]);
+  const file = await pochi.serveFileCallback("/file/1/var/log/messages");
+  assert.deepEqual(file, { status: 200, content: "full text" });
+  assert.deepEqual(fileCalls, [{ sshUser: "pi", jumpSshUser: "monitor" }]);
+});
+
+test("createPochi: デバイスの ssh.user が不正ならプロジェクト設定で収集する", async () => {
+  const calls = [];
+  const client = fakeClient({
+    registryEntity: {
+      projectId: 7,
+      pluginProperties: {},
+      instructionProperties: { "pochi.ssh.user": "Bad User!" },
+    },
+    projectEntity: {
+      id: 7,
+      instructionProperties: { "pochi.ssh.user": "monitor" },
+    },
+  });
+  const pochi = createPochi(CONFIG, {
+    client,
+    ping: async () => ({ kind: "result", lossPercent: 0 }),
+    keypair: null,
+    sshCollect: async (_ip, _osIcons, _enabled, _sshPort, sshUser) => {
+      calls.push(sshUser);
+      return { properties: {}, percents: {} };
+    },
+    loadOsIcons: async () => ({ table: {}, source: "default", error: null }),
+    loadLegacySettings: async () => null,
+  });
+  await pochi.runCycle();
+  assert.deepEqual(calls, ["monitor"]);
 });
 
 test("createPochi: SSH ユーザー名の初期値は config（環境変数）由来で、未設定ならそれが伝わる", async () => {

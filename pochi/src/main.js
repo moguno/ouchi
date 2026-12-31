@@ -1,7 +1,8 @@
 // pochi.local — ouchi.local 同梱の簡易監視プログラム。
 //
 // 監視はデバイスごとに上から順番に試す統一フロー:
-// 1. SSH（プロジェクト単位の ssh.user ＋ pochi の公開鍵で /proc と
+// 1. SSH（デバイス単位 ssh.user、無ければプロジェクト単位の
+//    ssh.user ＋ pochi の公開鍵で /proc と
 //    df を読む。既定ユーザーは ouchi、環境変数 POCHI_SSH_USER が
 //    初期値）
 // 2. ping（死活のみ。ping は最低のフォールバック）
@@ -38,7 +39,8 @@
 //
 // 設定はすべて ouchi 側のプラグインプロパティに置く
 // （2026-12-22、設定画面と settings.yaml を廃止）:
-// - SSH ユーザー名: プロジェクト単位の pochi.ssh.user
+// - SSH ユーザー名: デバイス単位の pochi.ssh.user（上書き）、
+//   無ければプロジェクト単位の pochi.ssh.user（全体設定）
 // - 項目の送る／送らないと表示: プロジェクト単位の
 //   pochi.display.*（「なし」はステータス／スペックを問わず
 //   収集自体を省く）
@@ -80,6 +82,7 @@ import {
   resolveThresholds,
   resolveSshTimeoutMs,
   resolveSshUser,
+  resolveDeviceSshUser,
   thresholdSeedDiff,
   thresholdRegistryKey,
   hiddenItemNames,
@@ -168,6 +171,10 @@ function readConfig(env) {
       env.POCHI_SOCKET_PATH ||
       (env.OUCHI_SOCKET_DIR ? joinPath(env.OUCHI_SOCKET_DIR, "pochi.sock") : null),
     webPortExplicit: env.POCHI_WEB_PORT !== undefined,
+    agentSocket:
+      env.SSH_AUTH_SOCK ||
+      env.OUCHI_SSH_AGENT_SOCKET ||
+      "/run/ouchi-agent/pochi.sock",
   };
 }
 
@@ -197,16 +204,19 @@ export function createPochi(config, deps = {}) {
   const sshCollect =
     deps.sshCollect ??
     (keypair
-      ? (ip, osIcons, enabled, sshPort, sshUser, jumpRoute, sshTimeoutMs) =>
+      ? (ip, osIcons, enabled, sshPort, sshUser, jumpRoute, sshTimeoutMs, jumpSshUser) =>
           collectViaSsh(ip, {
             keyPath: keypair.keyPath,
-            // 接続ユーザーはプロジェクト単位の ssh.user を使う
+            agentSocket: keypair.agentSocket ?? null,
+            // 接続ユーザーはデバイス上書き＞プロジェクト設定
             // （collectInfo が解決して渡す）。鍵ペアはユーザー名が
             // 変わっても pochi のものをそのまま使う。
             user: sshUser ?? config.sshUser,
+            // 踏み台側はプロジェクト設定のまま。
+            jumpUser: jumpSshUser ?? sshUser ?? config.sshUser,
             port: sshPort,
             // 踏み台経路（targets の info.jumpRoute）。あれば
-            // 明示 ProxyCommand で多段接続する。ユーザーと鍵は経路全体で共通。
+            // 明示 ProxyCommand で多段接続する。鍵は経路全体で共通。
             jumpRoute,
             // デバイス単位の ssh.timeout（指示層、既定20秒）。
             // ConnectTimeout とプロセス打ち切りの両方に効き、
@@ -222,10 +232,12 @@ export function createPochi(config, deps = {}) {
   const sshFilesCollect =
     deps.sshFilesCollect ??
     (keypair
-      ? (ip, requests, sshPort, sshUser, jumpRoute, sshTimeoutMs) =>
+      ? (ip, requests, sshPort, sshUser, jumpRoute, sshTimeoutMs, jumpSshUser) =>
           collectFilesViaSsh(ip, requests, {
             keyPath: keypair.keyPath,
+            agentSocket: keypair.agentSocket ?? null,
             user: sshUser ?? config.sshUser,
+            jumpUser: jumpSshUser ?? sshUser ?? config.sshUser,
             port: sshPort,
             // 宣言時に保持した踏み台経路。情報収集と同じ経路を通す。
             jumpRoute,
@@ -451,7 +463,7 @@ export function createPochi(config, deps = {}) {
       "1. ouchi の管理画面でデバイスを登録する（既に登録済みならそのデバイスを開く）",
       "2. ネットワークにインターフェースを追加し、IP アドレスを設定する",
       "3. そのインターフェースをデバイスの「管理インターフェース」に指定する（指定が無いと SSH 収集の対象になりません）",
-      "4. 「監視を有効にする」をオンにする",
+      "4. 「ステータス監視」をオンにする",
       "5. SSH のポートが 22 以外なら、デバイスの SSH ポートにその番号を指定する",
       "",
       "登録後、約1分で pochi の収集周期が回り、ステータス画面に情報が出ます。ping しか通らない場合は、ユーザー名・公開鍵の配置・権限・sshd の状態を確認してください。",
@@ -795,7 +807,7 @@ export function createPochi(config, deps = {}) {
    * 換えで前回までのファイル表示が消える（許可リストのその
    * デバイス分も空になる）。
    */
-  function prepareFileDeclarations(target, sshUser, registryFiles, sshTimeoutMs) {
+  function prepareFileDeclarations(target, sshUser, registryFiles, sshTimeoutMs, jumpSshUser) {
     const { properties, entries } = buildFileDeclarations(
       registryFiles,
       target.deviceId,
@@ -807,6 +819,7 @@ export function createPochi(config, deps = {}) {
         ip: target.ip,
         sshPort: target.sshPort ?? null,
         sshUser,
+        jumpSshUser: jumpSshUser ?? sshUser,
         // 宣言時点の踏み台経路を保持し、コールバック取得でも
         // 情報収集と同じ経路を通す。
         jumpRoute: target.jumpRoute ?? null,
@@ -856,6 +869,7 @@ export function createPochi(config, deps = {}) {
         entry.sshUser,
         entry.jumpRoute ?? null,
         entry.sshTimeoutMs,
+        entry.jumpSshUser ?? entry.sshUser,
       );
     } catch (error) {
       logError(
@@ -887,7 +901,10 @@ export function createPochi(config, deps = {}) {
       registry?.entity,
       projectCache,
     );
-    const sshUser = projectSettings.sshUser;
+    // デバイス上書き（pochi.ssh.user）があればそれ、無ければ
+    // プロジェクト全体設定。踏み台側は全体設定のまま使う。
+    const jumpSshUser = projectSettings.sshUser;
+    const sshUser = resolveDeviceSshUser(registry?.entity, jumpSshUser);
     const enabled = new Set(
       COLLECTION_ITEMS.map((item) => item.name).filter(
         (name) => !projectSettings.hidden.has(name),
@@ -903,6 +920,7 @@ export function createPochi(config, deps = {}) {
           sshUser,
           target.jumpRoute ?? null,
           sshTimeoutMs,
+          jumpSshUser,
         );
         aliveByInfo.set(target.deviceId, "SSH");
         // properties の送り先はキーで固定（稼働系は status、
@@ -946,6 +964,7 @@ export function createPochi(config, deps = {}) {
             sshUser,
             registry,
             sshTimeoutMs,
+            jumpSshUser,
           );
           lastFileDeclarations.set(target.deviceId, fileProperties);
           Object.assign(report.properties, fileProperties);
@@ -990,7 +1009,7 @@ export function createPochi(config, deps = {}) {
           `情報取得に失敗しました: ${oneLine(target.deviceName)} (id=${target.deviceId}, ${sshUser}@${target.ip}${port}${viaJump}) 段階=${stage} 詳細=${detail}`,
         );
         // 認証失敗だけ Tips を出す（到達不可・タイムアウトと区別）。
-        if (stage === "認証" && keypair?.publicKey) {
+        if (stage.includes("認証") && keypair?.publicKey) {
           tipsReporter.set(
             registry?.entity?.projectId,
             buildSshKeyTip({
@@ -1054,8 +1073,8 @@ export function createPochi(config, deps = {}) {
   }
 
   /**
-   * 監視OFFデバイスへ、監視を有効にする手順と公開鍵・実行
-   * コマンドのPREを埋めたTipsを報告する。監視OFFはtargetsに
+   * ステータス監視OFFデバイスへ、有効化手順と公開鍵・実行
+   * コマンドのPREを埋めたTipsを報告する。対象外はtargetsに
    * 載らないので、台帳のデバイス一覧で毎周期照合する。監視ONへ
    * 戻ったデバイスの monitoring-off だけ消し、同周期に認証失敗で
    * 立った ssh-key は残す。取得に失敗した周期は直近の報告を
@@ -1096,14 +1115,21 @@ export function createPochi(config, deps = {}) {
       if (!Number.isInteger(device.projectId) || device.projectId <= 0) {
         continue;
       }
-      if (device.monitorEnabled === false) {
+      // 詳細収集はステータス監視側: 死活のみのデバイスにも
+      // 有効化手順を出す（旧 ouchi は monitorEnabled のみ）。
+      if (
+        (device.statusEnabled ?? device.monitorEnabled) === false
+      ) {
         tipsReporter.set(
           device.projectId,
           buildMonitoringOffTip({
             deviceId: device.id,
-            sshUser: resolveSshUser(
-              projectsById.get(device.projectId) ?? null,
-              sshUserFallback(),
+            sshUser: resolveDeviceSshUser(
+              device,
+              resolveSshUser(
+                projectsById.get(device.projectId) ?? null,
+                sshUserFallback(),
+              ),
             ),
             publicKey: keypair.publicKey,
           }),
@@ -1122,30 +1148,22 @@ export function createPochi(config, deps = {}) {
       logError(`ouchi に接続できません: ${error instanceof Error ? error.message : error}`);
       return;
     }
-    // 到達確認の対象はデバイス単位: reachability と情報取得の対象を
-    // デバイスで union する（IP は reachability 側を優先する）。
-    const activeByDevice = new Map();
-    for (const target of targets.info) {
-      activeByDevice.set(target.deviceId, {
-        deviceId: target.deviceId,
-        deviceName: target.deviceName,
-        ip: target.ip,
-        // 踏み台経路は info 側にだけ載る。到達確認で直接 ping に
-        // 落とさない判定に使うので、reachability 側で上書きする
-        // ときも落とさない。
-        jumpRoute: target.jumpRoute ?? null,
-      });
-    }
-    for (const target of targets.reachability) {
-      const existing = activeByDevice.get(target.deviceId);
-      activeByDevice.set(target.deviceId, {
-        deviceId: target.deviceId,
-        deviceName: target.deviceName,
-        ip: target.ip,
-        jumpRoute: existing?.jumpRoute ?? null,
-      });
-    }
-    const activeTargets = [...activeByDevice.values()];
+    // 到達確認の対象は reachability だけ（死活監視とステータス
+    // 監視は独立で、ステータスのみのデバイスへ ping しない）。
+    // 踏み台経路は info 側にだけ載るので、両方に載るデバイスは
+    // info 側の jumpRoute を借りる（直接 ping に落とさない判定）。
+    const jumpRouteByDevice = new Map(
+      targets.info.map((target) => [
+        target.deviceId,
+        target.jumpRoute ?? null,
+      ]),
+    );
+    const activeTargets = targets.reachability.map((target) => ({
+      deviceId: target.deviceId,
+      deviceName: target.deviceName,
+      ip: target.ip,
+      jumpRoute: jumpRouteByDevice.get(target.deviceId) ?? null,
+    }));
     log(
       `対象: 到達確認 ${activeTargets.length} 件 / 情報取得 ${targets.info.length} 件`,
     );
@@ -1202,11 +1220,72 @@ export function createPochi(config, deps = {}) {
   };
 }
 
+async function resolveKeypair(config) {
+  const { existsSync } = await import("node:fs");
+  const { readFile, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const client = new OuchiClient(config.ouchiUrl, {
+    socketPath: config.ouchiSocketPath ?? null,
+  });
+  try {
+    let keys = await client.fetchKeys();
+    let monitor =
+      keys.find((k) => k.purpose === "monitor" && k.isDefault) ??
+      keys.find((k) => k.purpose === "monitor");
+    if (!monitor) {
+      const localPath = join(config.dataDir, "id_ed25519");
+      if (existsSync(localPath)) {
+        monitor = await client.createKey({
+          name: "監視用",
+          purpose: "monitor",
+          privateKey: await readFile(localPath, "utf8"),
+        });
+        await rm(localPath, { force: true });
+        await rm(`${localPath}.pub`, { force: true });
+        log("pochi の鍵を ouchi へ移しました");
+      } else {
+        monitor = await client.createKey({ name: "監視用", purpose: "monitor" });
+      }
+    }
+    // Wait briefly for the agent socket + identity.
+    for (let i = 0; i < 50 && !existsSync(config.agentSocket); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (existsSync(config.agentSocket)) {
+      const { execFile } = await import("node:child_process");
+      for (let i = 0; i < 50; i++) {
+        const loaded = await new Promise((resolve) => {
+          execFile("ssh-add", ["-l"], { env: { ...process.env, SSH_AUTH_SOCK: config.agentSocket } }, (error, stdout) =>
+            resolve(!error && stdout.includes(monitor.fingerprint)),
+          );
+        });
+        if (loaded) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return {
+        keyPath: null,
+        agentSocket: config.agentSocket,
+        publicKey: monitor.publicKey,
+        fingerprint: monitor.fingerprint,
+      };
+    }
+    logError("ouchi の SSH エージェントに接続できません。ローカル鍵へフォールバックします");
+  } catch (error) {
+    logError(`ouchi の鍵を取得できませんでした: ${error instanceof Error ? error.message : error}`);
+  }
+  return ensureKeypair(config.dataDir);
+}
+
 async function main() {
   const config = readConfig(process.env);
-  const keypair = await ensureKeypair(config.dataDir);
+  // Keys live in ouchi (2026-12-28): pochi only borrows the
+  // ssh-agent socket. A pre-existing local key is imported as
+  // the monitor key once (authorized_keys on devices keep
+  // working), then the local copy is removed. Fallback to the
+  // local key only when ouchi / the agent is unreachable.
+  const keypair = await resolveKeypair(config);
   if (keypair) {
-    log(`SSH 公開鍵: ${keypair.fingerprint || "(フィンガープリント不明)"}`);
+    log(`SSH 公開鍵: ${keypair.fingerprint || "(フィンガープリント不明)"}${keypair.agentSocket ? " (ouchi エージェント)" : ""}`);
   } else {
     logError("SSH 鍵ペアを用意できませんでした。SSH 方式は無効で起動します");
   }

@@ -24,8 +24,6 @@ import {
   statusPropertyRows,
   statusBubbleMaps,
   statusBubbleStructure,
-  type ActiveEntryView,
-  type StatusBubbleInfo,
   type DisplayMode,
   type StatusDisplayContext,
   type StatusEntryView,
@@ -36,12 +34,9 @@ import {
 } from "./statusPresentation";
 import type { PortalDataV2, PortalDevice } from "./types";
 import { iconifyIconUrl, parseIconReference } from "./iconCatalog";
+import { StatusIcon } from "./icons";
 import { DeviceConnectButton } from "./SshConnectMenu";
-import { PluginActionMenuButton } from "./PluginActionMenu";
-import {
-  buildDeviceConnectUrls,
-  type DeviceConnectTargets,
-} from "./urls";
+import { buildDeviceConnectUrls } from "./urls";
 
 
 import { MetricValue, PropertyValueLines, RangeMapGauges, SegmentMeter, alarmClass } from "./StatusMetric";
@@ -189,25 +184,33 @@ export function StatusView({
     // display.* select when the reporter declares it, else the
     // reported important flag (2026-12-10 / 2026-12-13).
     const keys = cardPropertyKeys(entry?.properties, modes);
-    // Every interface's IP is listed on the one card
+    // Every interface gets one row on the one card
     // (2026-12-20 A案), the management interface marked.
     const ifaces = interfacesByDevice.get(device.id) ?? [];
-    const deviceNetworks = [
-      ...new Map(
-        ifaces
-          .filter(
-            (iface) =>
-              iface.networkId && knownNetworkIds.has(iface.networkId),
-          )
-          .map((iface) => {
-            const network = networksById.get(iface.networkId!)!;
-            return [network.id, network] as const;
-          }),
-      ).values(),
-    ].sort(
-      (a, b) =>
-        (networkOrder.get(a.id) ?? 0) - (networkOrder.get(b.id) ?? 0),
-    );
+    // One tuple row per interface: its network (coloured) on
+    // the left, its IP on the right, so the pairing reads
+    // directly instead of two separate lists (2026-12-29 mock).
+    // Rows follow the network display order; interfaces with
+    // no (known) network keep their IP row with a blank left
+    // side, after the networked rows.
+    const networkIpRows = ifaces
+      .map((iface, index) => ({
+        iface,
+        index,
+        network:
+          iface.networkId && knownNetworkIds.has(iface.networkId)
+            ? networksById.get(iface.networkId)
+            : undefined,
+      }))
+      .sort((a, b) => {
+        const orderA = a.network
+          ? (networkOrder.get(a.network.id) ?? 0)
+          : Number.MAX_SAFE_INTEGER;
+        const orderB = b.network
+          ? (networkOrder.get(b.network.id) ?? 0)
+          : Number.MAX_SAFE_INTEGER;
+        return orderA - orderB || a.index - b.index;
+      });
     const connect = connectUrlsFor(
       device,
       ifaces.find(
@@ -217,7 +220,16 @@ export function StatusView({
       ) ?? ifaces.find((iface) => iface.ip.trim()),
     );
     const statusExpected =
-      entry?.statusExpected ?? Boolean(device.managementInterfaceId);
+      entry?.statusExpected ??
+      ((device.statusEnabled ?? device.monitorEnabled ?? true) &&
+        Boolean(device.managementInterfaceId));
+    // Dimmed only when both monitoring switches are off; a
+    // device monitored on either channel reads as monitored.
+    const unmonitored =
+      (device.activeEnabled ?? device.monitorEnabled ?? true) ===
+        false &&
+      (device.statusEnabled ?? device.monitorEnabled ?? true) ===
+        false;
     const stale =
       bubble?.kind === "timeout" || (statusExpected && entry?.timedOut);
     return (
@@ -225,7 +237,7 @@ export function StatusView({
         className={`ouchi-status-card${
           device.id === selectedDeviceId ? " is-selected" : ""
         }${stale ? " is-stale" : ""}${
-          device.monitorEnabled === false ? " is-unmonitored" : ""
+          unmonitored ? " is-unmonitored" : ""
         }`}
         data-status-device-id={device.id}
         key={device.id}
@@ -258,30 +270,25 @@ export function StatusView({
             targets={connect}
           />
         </header>
-        {deviceNetworks.length > 0 && (
-          <p className="ouchi-status-card-networks">
-            {deviceNetworks.map((network, index) => (
-              <Fragment key={network.id}>
-                {index > 0 && (
-                  <span className="ouchi-status-card-network-sep">
-                    ・
-                  </span>
-                )}
-                <span style={{ color: network.accent }}>
-                  {network.name}
+        <div className="ouchi-status-card-network-ips">
+          {networkIpRows.length > 0 ? (
+            networkIpRows.map(({ iface, network }) => (
+              <p className="ouchi-status-card-network-ip" key={iface.id}>
+                <span
+                  className="ouchi-status-card-network-name"
+                  style={
+                    network ? { color: network.accent } : undefined
+                  }
+                  title={network?.name}
+                >
+                  {network?.name ?? ""}
                 </span>
-              </Fragment>
-            ))}
-          </p>
-        )}
-        <div className="ouchi-status-card-ips">
-          {ifaces.length > 0 ? (
-            ifaces.map((iface) => (
-              <p className="ouchi-status-card-sub" key={iface.id}>
-                {iface.ip.trim() ? iface.ip : iface.name}
-                {iface.id === device.managementInterfaceId
-                  ? "（管理）"
-                  : ""}
+                <span className="ouchi-status-card-network-ip-value">
+                  {iface.ip.trim() ? iface.ip : iface.name}
+                  {iface.id === device.managementInterfaceId
+                    ? "（管理）"
+                    : ""}
+                </span>
               </p>
             ))
           ) : (
@@ -295,24 +302,28 @@ export function StatusView({
             </p>
           )}
         </div>
-        <dl className="ouchi-status-metrics">
-          {keys.map((key) => (
-            <div className="ouchi-status-metric-row" key={key}>
-              <dt title={key}>{key}</dt>
-              <dd
-                className={alarmClass(
-                  entry?.properties?.[key]
-                    ? entry.properties[key].type === "array" ||
-                        entry.properties[key].type === "map"
-                      ? entry.properties[key].alarm?.level
-                      : propertyAlarm(entry.properties[key])?.level
-                    : undefined,
-                )}
+        <dl className="ouchi-status-metrics ouchi-status-card-metrics">
+          {keys.map((key) => {
+            const alarm = alarmClass(
+              entry?.properties?.[key]
+                ? entry.properties[key].type === "array" ||
+                    entry.properties[key].type === "map"
+                  ? entry.properties[key].alarm?.level
+                  : propertyAlarm(entry.properties[key])?.level
+                : undefined,
+            );
+            return (
+              <div
+                className={`ouchi-status-metric-row${alarm ? ` ${alarm}` : ""}`}
+                key={key}
               >
-                <MetricValue entry={entry} propertyKey={key} />
-              </dd>
-            </div>
-          ))}
+                <dt title={key}>{key}</dt>
+                <dd>
+                  <MetricValue entry={entry} propertyKey={key} />
+                </dd>
+              </div>
+            );
+          })}
           {keys.length === 0 && (
             <p className="ouchi-status-empty">表示する指標がありません</p>
           )}
@@ -328,6 +339,7 @@ export function StatusView({
   return (
     <main className="ouchi-status-view">
       <header className="ouchi-status-view-head">
+        <StatusIcon className="ouchi-view-header-icon" size={24} />
         <h1>ステータス</h1>
       </header>
       <div className="ouchi-status-view-body">
@@ -357,20 +369,6 @@ export function StatusView({
       </div>
       {detailDevice && (
         <DeviceDetailDialog
-          bubble={bubbleFor(detailDevice)}
-          connectUrls={connectUrlsFor(
-            detailDevice,
-            (() => {
-              const all = interfacesByDevice.get(detailDevice.id) ?? [];
-              return (
-                all.find(
-                  (iface) =>
-                    iface.id === detailDevice.managementInterfaceId &&
-                    iface.ip.trim(),
-                ) ?? all.find((iface) => iface.ip.trim())
-              );
-            })(),
-          )}
           device={detailDevice}
           displayModes={(() => {
             const entry = deviceEntries.get(
@@ -383,8 +381,6 @@ export function StatusView({
           entry={deviceEntries.get(Number(detailDevice.id))}
           ifaces={interfacesByDevice.get(detailDevice.id) ?? []}
           onClose={() => setDetailDeviceId(null)}
-          onEditDevice={onEditDevice}
-          onEditDeviceAnnouncement={onEditDeviceAnnouncement}
         />
       )}
     </main>
@@ -392,37 +388,6 @@ export function StatusView({
 }
 
 
-
-/** The device's reachability in the detail popup's health
- * section: always a plain line now. The coloured state lives in
- * the single integrated band under the popup header (the bubble
- * mirror), so this section keeps only its own API's facts — the
- * active report's message when it carries one, the plain fact
- * otherwise, or the unknown marker when nothing has been
- * reported (2026-12-08; the report became a device-level
- * boolean on 2026-12-10). */
-function ReachabilityLine({
-  entry,
-}: {
-  entry: ActiveEntryView | undefined;
-}) {
-  // The health line is a solid band in the alarm band's visual
-  // language (2026-12-10): healthy reads yellow-green, down
-  // red, unknown the timeout purple.
-  const kind =
-    entry?.active === true
-      ? "is-healthy"
-      : entry?.active === false
-        ? "is-down"
-        : "is-unknown";
-  const text =
-    entry?.active === true
-      ? (entry.message ?? "到達しています")
-      : entry?.active === false
-        ? (entry.message ?? "到達できません")
-        : "ステータス不明";
-  return <p className={`ouchi-status-reach-line ${kind}`}>{text}</p>;
-}
 
 type FileProperty = StatusPropertyFile | StatusPropertyLogFile;
 
@@ -690,29 +655,15 @@ function FileViewerDialog({
  * untruncated. Esc, a backdrop click, or the close button
  * dismisses it, mirroring the other dialogs. */
 function DeviceDetailDialog({
-  bubble,
-  connectUrls,
   device,
   displayModes,
   entry,
   ifaces,
   onClose,
-  onEditDevice,
-  onEditDeviceAnnouncement,
   onDetailDeviceChange,
 }: {
-  onEditDevice?: (deviceId: string) => void;
   /** Selection for the Tips popup; mirrors the detail device. */
   onDetailDeviceChange?: (deviceId: string | null) => void;
-  onEditDeviceAnnouncement?: (deviceId: string) => void;
-  /** The bubble of the card this popup was opened from. The
-   * integrated band under the header mirrors it exactly — same
-   * tier winner, same colours, same text (2026-12-08 user rule:
-   * the health-check and device bands are one band, ruled like
-   * the bubble). No bubble on the card, no band here. */
-  bubble: StatusBubbleInfo | undefined;
-  /** The title's connect button (SSH/管理画面), or null to hide it. */
-  connectUrls: DeviceConnectTargets | null;
   device: PortalDevice;
   /** Per-key display modes: hidden keys leave no row (and no
    * file row) in the popup. */
@@ -787,7 +738,7 @@ function DeviceDetailDialog({
   // Detail rows are table-like (2026-12-13, mock A): a scalar
   // property is one line — name left, value right — while a
   // collection (several value lines) gets a small group head
-  // with its lines indented under it. Cards keep the stacked
+  // with its lines indented under it. Cards use the one-row summary
   // layout; only the popup reads this way.
   const propertyRows = (
     properties: Array<[string, StatusPropertyValue]>,
@@ -912,19 +863,6 @@ function DeviceDetailDialog({
         role="dialog"
       >
         <header className="ouchi-status-detail-head">
-          <DeviceConnectButton
-            deviceId={Number(device.id)}
-            deviceName={deviceName(device)}
-            onEdit={
-              onEditDevice ? () => onEditDevice(device.id) : undefined
-            }
-            onEditAnnouncement={
-              onEditDeviceAnnouncement
-                ? () => onEditDeviceAnnouncement(device.id)
-                : undefined
-            }
-            targets={connectUrls}
-          />
           <div className="ouchi-status-detail-title">
             <h3 id="ouchi-status-detail-title">{deviceName(device)}</h3>
             <p className="ouchi-status-card-sub">
@@ -949,56 +887,8 @@ function DeviceDetailDialog({
         </header>
 
         <div className="ouchi-status-detail-body">
-        {bubble?.alarms?.length ? (
-          // The popup never cycles: every raised alarm is listed
-          // in the band (2026-12-10).
-          <div
-            className={`ouchi-status-reach ouchi-status-reach--${bubble.kind}`}
-          >
-            {bubble.alarms.map((alarm) => (
-              <p className="ouchi-status-reach-alarm" key={alarm.key}>
-                {alarm.message ?? alarm.key}
-              </p>
-            ))}
-          </div>
-        ) : bubble ? (
-          <p
-            className={`ouchi-status-reach ouchi-status-reach--${bubble.kind}`}
-          >
-            {bubble.message ?? bubble.label}
-          </p>
-        ) : null}
-
         <div className="ouchi-status-detail-columns">
           <div className="ouchi-status-detail-column">
-          <div className="ouchi-status-detail-section-head">
-            <h4 className="ouchi-status-detail-section">ヘルスチェック</h4>
-            {entry?.active?.active != null && entry?.active?.lastModified && (
-              <span className="ouchi-status-detail-meta">
-                {elapsedOnly(entry.active.lastModified)}
-              </span>
-            )}
-          </div>
-          {entry?.activeExpected ? (
-            <div className="ouchi-status-reach-row">
-              <ReachabilityLine entry={entry.active} />
-              {device.managementInterfaceId != null && (
-                <PluginActionMenuButton
-                  label={`${deviceName(device)}の管理I/Fへのプラグインアクション`}
-                  target={{
-                    type: "device-management-interface",
-                    deviceId: Number(device.id),
-                    interfaceId: Number(device.managementInterfaceId),
-                  }}
-                />
-              )}
-            </div>
-          ) : (
-            <p className="ouchi-status-reach-line is-none">
-              到達確認の対象ではありません
-            </p>
-          )}
-
           <div className="ouchi-status-detail-section-head">
             <h4 className="ouchi-status-detail-section">リソース</h4>
             {entry?.lastModified && (

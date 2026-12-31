@@ -127,6 +127,21 @@ export const deviceInputProperties = {
     description:
       "転送元インターフェース側のポート番号（1〜65535、任意）。adminForwardInterfaceId とペアで指定します。",
   },
+  activeEnabled: {
+    type: "boolean",
+    description:
+      "死活監視（到達確認）の対象にするか（既定 true、更新時省略は保持）。ステータス監視とは独立です。",
+  },
+  statusEnabled: {
+    type: "boolean",
+    description:
+      "ステータス監視（情報取得と配下サービスの監視）の対象にするか（既定 true、更新時省略は保持）。死活監視とは独立です。",
+  },
+  monitorEnabled: {
+    type: "boolean",
+    description:
+      "旧・一括監視スイッチ（互換用）。指定すると activeEnabled と statusEnabled の両方へ反映されます。通常は個別の2つを使ってください。",
+  },
   meterEnabled: { type: "boolean" },
   description: { type: ["string", "null"] },
   announcement: {

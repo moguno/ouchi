@@ -69,8 +69,18 @@ function stringRow(
   description: string,
   value: string,
   commit: (value: string) => Promise<void>,
+  extra?: Partial<Row>,
 ): Row {
-  return { key, label, category, description, editor: "string", value, commit };
+  return {
+    key,
+    label,
+    category,
+    description,
+    editor: "string",
+    value,
+    commit,
+    ...extra,
+  };
 }
 
 function multilineRow(
@@ -80,8 +90,18 @@ function multilineRow(
   description: string,
   value: string,
   commit: (value: string) => Promise<void>,
+  extra?: Partial<Row>,
 ): Row {
-  return { key, label, category, description, editor: "multiline", value, commit };
+  return {
+    key,
+    label,
+    category,
+    description,
+    editor: "multiline",
+    value,
+    commit,
+    ...extra,
+  };
 }
 
 function number(
@@ -91,6 +111,7 @@ function number(
   description: string,
   value: number | null | undefined,
   commit: (value: number | null) => Promise<void>,
+  extra?: Partial<Row>,
 ): Row {
   return {
     key,
@@ -98,6 +119,7 @@ function number(
     category,
     description,
     editor: "number",
+    ...extra,
     value: value == null ? "" : String(value),
     commit: (raw) => {
       const trimmed = raw.trim();
@@ -118,6 +140,7 @@ function booleanRow(
   description: string,
   value: boolean,
   commit: (value: boolean) => Promise<void>,
+  extra?: Partial<Row>,
 ): Row {
   return {
     key,
@@ -125,6 +148,7 @@ function booleanRow(
     category,
     description,
     editor: "boolean",
+    ...extra,
     value: value ? "true" : "false",
     commit: (raw) => commit(raw === "true"),
   };
@@ -138,6 +162,7 @@ function selectRow(
   value: string,
   options: { value: string; label: string }[],
   commit: (value: string) => Promise<void>,
+  extra?: Partial<Row>,
 ): Row {
   return {
     key,
@@ -148,6 +173,7 @@ function selectRow(
     value,
     options,
     commit,
+    ...extra,
   };
 }
 
@@ -169,6 +195,7 @@ function memoRow(
     key: "properties",
     label: "メモ項目",
     category: "メモ",
+    categoryInitiallyCollapsed: true,
     description:
       "ユーザーと AI エージェントのメモ（キーと値の組）。プラグインは読み書きしません。",
     editor: "map",
@@ -211,6 +238,7 @@ export function deviceRows(
             key: "pochiLogFiles",
             label: "ログファイル指定",
             category: "pochi",
+            categoryInitiallyCollapsed: true,
             description:
               "pochi がログとして宣言するファイル（末尾300行、テーリング表示）。指示キー pochi.log.files に対応します。",
             editor: "array" as const,
@@ -226,6 +254,7 @@ export function deviceRows(
             key: "pochiFileFiles",
             label: "ファイル指定",
             category: "pochi",
+            categoryInitiallyCollapsed: true,
             description:
               "pochi がファイルとして宣言するファイル（全文）。指示キー pochi.file.files に対応します。",
             editor: "array" as const,
@@ -237,27 +266,22 @@ export function deviceRows(
       : []),
   ];
 
+  const sshEnabled = device.sshEnabled ?? true;
+  const adminWebEnabled = device.adminWebEnabled ?? false;
   return [
+    // 基本
     stringRow(
       "hostname",
       "ホスト名",
-      "全般",
+      "基本",
       "デバイスのホスト名。プロジェクト内で一意です。",
       device.name,
       (value) => save({ hostname: value }),
     ),
-    stringRow(
-      "petname",
-      "表示名",
-      "全般",
-      "表示用の名前。空ならホスト名を表示します。",
-      device.petname ?? "",
-      (value) => save({ petname: value || null }),
-    ),
     selectRow(
       "category",
       "種別",
-      "全般",
+      "基本",
       "デバイスの種別。ステータスビューのグループ分けに使います。",
       device.category,
       PORTAL_DEVICE_CATEGORIES.map((category) => ({
@@ -270,23 +294,24 @@ export function deviceRows(
     stringRow(
       "description",
       "説明",
-      "全般",
+      "基本",
       "自由記述の説明。",
       device.description ?? "",
       (value) => save({ description: value || null }),
     ),
-    multilineRow(
-      "announcement",
-      "アナウンス",
-      "全般",
-      "カードに吹き出しで出す一言。1行1件、最大5行、各100文字まで。空行は捨てられ、空で消去します。",
-      device.announcement ?? "",
-      (value) => save({ announcement: normalizeAnnouncement(value) }),
+    // 見た目
+    stringRow(
+      "petname",
+      "表示名",
+      "見た目",
+      "表示用の名前。空ならホスト名を表示します。",
+      device.petname ?? "",
+      (value) => save({ petname: value || null }),
     ),
     {
       key: "iconKey",
       label: "アイコン",
-      category: "全般",
+      category: "見た目",
       description: "デバイスのアイコン。空欄はデフォルト。",
       editor: "icon",
       value: device.iconKey ?? "",
@@ -296,19 +321,20 @@ export function deviceRows(
           iconKey: (value || null) as PortalDevice["iconKey"],
         }),
     },
-    booleanRow(
-      "monitorEnabled",
-      "監視",
-      "監視・管理",
-      "監視の対象にするかどうか。オフだと到達確認もステータスも期待されません。",
-      device.monitorEnabled ?? true,
-      (value) => save({ monitorEnabled: value }),
+    multilineRow(
+      "announcement",
+      "アナウンス",
+      "見た目",
+      "カードに吹き出しで出す一言。1行1件、最大5行、各100文字まで。空行は捨てられ、空で消去します。",
+      device.announcement ?? "",
+      (value) => save({ announcement: normalizeAnnouncement(value) }),
     ),
+    // 接続先
     selectRow(
       "managementInterfaceId",
-      "管理インターフェース",
-      "監視・管理",
-      "管理インターフェース。pochi の収集先 IP とステータス期待の判定に使います。",
+      "代表インターフェース",
+      "接続先",
+      "代表インターフェース。pochi の収集先 IP とステータス期待の判定に使います。",
       device.managementInterfaceId ?? "",
       [
         { value: "", label: "（なし）" },
@@ -325,7 +351,7 @@ export function deviceRows(
     selectRow(
       "jumpDeviceId",
       "踏み台デバイス",
-      "監視・管理",
+      "接続先",
       "SSH 接続の踏み台にするデバイス。同じプロジェクトのデバイスだけ選べます。",
       device.jumpDeviceId != null ? String(device.jumpDeviceId) : "",
       [
@@ -340,119 +366,153 @@ export function deviceRows(
       (value) =>
         save({ jumpDeviceId: value ? Number(value) : null }),
     ),
+    // 状態監視 (the two individual switches)
+    booleanRow(
+      "activeEnabled",
+      "死活監視",
+      "状態監視",
+      "到達確認（ping）の対象にするかどうか。オフだと到達確認は期待されません。",
+      device.activeEnabled ?? device.monitorEnabled ?? true,
+      (value) => save({ activeEnabled: value }),
+    ),
+    booleanRow(
+      "statusEnabled",
+      "ステータス監視",
+      "状態監視",
+      "ステータス取得（情報取得と配下サービスの監視）の対象にするかどうか。オフだとステータスは期待されません。",
+      device.statusEnabled ?? device.monitorEnabled ?? true,
+      (value) => save({ statusEnabled: value }),
+    ),
+    // SSH接続 (initially collapsed; detail rows only while on,
+    // values are kept while hidden)
     booleanRow(
       "sshEnabled",
+      "有効",
       "SSH接続",
-      "監視・管理",
       "保守メニューに SSH 接続を出すかどうか。",
-      device.sshEnabled ?? true,
+      sshEnabled,
       (value) => save({ sshEnabled: value }),
+      { ariaLabel: "SSH接続有効", categoryInitiallyCollapsed: true },
     ),
-    stringRow(
-      "sshUser",
-      "SSHユーザー名",
-      "監視・管理",
-      "保守用の SSH ユーザー（対話接続用）。",
-      device.ssh?.user ?? "",
-      (value) => save({ sshUser: value || null }),
-    ),
-    number(
-      "sshPort",
-      "SSHポート",
-      "監視・管理",
-      "SSH ポート。空なら 22 です。",
-      device.sshPort !== undefined ? device.sshPort : device.ssh?.port,
-      (value) => save({ sshPort: value }),
-    ),
+    ...(sshEnabled
+      ? [
+          stringRow(
+            "sshUser",
+            "ユーザー名",
+            "SSH接続",
+            "保守用の SSH ユーザー（対話接続用）。",
+            device.ssh?.user ?? "",
+            (value) => save({ sshUser: value || null }),
+            { ariaLabel: "SSHユーザー名" },
+          ),
+          number(
+            "sshPort",
+            "ポート",
+            "SSH接続",
+            "SSH ポート。空なら 22 です。",
+            device.sshPort !== undefined ? device.sshPort : device.ssh?.port,
+            (value) => save({ sshPort: value }),
+            { ariaLabel: "SSHポート" },
+          ),
+        ]
+      : []),
+    // 管理画面 (initially collapsed; detail rows only while on)
     booleanRow(
       "adminWebEnabled",
-      "管理画面リンク",
-      "監視・管理",
+      "有効",
+      "管理画面",
       "保守メニューに管理画面リンクを出すかどうか。",
-      device.adminWebEnabled ?? false,
+      adminWebEnabled,
       (value) => save({ adminWebEnabled: value }),
+      { ariaLabel: "管理画面有効", categoryInitiallyCollapsed: true },
     ),
-    selectRow(
-      "adminWebScheme",
-      "管理画面スキーム",
-      "監視・管理",
-      "管理画面のスキーム。",
-      device.adminWebScheme ?? "",
-      [
-        { value: "", label: "（自動）" },
-        { value: "http", label: "http" },
-        { value: "https", label: "https" },
-      ],
-      (value) =>
-        save({
-          adminWebScheme:
-            value === "http" || value === "https" ? value : null,
-        }),
-    ),
-    number(
-      "adminWebPort",
-      "管理画面ポート",
-      "監視・管理",
-      "管理画面のポート。空ならスキームの既定です。",
-      device.adminWebPort,
-      (value) => save({ adminWebPort: value }),
-    ),
-    selectRow(
-      "adminForwardInterfaceId",
-      "転送元インターフェース",
-      "監視・管理",
-      "管理画面の転送元インターフェース。管理画面URLはこのIPと転送元ポートで組み立てます。",
-      device.adminForwardInterfaceId ?? "",
-      [
-        { value: "", label: "（なし）" },
-        ...ctx.data.interfaces.map((iface) => ({
-          value: iface.id,
-          label: `${deviceName(iface.deviceId)} / ${iface.name}`,
-        })),
-      ],
-      // The pair is saved together: choosing an interface
-      // keeps the current forward port (or the admin web
-      // port), clearing it clears both.
-      (value) =>
-        save(
-          value
-            ? {
-                adminForwardInterfaceId: Number(value),
-                adminForwardPort:
-                  device.adminForwardPort ??
-                  device.adminWebPort ??
-                  (device.adminWebScheme === "https" ? 443 : 80),
-              }
-            : {
-                adminForwardInterfaceId: null,
-                adminForwardPort: null,
-              },
-        ),
-    ),
-    {
-      ...number(
-        "adminForwardPort",
-        "転送元ポート",
-        "監視・管理",
-        "転送元インターフェース側のポート番号。",
-        device.adminForwardPort ?? null,
-        (value) =>
-          save(
-            value === null
-              ? {
-                  adminForwardInterfaceId: null,
-                  adminForwardPort: null,
-                }
-              : {
-                  adminForwardInterfaceId: device.adminForwardInterfaceId
-                    ? Number(device.adminForwardInterfaceId)
-                    : null,
-                  adminForwardPort: value,
-                },
+    ...(adminWebEnabled
+      ? [
+          selectRow(
+            "adminWebScheme",
+            "スキーム",
+            "管理画面",
+            "管理画面のスキーム。",
+            device.adminWebScheme ?? "",
+            [
+              { value: "", label: "（自動）" },
+              { value: "http", label: "http" },
+              { value: "https", label: "https" },
+            ],
+            (value) =>
+              save({
+                adminWebScheme:
+                  value === "http" || value === "https" ? value : null,
+              }),
+            { ariaLabel: "管理画面スキーム" },
           ),
-      ),
-      disabled: device.adminForwardInterfaceId == null,
-    },
+          number(
+            "adminWebPort",
+            "ポート",
+            "管理画面",
+            "管理画面のポート。空ならスキームの既定です。",
+            device.adminWebPort,
+            (value) => save({ adminWebPort: value }),
+            { ariaLabel: "管理画面ポート" },
+          ),
+          selectRow(
+            "adminForwardInterfaceId",
+            "転送元インターフェース",
+            "管理画面",
+            "管理画面の転送元インターフェース。管理画面URLはこのIPと転送元ポートで組み立てます。",
+            device.adminForwardInterfaceId ?? "",
+            [
+              { value: "", label: "（なし）" },
+              ...ctx.data.interfaces.map((iface) => ({
+                value: iface.id,
+                label: `${deviceName(iface.deviceId)} / ${iface.name}`,
+              })),
+            ],
+            // The pair is saved together: choosing an interface
+            // keeps the current forward port (or the admin web
+            // port), clearing it clears both.
+            (value) =>
+              save(
+                value
+                  ? {
+                      adminForwardInterfaceId: Number(value),
+                      adminForwardPort:
+                        device.adminForwardPort ??
+                        device.adminWebPort ??
+                        (device.adminWebScheme === "https" ? 443 : 80),
+                    }
+                  : {
+                      adminForwardInterfaceId: null,
+                      adminForwardPort: null,
+                    },
+              ),
+          ),
+          {
+            ...number(
+              "adminForwardPort",
+              "転送元ポート",
+              "管理画面",
+              "転送元インターフェース側のポート番号。",
+              device.adminForwardPort ?? null,
+              (value) =>
+                save(
+                  value === null
+                    ? {
+                        adminForwardInterfaceId: null,
+                        adminForwardPort: null,
+                      }
+                    : {
+                        adminForwardInterfaceId: device.adminForwardInterfaceId
+                          ? Number(device.adminForwardInterfaceId)
+                          : null,
+                        adminForwardPort: value,
+                      },
+                ),
+            ),
+            disabled: device.adminForwardInterfaceId == null,
+          },
+        ]
+      : []),
     ...legacyPochiRows,
     ...pluginRows.rows,
     memoRow(device.properties, (next) => save({ properties: next })),
@@ -476,7 +536,7 @@ export function interfaceRows(
     stringRow(
       "name",
       "名前",
-      "全般",
+      "基本",
       "インターフェース名（eth0 など）。",
       iface.name,
       (value) => save({ name: value }),
@@ -484,7 +544,7 @@ export function interfaceRows(
     selectRow(
       "kind",
       "種別",
-      "全般",
+      "基本",
       "インターフェースの種別。アイコンに反映されます。",
       iface.kind ?? "physical",
       PORTAL_INTERFACE_KINDS.map((kind) => ({
@@ -496,7 +556,7 @@ export function interfaceRows(
     stringRow(
       "ip",
       "IPアドレス",
-      "全般",
+      "基本",
       "IP アドレス。",
       iface.ip,
       (value) => save({ ip: value || null }),
@@ -504,7 +564,7 @@ export function interfaceRows(
     selectRow(
       "networkId",
       "ネットワーク",
-      "全般",
+      "基本",
       "所属ネットワーク。",
       iface.networkId ?? "",
       [
@@ -521,7 +581,7 @@ export function interfaceRows(
     stringRow(
       "mac",
       "MACアドレス",
-      "全般",
+      "基本",
       "MAC アドレス。",
       iface.mac ?? "",
       (value) => save({ mac: value || null }),
@@ -546,48 +606,13 @@ export function serviceRows(
     service.instructionProperties ?? {},
     (next) => save({ instructionProperties: next }),
   );
+  const monitorEnabled = service.monitorEnabled ?? false;
   return [
-    stringRow(
-      "petname",
-      "名前",
-      "全般",
-      "サービスの表示名。",
-      service.petname,
-      (value) => save({ petname: value }),
-    ),
-    stringRow(
-      "description",
-      "説明",
-      "全般",
-      "サービスの説明。",
-      service.description ?? "",
-      (value) => save({ description: value || null }),
-    ),
-    multilineRow(
-      "announcement",
-      "アナウンス",
-      "全般",
-      "タイルに吹き出しで出す一言。1行1件、最大5行、各100文字まで。空行は捨てられ、空で消去します。",
-      service.announcement ?? "",
-      (value) => save({ announcement: normalizeAnnouncement(value) }),
-    ),
-    {
-      key: "iconKey",
-      label: "アイコン",
-      category: "全般",
-      description: "サービスのアイコン。空欄はデフォルト。",
-      editor: "icon",
-      value: service.iconKey ?? "",
-      serviceUrl: service.url ?? undefined,
-      commit: (value) =>
-        save({
-          iconKey: (value || null) as PortalService["iconKey"],
-        }),
-    },
+    // 基本
     selectRow(
       "deviceId",
       "所属デバイス",
-      "全般",
+      "基本",
       "サービスが従属するデバイス。SaaSは疑似デバイス配下に置きます。",
       service.deviceId,
       [
@@ -615,7 +640,7 @@ export function serviceRows(
     selectRow(
       "interfaceId",
       "インターフェース",
-      "全般",
+      "基本",
       "特定インターフェースへの限定指定。なしは全インターフェースです。",
       service.interfaceId ?? "",
       [
@@ -632,10 +657,49 @@ export function serviceRows(
       (value) =>
         save({ interfaceId: value ? Number(value) : null }),
     ),
+    stringRow(
+      "description",
+      "説明",
+      "基本",
+      "サービスの説明。",
+      service.description ?? "",
+      (value) => save({ description: value || null }),
+    ),
+    // 見た目
+    stringRow(
+      "petname",
+      "名前",
+      "見た目",
+      "サービスの表示名。",
+      service.petname,
+      (value) => save({ petname: value }),
+    ),
+    {
+      key: "iconKey",
+      label: "アイコン",
+      category: "見た目",
+      description: "サービスのアイコン。空欄はデフォルト。",
+      editor: "icon",
+      value: service.iconKey ?? "",
+      serviceUrl: service.url ?? undefined,
+      commit: (value) =>
+        save({
+          iconKey: (value || null) as PortalService["iconKey"],
+        }),
+    },
+    multilineRow(
+      "announcement",
+      "アナウンス",
+      "見た目",
+      "タイルに吹き出しで出す一言。1行1件、最大5行、各100文字まで。空行は捨てられ、空で消去します。",
+      service.announcement ?? "",
+      (value) => save({ announcement: normalizeAnnouncement(value) }),
+    ),
+    // 接続
     selectRow(
       "scheme",
       "リンク種類",
-      "全般",
+      "接続",
       "リンクの種類（なし／Web／SSH／RDP）。",
       service.scheme,
       PORTAL_SERVICE_SCHEMES.map((scheme) => ({
@@ -648,7 +712,7 @@ export function serviceRows(
     number(
       "port",
       "ポート",
-      "全般",
+      "接続",
       "ポート番号。",
       service.port,
       (value) => save({ port: value ?? 0 }),
@@ -656,7 +720,7 @@ export function serviceRows(
     selectRow(
       "protocol",
       "プロトコル",
-      "全般",
+      "接続",
       "プロトコル。",
       service.protocol,
       [
@@ -669,7 +733,7 @@ export function serviceRows(
     stringRow(
       "topPath",
       "トップパス",
-      "全般",
+      "接続",
       "トップページのパス。",
       service.topPath,
       (value) => save({ topPath: value || null }),
@@ -678,7 +742,7 @@ export function serviceRows(
       ...stringRow(
         "serviceUrl",
         "サービスURL",
-        "全般",
+        "接続",
         "サービスの URL（明示指定）。",
         service.serviceUrl ?? "",
         (value) => save({ serviceUrl: value || null }),
@@ -686,19 +750,24 @@ export function serviceRows(
       // Explicit URL and forward source are mutually exclusive.
       disabled: service.forwardInterfaceId != null,
     },
-    stringRow(
-      "sshUsername",
-      "SSHユーザー名",
-      "全般",
-      "SSH接続用ユーザー名。",
-      service.sshUsername ?? "",
-      (value) => save({ sshUsername: value || null }),
-    ),
+    ...(service.scheme === "ssh"
+      ? [
+          stringRow(
+            "sshUsername",
+            "SSHユーザー名",
+            "接続",
+            "SSH接続用ユーザー名。",
+            service.sshUsername ?? "",
+            (value) => save({ sshUsername: value || null }),
+          ),
+        ]
+      : []),
+    // ポート転送 (initially collapsed)
     {
       ...selectRow(
         "forwardInterfaceId",
         "転送元インターフェース",
-        "全般",
+        "ポート転送",
         "ポートフォワードの転送元インターフェース。URLはこのIPと転送元ポートで組み立てます。",
         service.forwardInterfaceId ?? "",
         [
@@ -720,6 +789,7 @@ export function serviceRows(
                 }
               : { forwardInterfaceId: null, forwardPort: null },
           ),
+        { categoryInitiallyCollapsed: true },
       ),
       disabled: Boolean(service.serviceUrl),
     },
@@ -727,7 +797,7 @@ export function serviceRows(
       ...number(
         "forwardPort",
         "転送元ポート",
-        "全般",
+        "ポート転送",
         "転送元インターフェース側のポート番号。",
         service.forwardPort ?? null,
         (value) =>
@@ -744,22 +814,28 @@ export function serviceRows(
       ),
       disabled: service.forwardInterfaceId == null,
     },
+    // 状態監視 (監視パス only while on; value kept while hidden)
     booleanRow(
       "monitorEnabled",
-      "監視",
-      "監視・管理",
-      "サービスの死活監視を有効にするかどうか（既定オフ）。",
-      service.monitorEnabled ?? false,
+      "有効",
+      "状態監視",
+      "サービスの監視を有効にするかどうか（既定オフ）。所有デバイスのステータス監視がオフだと監視されません。",
+      monitorEnabled,
       (value) => save({ monitorEnabled: value }),
+      { ariaLabel: "監視有効" },
     ),
-    stringRow(
-      "monitorPath",
-      "監視パス",
-      "監視・管理",
-      "監視用のパス。",
-      service.monitorPath,
-      (value) => save({ monitorPath: value || null }),
-    ),
+    ...(monitorEnabled
+      ? [
+          stringRow(
+            "monitorPath",
+            "監視パス",
+            "状態監視",
+            "監視用のパス。",
+            service.monitorPath,
+            (value) => save({ monitorPath: value || null }),
+          ),
+        ]
+      : []),
     ...pluginRows.rows,
     memoRow(service.properties, (next) => save({ properties: next })),
   ];
@@ -779,18 +855,36 @@ export function networkRows(
     (next) => save({ instructionProperties: next }),
   );
   return [
+    // 基本
     stringRow(
       "name",
       "名前",
-      "全般",
+      "基本",
       "ネットワーク名。プロジェクト内で一意です。",
       network.name,
       (value) => save({ name: value }),
     ),
+    stringRow(
+      "cidr",
+      "CIDR",
+      "基本",
+      "ネットワークアドレス（192.168.0.0/24 など）。IP アドレス管理に使います。",
+      network.cidr ?? "",
+      (value) => save({ cidr: value || null }),
+    ),
+    stringRow(
+      "description",
+      "説明",
+      "基本",
+      "自由記述の説明。",
+      network.description ?? "",
+      (value) => save({ description: value || null }),
+    ),
+    // 見た目
     {
       key: "iconKey",
       label: "アイコン",
-      category: "全般",
+      category: "見た目",
       description: "ネットワークのアイコン。空欄はデフォルト。",
       editor: "icon",
       value: network.iconKey ?? "",
@@ -800,31 +894,16 @@ export function networkRows(
           iconKey: (value || null) as PortalNetwork["iconKey"],
         }),
     },
-    stringRow(
-      "cidr",
-      "CIDR",
-      "全般",
-      "ネットワークアドレス（192.168.0.0/24 など）。IP アドレス管理に使います。",
-      network.cidr ?? "",
-      (value) => save({ cidr: value || null }),
-    ),
     {
       key: "accent",
       label: "アクセント色",
-      category: "全般",
+      category: "見た目",
       description: "ネットワークの色。",
       editor: "color",
       value: network.accent,
       commit: (value) => save({ accent: value }),
     },
-    stringRow(
-      "description",
-      "説明",
-      "全般",
-      "自由記述の説明。",
-      network.description ?? "",
-      (value) => save({ description: value || null }),
-    ),
+    // DHCP
     {
       key: "dhcpRanges",
       label: "DHCP範囲",
@@ -879,7 +958,7 @@ export function relationRows(
     selectRow(
       "relationName",
       "関係名",
-      "全般",
+      "基本",
       "関係の名前（色と線の形は名前側の設定）。",
       relation.relationName,
       ctx.data.relationNames.map((name) => ({
@@ -891,7 +970,7 @@ export function relationRows(
     selectRow(
       "from",
       "接続元",
-      "全般",
+      "基本",
       "関係の始点（インターフェースまたはサービス）。",
       fromValue,
       endpointOptions,
@@ -900,7 +979,7 @@ export function relationRows(
     selectRow(
       "to",
       "接続先",
-      "全般",
+      "基本",
       "関係の終点（インターフェースまたはサービス）。",
       toValue,
       endpointOptions,
@@ -909,7 +988,7 @@ export function relationRows(
     stringRow(
       "fromLabel",
       "接続元ラベル",
-      "全般",
+      "基本",
       "始点側のラベル。",
       relation.fromLabel,
       (value) => save({ fromLabel: value }),
@@ -917,7 +996,7 @@ export function relationRows(
     stringRow(
       "toLabel",
       "接続先ラベル",
-      "全般",
+      "基本",
       "終点側のラベル。",
       relation.toLabel,
       (value) => save({ toLabel: value }),
@@ -945,7 +1024,7 @@ export function relationNameRows(
     stringRow(
       "name",
       "名前",
-      "全般",
+      "基本",
       "関係名。プロジェクト内で一意です。",
       relationName.name,
       (value) => save({ name: value }),
@@ -953,7 +1032,7 @@ export function relationNameRows(
     {
       key: "color",
       label: "色",
-      category: "全般",
+      category: "基本",
       description: "地図に引く線の色。",
       editor: "color",
       value: relationName.color,
@@ -962,7 +1041,7 @@ export function relationNameRows(
     selectRow(
       "lineStart",
       "始点の形",
-      "全般",
+      "基本",
       "線の始点の形。",
       relationName.lineStart,
       LINE_SHAPES,
@@ -974,7 +1053,7 @@ export function relationNameRows(
     selectRow(
       "lineEnd",
       "終点の形",
-      "全般",
+      "基本",
       "線の終点の形。",
       relationName.lineEnd,
       LINE_SHAPES,
@@ -984,7 +1063,7 @@ export function relationNameRows(
     readonly(
       "relationCount",
       "関係数",
-      "全般",
+      "基本",
       "この名前を使っている関係の数。",
       String(relationName.relationCount),
     ),
@@ -1027,7 +1106,7 @@ export function settingsRows(
     stringRow(
       "projectName",
       "プロジェクト名",
-      "全般",
+      "基本",
       "プロジェクトの名前。",
       projectName,
       (value) => saveProjectName(value.trim()),
@@ -1035,7 +1114,7 @@ export function settingsRows(
     stringRow(
       "title",
       "タイトル",
-      "全般",
+      "基本",
       "ポータルのタイトル。",
       title,
       (value) => saveTitle(value.trim()),

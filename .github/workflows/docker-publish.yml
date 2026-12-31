@@ -46,8 +46,8 @@ jobs:
           V="${T#v}"
           # latest はプレリリースかどうかで決める（バージョン文字列
           # のハイフン有無では決めない）。手動実行では従来どおり
-          # ハイフンなしの版だけ latest を付ける。本体と pochi で
-          # 同じ規則にするため、先に判定だけ済ませる。
+          # ハイフンなしの版だけ latest を付ける。本体・pochi・
+          # ターミナルで同じ規則にするため、先に判定だけ済ませる。
           LATEST=""
           if [ "${{ github.event_name }}" = "release" ]; then
             if [ "${{ github.event.release.prerelease }}" != "true" ]; then
@@ -72,6 +72,12 @@ jobs:
               echo "ghcr.io/${{ github.repository }}-pochi:latest"
             fi
             echo "EOF_POCHI_TAGS"
+            echo "terminal_tags<<EOF_TERMINAL_TAGS"
+            echo "ghcr.io/${{ github.repository }}-terminal:${V}"
+            if [ -n "$LATEST" ]; then
+              echo "ghcr.io/${{ github.repository }}-terminal:latest"
+            fi
+            echo "EOF_TERMINAL_TAGS"
           } >> "$GITHUB_OUTPUT"
 
       - name: Build and push (multi-arch)
@@ -91,5 +97,15 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.pochi_tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+      - name: Build and push terminal (multi-arch)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./terminal
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.terminal_tags }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

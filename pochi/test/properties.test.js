@@ -5,6 +5,7 @@ import {
   buildPropertySchema,
   hiddenItemNames,
   resolveSshUser,
+  resolveDeviceSshUser,
   resolveThresholds,
   resolveSshTimeoutMs,
   thresholdSeedEntries,
@@ -142,15 +143,23 @@ test("buildPropertySchema: projects はSSHユーザー名と表示3値、devices
       "threshold.disks.err",
       "threshold.temp.warning",
       "threshold.temp.err",
+      "ssh.user",
       "ssh.timeout",
     ],
   );
+  // SSH ユーザー名のデバイス上書きは string、既定なし
+  // （未設定時はプロジェクト設定へフォールバック）
+  const deviceSshUser = schema.devices.at(-2);
+  assert.equal(deviceSshUser.name, "ssh.user");
+  assert.equal(deviceSshUser.type, "string");
+  assert.equal(deviceSshUser.displayName, "SSHユーザー名");
+  assert.equal(deviceSshUser.default, undefined);
   // SSH タイムアウトはデバイス単位の number、既定20秒
   const sshTimeout = schema.devices.at(-1);
   assert.equal(sshTimeout.type, "number");
   assert.equal(sshTimeout.default, 20);
   assert.equal(sshTimeout.displayName, "SSHタイムアウト（秒）");
-  for (const declaration of schema.devices.slice(2, -1)) {
+  for (const declaration of schema.devices.slice(2, -2)) {
     assert.equal(declaration.type, "number");
     assert.equal(declaration.default, declaration.name.endsWith(".warning") ? 85 : 95);
   }
@@ -317,6 +326,32 @@ test("resolveSshUser: 指示層＞プラグイン層＞フォールバック＞o
       "carol",
     ),
     "alice",
+  );
+});
+
+test("resolveDeviceSshUser: デバイス上書き＞プロジェクト設定、未設定・空・不正はプロジェクトへ倒す", () => {
+  assert.equal(
+    resolveDeviceSshUser(
+      { instructionProperties: { "pochi.ssh.user": "pi" } },
+      "monitor",
+    ),
+    "pi",
+  );
+  assert.equal(resolveDeviceSshUser({}, "monitor"), "monitor");
+  assert.equal(resolveDeviceSshUser(null, "monitor"), "monitor");
+  assert.equal(
+    resolveDeviceSshUser(
+      { instructionProperties: { "pochi.ssh.user": "  " } },
+      "monitor",
+    ),
+    "monitor",
+  );
+  assert.equal(
+    resolveDeviceSshUser(
+      { instructionProperties: { "pochi.ssh.user": "Bad User!" } },
+      "monitor",
+    ),
+    "monitor",
   );
 });
 

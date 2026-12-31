@@ -70,6 +70,12 @@
   height: 24px;
 }
 
+/* The small announcement bubble clears this tile's wider
+   hamburger (24px at right: 6px), like the map tile's. */
+.ouchi-launcher-tile-wrap .ouchi-status-bubble--small {
+  right: 36px;
+}
+
 .ouchi-launcher-tile {
   display: flex;
   flex-direction: column;

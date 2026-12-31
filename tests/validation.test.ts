@@ -351,29 +351,24 @@ describe("shared REST validation", () => {
     });
   });
 
-  it("requires an SSH username when SSH is explicitly on", () => {
+  it("allows an empty SSH username even when SSH is on", () => {
     const device = {
       hostname: "ssh-test",
       category: "physical",
       meterEnabled: false,
     };
-    const issue = {
-      path: "sshUser",
-      message: "SSH接続がオンのときはSSHユーザー名が必須です",
-    };
     expect(
       validateDevicePayload({ ...device, sshEnabled: true, sshUser: null }),
-    ).toContainEqual(issue);
+    ).toEqual([]);
     expect(
       validateDevicePayload({ ...device, sshEnabled: true, sshUser: "  " }),
-    ).toContainEqual(issue);
+    ).toEqual([]);
     expect(
       validateDevicePayload({ ...device, sshEnabled: true, sshUser: "pi" }),
     ).toEqual([]);
     expect(
       validateDevicePayload({ ...device, sshEnabled: false, sshUser: null }),
     ).toEqual([]);
-    // Absent sshEnabled (ledger YAML) keeps importing unchanged.
     expect(validateDevicePayload({ ...device, sshUser: null })).toEqual([]);
   });
 

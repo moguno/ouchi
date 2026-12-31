@@ -1049,7 +1049,7 @@ describe("REST API v1", () => {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/27");
+    expect(document.format).toBe("ouchi-ledger/28");
     expect(document.relations).toContainEqual(
       expect.objectContaining({
         relationName: expect.any(Number),
@@ -1135,7 +1135,7 @@ describe("REST API v1", () => {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/27");
+    expect(document.format).toBe("ouchi-ledger/28");
     for (const relation of document.relations) {
       expect(relation).not.toHaveProperty("port");
       expect(relation).not.toHaveProperty("protocol");
@@ -1354,7 +1354,7 @@ describe("REST API v1", () => {
       settings: { properties: Record<string, string> };
       networks: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/27");
+    expect(document.format).toBe("ouchi-ledger/28");
     expect(document.settings.properties).toEqual({ 運用: "メモ" });
     expect(document.networks[0]).toEqual(
       expect.objectContaining({
@@ -1413,7 +1413,7 @@ describe("REST API v1", () => {
     }
   });
 
-  it("stores network iconKey, defaults to null, and round-trips it through ledger/27", async () => {
+  it("stores network iconKey, defaults to null, and round-trips it through ledger/28", async () => {
     const post = (body: unknown) =>
       app.request("/api/networks", {
         method: "POST",
@@ -1472,7 +1472,7 @@ describe("REST API v1", () => {
       await app.request("/api/export?project=1")
     ).text();
     const document = parseYaml(exported) as any;
-    expect(document.format).toBe("ouchi-ledger/27");
+    expect(document.format).toBe("ouchi-ledger/28");
     expect(
       document.networks.find((n: any) => n.name === "幹線LAN").iconKey,
     ).toBe("iconify:mdi:transit-connection-variant");
@@ -2140,7 +2140,7 @@ describe("REST API v1", () => {
       project: string;
       devices: Array<{ hostname: string; project?: string }>;
     };
-    expect(defaultDocument.format).toBe("ouchi-ledger/27");
+    expect(defaultDocument.format).toBe("ouchi-ledger/28");
     expect(defaultDocument.project).toBe("デフォルト");
     expect(
       defaultDocument.devices.some((item) => item.hostname === "ups-1"),
@@ -3083,7 +3083,7 @@ describe("REST API v1", () => {
       deviceKeys: unknown[];
     };
 
-    expect(document.format).toBe("ouchi-ledger/27");
+    expect(document.format).toBe("ouchi-ledger/28");
     expect(document.relationNames).toHaveLength(2);
     expect(document.relationNames[0]).toEqual(
       expect.objectContaining({
@@ -4239,14 +4239,14 @@ describe("REST API v1", () => {
       expect(response.status).toBe(400);
     }
 
-    // Export: ouchi-ledger/27, no sortOrder key, array order is
+    // Export: ouchi-ledger/28, no sortOrder key, array order is
     // the display order.
     const exported = await (await app.request("/api/export?project=1")).text();
     const document = parseYaml(exported) as {
       format: string;
       relations: Array<Record<string, unknown>>;
     };
-    expect(document.format).toBe("ouchi-ledger/27");
+    expect(document.format).toBe("ouchi-ledger/28");
     for (const relation of document.relations) {
       expect(relation).not.toHaveProperty("sortOrder");
     }
@@ -4486,7 +4486,7 @@ describe("REST API v1", () => {
         await app.request("/api/export?project=1")
       ).text();
       const document = parseYaml(exported) as any;
-      expect(document.format).toBe("ouchi-ledger/27");
+      expect(document.format).toBe("ouchi-ledger/28");
       const exportedInner = document.devices.find(
         (device: any) => device.hostname === "ledger-inner",
       );
@@ -4515,7 +4515,7 @@ describe("REST API v1", () => {
 
       // A /21 document (no jumpDevice keys) imports with null.
       const legacy = exported
-        .replace("ouchi-ledger/27", "ouchi-ledger/21")
+        .replace("ouchi-ledger/28", "ouchi-ledger/21")
         .replace(/^\s*jumpDevice:.*\n/gm, "");
       const legacyImported = await app.request("/api/import", {
         method: "POST",
@@ -4788,7 +4788,7 @@ describe("REST API v1", () => {
         await app.request("/api/export?project=1")
       ).text();
       const document = parseYaml(exported) as any;
-      expect(document.format).toBe("ouchi-ledger/27");
+      expect(document.format).toBe("ouchi-ledger/28");
       const exportedService = document.services.find(
         (service: any) => service.petname === "vm-web",
       );
@@ -5063,7 +5063,7 @@ describe("REST API v1", () => {
         await app.request("/api/export?project=1")
       ).text();
       const document = parseYaml(exported) as any;
-      expect(document.format).toBe("ouchi-ledger/27");
+      expect(document.format).toBe("ouchi-ledger/28");
       const exportedDevice = document.devices.find(
         (device: any) => device.hostname === "admin-fwd-ledger-inner",
       );

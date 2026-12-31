@@ -17,19 +17,26 @@ import {
   type ExploreRow,
 } from "./exploreMatching";
 import { ExploreRegisterDialog } from "./ExploreRegisterDialog";
-import { CheckIcon, HelpIcon, OpenInNewIcon } from "./icons";
-import { deviceName } from "./portalPresentation";
 import {
-  TerminalDialog,
-  lastTerminalUsername,
-} from "./terminal/TerminalDialog";
+  ExploreIcon,
+  HelpCircleOutlineIcon,
+  OpenInNewIcon,
+} from "./icons";
+import {
+  OPEN_PORT_LABELS,
+  openPortKinds,
+  type OpenPortKind,
+} from "./openPorts";
+import { deviceName } from "./portalPresentation";
+import { lastTerminalUsername } from "./terminal/TerminalScreen";
+import { openTerminalWindow } from "./terminal/TerminalWindow";
 import type { PortalDataV2 } from "./types";
 
 // 探索 view (2026-12-22, route redesigned 2026-12-23, card
 // mock 2026-12-24): volatile discovery fragments in three tabs
-// (networks / interfaces / services) as cards. Unregistered
-// cards first; registered cards dimmed except their name link
-// into the management screen. The observing device is the
+// (networks / interfaces / services) as cards. Only
+// unregistered cards are shown; registered fragments are
+// hidden. The observing device is the
 // route's last device (empty route = reporter direct, shown
 // blank unless self-identified upstream). No add buttons, no
 // reporter filter bar, no jump counts. No detail pane: the
@@ -37,8 +44,10 @@ import type { PortalDataV2 } from "./types";
 // freshness, and unregistered cards carry a top-right
 // hamburger menu （台帳に登録 / SSHで接続, 2026-12-27; the
 // header band, management-style tabs and type match the
-// other views, and the 未登録/登録済み chips are gone —
-// the state icon carries it). No selection state. No
+// other views; the state icon carries 未登録 under it).
+// Cards carry a selection state
+// (click to select); arriving from IPAM's 台帳に登録 selects
+// and scrolls to that address's interface card. No
 // explanatory text in the GUI.
 
 const TABS: Array<{ kind: ExploreKind; label: string }> = [
@@ -76,6 +85,9 @@ interface ExploreViewProps {
   onOpenNetwork?: (networkId: string) => void;
   onOpenInterface?: (interfaceId: string) => void;
   onOpenService?: (serviceId: string) => void;
+  /** Interface address to select and scroll to on arrival
+   * (IPAM's 台帳に登録 jump). */
+  focusIp?: string | null;
 }
 
 export function ExploreView({
@@ -88,12 +100,13 @@ export function ExploreView({
   onOpenNetwork,
   onOpenInterface,
   onOpenService,
+  focusIp,
 }: ExploreViewProps) {
   const [tab, setTab] = useState<ExploreKind>("interfaces");
   const [registerRow, setRegisterRow] = useState<ExploreRow | null>(null);
   const [menuRow, setMenuRow] = useState<ExploreRow | null>(null);
   const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
-  const [sshTarget, setSshTarget] = useState<{ host: string } | null>(null);
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -116,16 +129,65 @@ export function ExploreView({
     };
   }, [menuRow]);
 
-  // SSH destination for an unregistered fragment: the observed
-  // IP, username asked inside the terminal (as IPAM's
-  // unregistered IPs). Networks have no host to connect to.
-  const sshDestination = (row: ExploreRow): { host: string } | null => {
-    if (row.kind === "interfaces") return { host: row.iface!.ip };
-    if (row.kind === "services") return { host: row.service!.ip };
-    return null;
+  // Connect entries for an unregistered fragment: only the
+  // ports observed open (2026-12-31). An interface card
+  // carries the probed 22/80/443 of its address; a service
+  // card carries its own endpoint when it is SSH/HTTP/HTTPS.
+  // Networks have no host to connect to.
+  const connectItems = (
+    row: ExploreRow,
+  ): Array<{ kind: OpenPortKind; host: string; port: number }> => {
+    if (row.kind === "interfaces") {
+      const host = row.iface!.ip;
+      return openPortKinds(row.openPorts ?? []).map((kind) => ({
+        kind,
+        host,
+        port: kind === "ssh" ? 22 : kind === "http" ? 80 : 443,
+      }));
+    }
+    if (row.kind === "services") {
+      const service = row.service!;
+      if (service.protocol !== "tcp") return [];
+      if (service.port === 22) {
+        return [{ kind: "ssh", host: service.ip, port: 22 }];
+      }
+      const scheme =
+        service.scheme ??
+        (service.port === 80
+          ? "http"
+          : service.port === 443
+            ? "https"
+            : undefined);
+      if (scheme) {
+        return [{ kind: scheme, host: service.ip, port: service.port }];
+      }
+    }
+    return [];
   };
 
   const rows = useMemo(() => exploreRows(data, discovery), [data, discovery]);
+
+  // Arriving from IPAM: select that address's interface card
+  // (unregistered first) and bring it into view once rendered.
+  useEffect(() => {
+    if (!focusIp) {
+      return;
+    }
+    const matches = rows.interfaces.filter(
+      (row) => row.iface!.ip === focusIp,
+    );
+    const target = matches.find((row) => !row.registered);
+    if (!target) {
+      return;
+    }
+    setTab("interfaces");
+    setSelectedRowId(target.id);
+    document
+      .querySelector(
+        `[data-explore-row-id="${CSS.escape(target.id)}"]`,
+      )
+      ?.scrollIntoView({ block: "center" });
+  }, [focusIp, rows]);
 
   // MAC vendor names come from the bundled IEEE OUI table,
   // loaded as its own chunk only when a fragment carries a
@@ -140,13 +202,13 @@ export function ExploreView({
       return;
     }
     let cancelled = false;
-    void import("./oui").then(({ macVendorName }) => {
+    void import("./oui").then(({ macVendorLabel }) => {
       if (cancelled) {
         return;
       }
       const resolved: Record<string, string> = {};
       for (const mac of observedMacsKey.split(",")) {
-        const vendor = macVendorName(mac);
+        const vendor = macVendorLabel(mac);
         if (vendor) {
           resolved[mac] = vendor;
         }
@@ -158,7 +220,7 @@ export function ExploreView({
     };
   }, [observedMacsKey]);
   const counts = exploreCounts(rows);
-  const visibleRows = rows[tab];
+  const visibleRows = rows[tab].filter((row) => !row.registered);
   const reporterName = (pluginId: number): string =>
     discovery?.sources.find((source) => source.pluginId === pluginId)
       ?.pluginName ?? `プラグイン ${pluginId}`;
@@ -254,6 +316,7 @@ export function ExploreView({
   return (
     <main className="ouchi-explore-view">
       <header className="ouchi-explore-head">
+        <ExploreIcon className="ouchi-view-header-icon" size={24} />
         <h1>探索</h1>
       </header>
       <div className="ouchi-explore-main">
@@ -280,17 +343,19 @@ export function ExploreView({
           {visibleRows.map((row) => (
             <li key={row.id}>
               <div
-                className={`ouchi-explore-card${row.registered ? " is-registered" : ""}`}
+                aria-pressed={selectedRowId === row.id}
+                className={`ouchi-explore-card${selectedRowId === row.id ? " is-selected" : ""}`}
+                data-explore-row-id={row.id}
+                onClick={() =>
+                  setSelectedRowId((current) =>
+                    current === row.id ? null : row.id,
+                  )
+                }
               >
                 <div className="ouchi-explore-card-top">
-                  <span
-                    className={`ouchi-explore-state-icon ${row.registered ? "is-resolved" : "is-unresolved"}`}
-                  >
-                    {row.registered ? (
-                      <CheckIcon size={30} />
-                    ) : (
-                      <HelpIcon size={30} />
-                    )}
+                  <span className="ouchi-explore-state">
+                    <HelpCircleOutlineIcon size={24} />
+                    <span className="ouchi-explore-state-label">未登録</span>
                   </span>
                   <span className="ouchi-explore-card-key">
                     {rowTitle(row)}
@@ -379,6 +444,19 @@ export function ExploreView({
                     </dd>
                   </div>
                 </dl>
+                {row.kind === "interfaces" &&
+                  openPortKinds(row.openPorts ?? []).length > 0 && (
+                    <div className="ouchi-explore-port-chips">
+                      {openPortKinds(row.openPorts ?? []).map((kind) => (
+                        <span
+                          className="ouchi-explore-port-chip"
+                          key={kind}
+                        >
+                          {OPEN_PORT_LABELS[kind]}
+                        </span>
+                      ))}
+                    </div>
+                  )}
               </div>
             </li>
           ))}
@@ -411,30 +489,41 @@ export function ExploreView({
             >
               台帳に登録
             </button>
-            {sshDestination(menuRow) && (
+            {connectItems(menuRow).length > 0 && (
+              <div className="ouchi-connect-menu-heading">保守</div>
+            )}
+            {connectItems(menuRow).map((item) => (
               <button
+                key={item.kind}
                 onClick={() => {
-                  setSshTarget(sshDestination(menuRow));
                   setMenuRow(null);
+                  if (item.kind === "ssh") {
+                    openTerminalWindow({
+                      host: item.host,
+                      defaultUsername: lastTerminalUsername(),
+                    });
+                  } else {
+                    const defaultPort = item.kind === "http" ? 80 : 443;
+                    const portPart =
+                      item.port === defaultPort ? "" : `:${item.port}`;
+                    window.open(
+                      `${item.kind}://${item.host}${portPart}/`,
+                      "_blank",
+                      "noopener",
+                    );
+                  }
                 }}
                 role="menuitem"
                 type="button"
               >
-                SSHで接続
+                {item.kind === "ssh"
+                  ? "SSHで接続"
+                  : `${OPEN_PORT_LABELS[item.kind]}で開く`}
               </button>
-            )}
+            ))}
           </div>,
           document.body,
         )}
-      {sshTarget && (
-        <TerminalDialog
-          onClose={() => setSshTarget(null)}
-          target={{
-            ...sshTarget,
-            defaultUsername: lastTerminalUsername(),
-          }}
-        />
-      )}
       {registerRow && projectId !== null && (
         <ExploreRegisterDialog
           apiBaseUrl={apiBaseUrl}

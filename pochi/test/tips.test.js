@@ -49,10 +49,10 @@ test("buildMonitoringOffTip: 概要は台帳導出文面と同一、詳細に手
   assert.equal(tip.id, "monitoring-off");
   assert.equal(
     tip.summary,
-    "監視を有効にすると詳細情報を取得できます。SSH鍵を登録すると、CPUやディスクなどの詳細が表示されます。",
+    "ステータス監視を有効にすると詳細情報を取得できます。SSH鍵を登録すると、CPUやディスクなどの詳細が表示されます。",
   );
   // 手順1だけが最初のブロック（直下にジャンプボタンが出る）
-  assert.match(tip.detail[0].text, /1\. 監視を有効にする/);
+  assert.match(tip.detail[0].text, /1\. ステータス監視を有効にする/);
   assert.doesNotMatch(tip.detail[0].text, /2\. SSH鍵/);
   assert.match(tip.detail[1].text, /2\. SSH鍵を登録する/);
   assert.match(tip.detail[2].text, /```\nssh-ed25519 AAAA pochi\n```/);

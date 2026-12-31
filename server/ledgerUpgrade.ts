@@ -21,6 +21,7 @@ import {
   V25_LEDGER_FORMAT,
   V26_LEDGER_FORMAT,
   V27_LEDGER_FORMAT,
+  V28_LEDGER_FORMAT,
   V15_LEDGER_FORMAT,
   V2_LEDGER_FORMAT,
   V4_LEDGER_FORMAT,
@@ -1042,4 +1043,37 @@ export function upgradeV26LedgerDocument(
     return item;
   });
   return { ...root, networks, services, format: V27_LEDGER_FORMAT };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/27: the device
+ * monitoring switch splits into activeEnabled (reachability)
+ * and statusEnabled (status / info). A pre-/28 monitorEnabled
+ * sets both: false becomes the pair of false keys (the only
+ * emitted form), true is dropped as the default. A device
+ * already carrying either new key is left as written —
+ * validation resolves the combination (a specified
+ * monitorEnabled still sets both there).
+ */
+export function upgradeV27LedgerDocument(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V27_LEDGER_FORMAT) {
+    return root;
+  }
+  const devices = arrayValue(root.devices).map((item) => {
+    if (
+      !isRecord(item) ||
+      !Object.hasOwn(item, "monitorEnabled") ||
+      Object.hasOwn(item, "activeEnabled") ||
+      Object.hasOwn(item, "statusEnabled")
+    ) {
+      return item;
+    }
+    const { monitorEnabled, ...rest } = item;
+    return monitorEnabled === false
+      ? { ...rest, activeEnabled: false, statusEnabled: false }
+      : rest;
+  });
+  return { ...root, devices, format: V28_LEDGER_FORMAT };
 }

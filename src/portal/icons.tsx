@@ -254,23 +254,13 @@ export function IpamIcon(props: IconProps) {
   );
 }
 
+/** mdi:binoculars */
 export function ExploreIcon(props: IconProps) {
   return (
     <SvgBase {...props}>
-      <circle
-        cx="10.5"
-        cy="10.5"
-        fill="none"
-        r="6.5"
-        stroke="currentColor"
-        strokeWidth="2.2"
-      />
       <path
-        d="M15.5 15.5 L21 21"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeWidth="2.2"
+        d="M11 6h2v7h-2zM9 20a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5l2-9h4v7a1 1 0 0 1-1 1zm1-15H7V3h3zm5 15v-6a1 1 0 0 1-1-1V6h4l2 9v5a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1M14 5V3h3v2z"
+        fill="currentColor"
       />
     </SvgBase>
   );
@@ -288,24 +278,12 @@ export function OpenInNewIcon(props: IconProps) {
   );
 }
 
-/** mdi:help */
-export function HelpIcon(props: IconProps) {
+/** mdi:help-circle-outline */
+export function HelpCircleOutlineIcon(props: IconProps) {
   return (
     <SvgBase {...props}>
       <path
-        d="M10 19h3v3h-3zm2-17c5.35.22 7.68 5.62 4.5 9.67c-.83 1-2.17 1.66-2.83 2.5C13 15 13 16 13 17h-3c0-1.67 0-3.08.67-4.08c.66-1 2-1.59 2.83-2.25C15.92 8.43 15.32 5.26 12 5a3 3 0 0 0-3 3H6a6 6 0 0 1 6-6"
-        fill="currentColor"
-      />
-    </SvgBase>
-  );
-}
-
-/** mdi:check */
-export function CheckIcon(props: IconProps) {
-  return (
-    <SvgBase {...props}>
-      <path
-        d="M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z"
+        d="M11 18h2v-2h-2zm1-16A10 10 0 0 0 2 12a10 10 0 0 0 10 10a10 10 0 0 0 10-10A10 10 0 0 0 12 2m0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8s8 3.59 8 8s-3.59 8-8 8m0-14a4 4 0 0 0-4 4h2a2 2 0 0 1 2-2a2 2 0 0 1 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5a4 4 0 0 0-4-4"
         fill="currentColor"
       />
     </SvgBase>
@@ -485,5 +463,14 @@ function RemoteIconImage({
       src={src}
       width={size}
     />
+  );
+}
+
+export function TerminalIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect x="3" y="4.5" width="18" height="15" rx="2.5" stroke="currentColor" strokeWidth="2" />
+      <path d="m7 9 3.5 3L7 15M12.5 15.5H17" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+    </SvgBase>
   );
 }

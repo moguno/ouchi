@@ -59,6 +59,9 @@ button.ouchi-home-mark {
 }
 
 .ouchi-user-title {
+  align-items: center;
+  display: flex;
+  gap: 16px;
   min-width: 0;
 }
 

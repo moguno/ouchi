@@ -21,6 +21,7 @@ import type {
   PortalDeviceInput,
 } from "../src/portal/types";
 import { normalizeServiceIconReference } from "../src/portal/iconCatalog";
+import { resolveDeviceMonitorSwitches } from "../src/portal/types";
 import { buildMonitorUrl, buildServiceUrl } from "../src/portal/urls";
 import { normalizeProperties } from "../src/portal/validation";
 import { normalizeAnnouncement } from "../src/portal/announcement";
@@ -521,7 +522,7 @@ export class PortalDatabase {
     const rows = this.database
       .prepare(
         `SELECT id, project_id, hostname, petname, category, ssh_user, ssh_port,
-                ssh_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+                ssh_enabled, monitor_enabled, active_enabled, status_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
                 meter_enabled, description, announcement, icon_key, properties, plugin_properties, instruction_properties, sort_order,
                 management_interface_id, jump_device_id,
                 admin_forward_interface_id, admin_forward_port
@@ -559,15 +560,16 @@ export class PortalDatabase {
       input.properties ?? {},
       (input as { pluginProperties?: unknown }).pluginProperties,
     );
+    const monitor = resolveDeviceMonitorSwitches(input);
     const result = this.database
       .prepare(
         `INSERT INTO devices
           (project_id, hostname, petname, category, ssh_user, ssh_port,
-           ssh_enabled, monitor_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
+           ssh_enabled, monitor_enabled, active_enabled, status_enabled, admin_web_enabled, admin_web_scheme, admin_web_port,
            meter_enabled, description, announcement, icon_key, properties, instruction_properties, sort_order,
            management_interface_id, jump_device_id,
            admin_forward_interface_id, admin_forward_port)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                  COALESCE(?, (SELECT COALESCE(MAX(sort_order), 0) + 10
                               FROM devices WHERE project_id = ?)),
                  ?, ?, ?, ?)`,
@@ -580,7 +582,11 @@ export class PortalDatabase {
         nullableText(input.sshUser),
         input.sshPort ?? null,
         input.sshEnabled === false ? 0 : 1,
-        input.monitorEnabled === false ? 0 : 1,
+        // monitor_enabled is the compatibility column: the OR
+        // of the two split switches (061).
+        monitor.activeEnabled || monitor.statusEnabled ? 1 : 0,
+        monitor.activeEnabled ? 1 : 0,
+        monitor.statusEnabled ? 1 : 0,
         input.adminWebEnabled ? 1 : 0,
         input.adminWebScheme ?? null,
         input.adminWebPort ?? null,
@@ -608,12 +614,19 @@ export class PortalDatabase {
     if (!currentDevice) {
       return undefined;
     }
+    // Absent switches keep the stored values (like the
+    // announcement / icon / jump fields below): an ordinary
+    // save from a client that does not carry them must not
+    // silently re-enable monitoring. A specified legacy
+    // monitorEnabled sets both.
+    const monitor = resolveDeviceMonitorSwitches(input, currentDevice);
     this.database
       .prepare(
         `UPDATE devices
          SET project_id = COALESCE(?, project_id),
              hostname = ?, petname = ?, category = ?, ssh_user = ?,
-             ssh_port = ?, ssh_enabled = ?, monitor_enabled = ?, admin_web_enabled = ?,
+             ssh_port = ?, ssh_enabled = ?, monitor_enabled = ?,
+             active_enabled = ?, status_enabled = ?, admin_web_enabled = ?,
              admin_web_scheme = ?, admin_web_port = ?,
              meter_enabled = ?, description = ?, announcement = ?, icon_key = ?,
              properties = COALESCE(?, properties),
@@ -633,7 +646,9 @@ export class PortalDatabase {
         nullableText(input.sshUser),
         input.sshPort ?? null,
         input.sshEnabled === false ? 0 : 1,
-        input.monitorEnabled === false ? 0 : 1,
+        monitor.activeEnabled || monitor.statusEnabled ? 1 : 0,
+        monitor.activeEnabled ? 1 : 0,
+        monitor.statusEnabled ? 1 : 0,
         input.adminWebEnabled ? 1 : 0,
         input.adminWebScheme ?? null,
         input.adminWebPort ?? null,

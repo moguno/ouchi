@@ -25,6 +25,9 @@ import {
 import { registerTerminalRoutes } from "./routes/terminal";
 import { ReportStore } from "./reports";
 import { registerReportsRoutes } from "./routes/reports";
+import { KeyStore } from "./keys";
+import { registerKeyRoutes } from "./routes/keys";
+import type { TerminalKeyFile, TerminalSessionRequest } from "./terminal";
 import { IconifyStore } from "./iconify";
 
 export interface CreateAppOptions {
@@ -49,6 +52,8 @@ export interface CreateAppOptions {
   /** Built-in terminal sessions. Injectable for tests; the
    * server builds them from the environment (opt-in). */
   terminalSessions?: TerminalSessions;
+  /** Server-held SSH keys. Injectable for tests. */
+  keyStore?: KeyStore;
 }
 
 export function createApp(
@@ -176,9 +181,47 @@ export function createApp(
   registerServicesRoutes(app, database);
   registerRelationsRoutes(app, database);
   registerPluginPropertyRoutes(app, database);
+  const keyStore = options.keyStore ?? new KeyStore();
+  if (process.env.OUCHI_SSH_AGENT_DIR) void keyStore.startAgent();
+  registerKeyRoutes(app, keyStore);
+  const keyFilesFor = (session: TerminalSessionRequest): TerminalKeyFile[] => {
+    const files: TerminalKeyFile[] = [];
+    if (session.global) {
+      // All ouchi-held keys in ~/.ssh with .pub beside them and
+      // a config listing them, so ssh / ssh-copy-id work plainly.
+      // The default monitor key also takes the conventional
+      // id_ed25519 name when it is ed25519, so a bare
+      // `ssh-copy-id user@host` picks it up.
+      const config: string[] = ["Host *"];
+      for (const key of keyStore.list()) {
+        const priv = keyStore.privateKey(key.id);
+        if (!priv) continue;
+        const base =
+          key.purpose === "monitor" && key.isDefault && key.publicKey.startsWith("ssh-ed25519")
+            ? "id_ed25519"
+            : `id_ouchi_${key.purpose}_${key.id.slice(0, 8)}`;
+        files.push({ name: `.ssh/${base}`, content: priv, mode: 0o600 });
+        files.push({ name: `.ssh/${base}.pub`, content: key.publicKey, mode: 0o644 });
+        config.push(`  IdentityFile ~/.ssh/${base}`);
+      }
+      if (files.length) {
+        files.push({ name: ".ssh/config", content: config.join("\n"), mode: 0o600 });
+      }
+      return files;
+    }
+    const key = session.keyId
+      ? keyStore.get(session.keyId)
+      : keyStore.defaultFor("terminal");
+    const priv = key ? keyStore.privateKey(key.id) : undefined;
+    if (key && priv) {
+      files.push({ name: ".ssh/id_ouchi", content: priv, mode: 0o600 });
+      files.push({ name: ".ssh/id_ouchi.pub", content: key.publicKey, mode: 0o644 });
+    }
+    return files;
+  };
   registerTerminalRoutes(
     app,
-    options.terminalSessions ?? terminalSessionsFromEnv(),
+    options.terminalSessions ?? terminalSessionsFromEnv(keyFilesFor),
   );
   registerReportsRoutes(app, {
     database,

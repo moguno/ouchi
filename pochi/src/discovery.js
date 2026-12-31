@@ -27,6 +27,14 @@
 //   ブロードキャストアドレスを除く。アドレス列挙は生成器で
 //   流し、大きな範囲でも全件をメモリに載せない。
 // - ping は1回・待ち1秒、同時実行は32まで。
+// - 応答IPのうち台帳に名寄せできていないものだけ、22/80/443
+//   へ TCP 接続確認する（2026-12-31）。22 は SSH バナー
+//   （"SSH-" で始まる）まで確認し、80/443 は接続可否だけ。
+//   ログインは試みない。結果は既存のサービスかけら
+//   （ip/port/tcp、scheme なし、route はインターフェース
+//   かけらと同じ直接観測）として報告する。scheme を付けない
+//   のは、接続可否だけでは HTTP/HTTPS と特定できないためで、
+//   表示側がポートから SSH/HTTP/HTTPS を導出する。
 // - MAC アドレスは、スイープ後に ARP テーブル（/proc/net/arp）
 //   を読み、応答IPに一致する完全エントリがあればインターフェース
 //   かけらに付ける。読めない・一致しない場合は付けない
@@ -50,6 +58,7 @@
 //   分かれるため）。connect / tick で自分の pluginId を知る前は
 //   書いても 400 になるので、巡回自体をスキップしてログに残す。
 import { readFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { effectiveRegistryValue } from "./files.js";
 import { ownInterfaces } from "./initial-setup.js";
 
@@ -199,6 +208,74 @@ export async function sweepNetwork(addresses, ping, { concurrency = DISCOVERY_CO
   return { addresses: found };
 }
 
+/** 未登録IPへ接続確認するポート（SSH/HTTP/HTTPS）。 */
+export const PROBE_PORTS = [22, 80, 443];
+
+/** TCP 接続確認の待ち上限（ms）。接続＋22のバナー確認込み。 */
+export const PROBE_TIMEOUT_MS = 800;
+
+/**
+ * 1つの ip:port へ TCP 接続確認する。22 は接続後に SSH
+ * バナー（"SSH-" で始まる行）が届いて初めて開いていると
+ * みなす。80/443 は接続できた時点で開いている。ログインや
+ * HTTP リクエストは送らない。失敗・タイムアウトは false。
+ */
+export function probeTcpPort(
+  ip,
+  port,
+  { timeoutMs = PROBE_TIMEOUT_MS, expectSshBanner = port === 22 } = {},
+) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = createConnection({ host: ip, port });
+    const finish = (open) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(timeoutMs, () => finish(false));
+    socket.on("error", () => finish(false));
+    socket.on("connect", () => {
+      if (!expectSshBanner) finish(true);
+      // SSH はバナーを待つ（タイムアウトで false）。
+    });
+    if (expectSshBanner) {
+      let received = "";
+      socket.on("data", (chunk) => {
+        received += chunk.toString("latin1");
+        if (received.startsWith("SSH-")) finish(true);
+        else if (received.length >= 4 || received.includes("\n")) finish(false);
+      });
+    }
+  });
+}
+
+/**
+ * 応答IPのうち registeredIps に無いものへ PROBE_PORTS を
+ * 確認し、開いていた {ip, port} をアドレス・ポート順で返す。
+ * 同時実行は ping スイープと同じ上限を流用する。
+ */
+export async function probeUnregisteredPorts(
+  addresses,
+  registeredIps,
+  probe = probeTcpPort,
+  { concurrency = DISCOVERY_CONCURRENCY } = {},
+) {
+  const targets = (addresses ?? []).filter((ip) => !registeredIps.has(ip));
+  const tasks = targets.flatMap((ip) =>
+    PROBE_PORTS.map((port) => ({ ip, port })),
+  );
+  const open = [];
+  await runPool(tasks, concurrency, async ({ ip, port }) => {
+    if (await probe(ip, port)) open.push({ ip, port });
+  });
+  open.sort(
+    (a, b) => ipv4ToInt(a.ip) - ipv4ToInt(b.ip) || a.port - b.port,
+  );
+  return open;
+}
+
 const MAC_PATTERN = /^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$/;
 
 /**
@@ -290,6 +367,9 @@ export class DiscoveryFragmentReporter {
     this.interfacesByNetwork = new Map();
     // deviceId -> {projectId, ip, ports, jumpRoute, updatedAtMs}
     this.servicesByDevice = new Map();
+    // networkId -> {projectId, entries: [{ip, port}], updatedAtMs}
+    // （未登録IPへの接続確認で開いていたポート）
+    this.probedByNetwork = new Map();
     // 空になったプロジェクトへ消去報告を送るための記録。
     this.reportedProjects = new Set();
     // 報告の直列化（巡回と収集が並行に flush しても混ざらない）。
@@ -361,6 +441,35 @@ export class DiscoveryFragmentReporter {
     for (const id of [...this.interfacesByNetwork.keys()]) {
       if (!networkIds.has(id)) this.interfacesByNetwork.delete(id);
     }
+    for (const id of [...this.probedByNetwork.keys()]) {
+      if (!networkIds.has(id)) this.probedByNetwork.delete(id);
+    }
+  }
+
+  /**
+   * 未登録IPへの接続確認で開いていたポートをネットワーク
+   * 単位で差し替える。entries は {ip, port}（22/80/443）。
+   * 報告時はインターフェースかけらと同じ直接観測の経路で、
+   * scheme なしのサービスかけらになる。
+   */
+  updateProbedServices(network, entries) {
+    if (!network || !Number.isInteger(network.id)) return;
+    if (!isValidProjectId(network.projectId)) return;
+    const seen = new Set();
+    const kept = [];
+    for (const entry of entries ?? []) {
+      if (!entry || ipv4ToInt(entry.ip ?? "") === null) continue;
+      if (!PROBE_PORTS.includes(entry.port)) continue;
+      const key = `${entry.ip}|${entry.port}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      kept.push({ ip: entry.ip, port: entry.port });
+    }
+    this.probedByNetwork.set(network.id, {
+      projectId: network.projectId,
+      entries: kept,
+      updatedAtMs: this.now(),
+    });
   }
 
   /**
@@ -497,6 +606,25 @@ export class DiscoveryFragmentReporter {
         slot.interfaces.set(`${route.join(">")}|${address.ip}`, fragment);
       }
     }
+    for (const [networkId, entry] of [...this.probedByNetwork]) {
+      if (nowMs - entry.updatedAtMs > INTERFACE_FRAGMENT_EXPIRY_MS) {
+        this.probedByNetwork.delete(networkId);
+        continue;
+      }
+      const route = directRoute(entry.projectId);
+      const slot = slotFor(entry.projectId);
+      for (const probed of entry.entries) {
+        slot.services.set(
+          `${route.join(">")}|${probed.ip}|${probed.port}|tcp`,
+          {
+            ip: probed.ip,
+            port: probed.port,
+            protocol: "tcp",
+            route: [...route],
+          },
+        );
+      }
+    }
     for (const [deviceId, entry] of [...this.servicesByDevice]) {
       if (nowMs - entry.updatedAtMs > this.serviceExpiryMs) {
         this.servicesByDevice.delete(deviceId);
@@ -626,7 +754,7 @@ export class DiscoveryFragmentReporter {
  * 出さない。戻り値は
  * {networks: スイープできた件数, skipped: スキップした件数}。
  */
-export async function runDiscovery({ client, ping, log, logError, fragments, arpTableFn = readArpTable }) {
+export async function runDiscovery({ client, ping, log, logError, fragments, arpTableFn = readArpTable, probe = probeTcpPort }) {
   if (!client.pluginId) {
     log(
       "ネットワーク巡回: 自分の pluginId が未判明のためスキップします（探索かけらの書き込みには pluginId が必須です）",
@@ -676,6 +804,38 @@ export async function runDiscovery({ client, ping, log, logError, fragments, arp
   // スイープは1回だけ行い結果を共有する（書き込みは
   // ネットワークごと）。
   const sweepByCidr = new Map();
+  // 未登録判定用の台帳デバイス一覧は巡回で1回だけ取る。
+  // 取れない周期は接続確認をしない（登録済みへ接続確認を
+  // しない約束を守れないため。直近の結果は期限まで保持）。
+  let devicesForProbe; // undefined=未取得、null=取得失敗
+  const registeredIpsFor = async (projectId) => {
+    if (devicesForProbe === undefined) {
+      try {
+        devicesForProbe =
+          typeof client.fetchDevices === "function"
+            ? await client.fetchDevices()
+            : null;
+      } catch {
+        devicesForProbe = null;
+      }
+      if (!Array.isArray(devicesForProbe)) {
+        devicesForProbe = null;
+        log(
+          "ネットワーク巡回: デバイス一覧が取れないため、未登録IPへの接続確認をスキップします",
+        );
+      }
+    }
+    if (!devicesForProbe) return null;
+    const ips = new Set();
+    for (const device of devicesForProbe) {
+      if (device?.projectId !== projectId) continue;
+      for (const iface of device.interfaces ?? []) {
+        if (iface?.ip) ips.add(iface.ip);
+      }
+    }
+    return ips;
+  };
+  const probeByNetworkKey = new Map();
   for (const network of Array.isArray(networks) ? networks : []) {
     if (!network || !Number.isInteger(network.id) || !network.cidr) continue;
     if (!isDiscoveryEnabled(network)) continue;
@@ -700,7 +860,27 @@ export async function runDiscovery({ client, ping, log, logError, fragments, arp
     }
     // 応答IPはインターフェースのかけらとして保持する。
     // スイープ直後の ARP テーブルで引けた MAC を付ける。
+    // 名寄せできていないIPだけ 22/80/443 の接続確認もする。
     if (fragments) {
+      const registeredIps = await registeredIpsFor(network.projectId);
+      if (registeredIps) {
+        const probeKey = `${network.cidr}|${network.projectId}`;
+        let probed = probeByNetworkKey.get(probeKey);
+        if (!probed) {
+          probed = await probeUnregisteredPorts(
+            sweep.addresses,
+            registeredIps,
+            probe,
+          );
+          probeByNetworkKey.set(probeKey, probed);
+        }
+        fragments.updateProbedServices(network, probed);
+        if (probed.length > 0) {
+          log(
+            `ネットワーク巡回: ${label} で未登録IPの開いているポートを ${probed.length} 件観測しました`,
+          );
+        }
+      }
       let arp = new Map();
       try {
         arp = arpTableFn() ?? new Map();

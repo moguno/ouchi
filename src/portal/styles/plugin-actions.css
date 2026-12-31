@@ -64,6 +64,20 @@
   cursor: pointer;
 }
 
+/* Jump item （サービスを編集 -> management screen, 2026-12-27):
+   same mark as the connect menu's jump items. */
+.ouchi-plugin-action-menu button.ouchi-plugin-action-menu-jump {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.ouchi-plugin-action-menu-jump svg {
+  flex: none;
+  color: #6259d8;
+}
+
 .ouchi-plugin-action-menu button:hover {
   background: #eef4fb;
 }
@@ -111,14 +125,3 @@
   font-weight: 700;
 }
 
-/* A health-check line in the status detail popup, with its
-   interface action triggers at the right edge. */
-.ouchi-status-reach-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ouchi-status-reach-row .ouchi-status-reach-line {
-  flex: 1;
-}

@@ -184,7 +184,15 @@ export function normalizePortalData(data: PortalApiData): PortalDataV2 {
             }
           : undefined,
       sshEnabled: device.sshEnabled ?? true,
-      monitorEnabled: device.monitorEnabled ?? true,
+      // Split monitoring switches; an older server carrying
+      // only the combined monitorEnabled sets both.
+      activeEnabled:
+        device.activeEnabled ?? device.monitorEnabled ?? true,
+      statusEnabled:
+        device.statusEnabled ?? device.monitorEnabled ?? true,
+      monitorEnabled:
+        (device.activeEnabled ?? device.monitorEnabled ?? true) ||
+        (device.statusEnabled ?? device.monitorEnabled ?? true),
       adminWebEnabled: device.adminWebEnabled ?? false,
       adminWebScheme: device.adminWebScheme ?? null,
       adminWebPort: device.adminWebPort ?? null,
@@ -488,7 +496,7 @@ export async function fetchPlugins(
     apiBaseUrl,
     "/api/plugins",
   );
-  return data.plugins;
+  return Array.isArray(data.plugins) ? data.plugins : [];
 }
 
 export async function registerPlugin(

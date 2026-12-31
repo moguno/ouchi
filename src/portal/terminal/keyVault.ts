@@ -704,3 +704,16 @@ export async function generateKeyPair(comment: string): Promise<{
   return { privateKey, publicKey };
 }
 
+
+/** Delete browser-held keys after they have been imported
+ * into ouchi (2026-12-28 key move). */
+export async function clearBrowserKeys(): Promise<void> {
+  const directory = await opfsDirectory(false);
+  if (directory) {
+    try { await directory.removeEntry(OPFS_FILE); } catch {}
+  }
+  try {
+    window.localStorage.removeItem(FALLBACK_KEY);
+    window.localStorage.removeItem(LEGACY_KEY);
+  } catch {}
+}

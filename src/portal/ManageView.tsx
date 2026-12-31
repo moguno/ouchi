@@ -5,6 +5,7 @@ import { PortalApiError } from "./apiClient";
 import type { ManageSelection, ManageTab } from "./managementTypes";
 import type { LedgerImportFile } from "./UtilityTab";
 import { Manage3Pane } from "./manage3/Manage3Pane";
+import { SettingsIcon } from "./icons";
 
 interface ManageViewProps {
   activeTab: ManageTab;
@@ -13,7 +14,6 @@ interface ManageViewProps {
   data: PortalDataV2;
   portalTitle?: string;
   warning?: string;
-  message?: string;
   onSavePortalTitle: (title: string) => Promise<void>;
   onSaveStatusTimeout: (seconds: number) => Promise<void>;
   onExportLedger: () => Promise<string>;
@@ -32,7 +32,6 @@ export function ManageView({
   data,
   portalTitle,
   warning,
-  message,
   onSavePortalTitle,
   onSaveStatusTimeout,
   onExportLedger,
@@ -115,6 +114,7 @@ export function ManageView({
       role="region"
     >
       <header className="ouchi-manage-view-header">
+        <SettingsIcon className="ouchi-view-header-icon" size={24} />
         <h1>ouchiを管理</h1>
       </header>
 
@@ -124,12 +124,9 @@ export function ManageView({
         </div>
       )}
 
-      {(warning || message) && (
-        <div
-          className={`ouchi-manage-notice${message ? " ouchi-manage-notice--error" : ""}`}
-          role="status"
-        >
-          {message ?? warning}
+      {warning && (
+        <div className="ouchi-manage-notice" role="status">
+          {warning}
         </div>
       )}
 

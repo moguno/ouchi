@@ -64,6 +64,7 @@ export type DbOptions = {
   serviceDeviceMigrationPath?: string;
   serviceDeviceRequiredMigrationPath?: string;
   pluginSocketMigrationPath?: string;
+  deviceMonitorSplitMigrationPath?: string;
 };
 
 export function applySchemaAndMigrations(
@@ -1227,6 +1228,31 @@ export function applySchemaAndMigrations(
             "060_plugin_socket.sql",
           );
         database.exec(readFileSync(pluginSocketMigrationPath, "utf8"));
+      }
+
+      // The device monitoring switch splits into active_enabled
+      // (reachability) and status_enabled (status / info)
+      // (061, 2026-12-28): existing rows inherit monitor_enabled
+      // for both, and monitor_enabled stays as the OR.
+      const deviceColumnsFor061 = database
+        .prepare("PRAGMA table_info(devices)")
+        .all() as Array<{ name: string }>;
+      if (
+        !deviceColumnsFor061.some(
+          (column) => column.name === "active_enabled",
+        )
+      ) {
+        const deviceMonitorSplitMigrationPath =
+          options.deviceMonitorSplitMigrationPath ??
+          resolve(
+            root,
+            "contract-v1",
+            "migrations",
+            "061_device_monitor_split.sql",
+          );
+        database.exec(
+          readFileSync(deviceMonitorSplitMigrationPath, "utf8"),
+        );
       }
 
       // The seed is a first-run convenience only. Once a ledger has

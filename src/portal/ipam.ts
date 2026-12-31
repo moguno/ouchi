@@ -71,6 +71,7 @@ export interface IpamUsedEntry {
   deviceName: string;
   interfaceName: string;
   category: PortalDeviceCategory;
+  mac?: string;
 }
 
 /** Device categories in legend order, with their Japanese labels. */
@@ -158,6 +159,7 @@ export function summarizeIpam(
         deviceName: device ? device.petname || device.name : iface.deviceId,
         interfaceName: iface.name,
         category: device?.category ?? "physical",
+        ...(iface.mac?.trim() ? { mac: iface.mac.trim() } : {}),
       });
     }
   }

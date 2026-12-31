@@ -231,6 +231,8 @@ const apiData: PortalApiData = {
     sshPort: device.ssh?.port ?? null,
     sshEnabled: device.sshEnabled ?? true,
     monitorEnabled: device.monitorEnabled ?? true,
+    activeEnabled: device.activeEnabled ?? device.monitorEnabled ?? true,
+    statusEnabled: device.statusEnabled ?? device.monitorEnabled ?? true,
     adminWebEnabled: device.adminWebEnabled ?? false,
     adminWebScheme: device.adminWebScheme ?? null,
     adminWebPort: device.adminWebPort ?? null,
@@ -476,7 +478,6 @@ it("opens management from a relative YAML demo source", async () => {
       "ネットワーク",
       "デバイス",
       "関係",
-      "関係名",
       "プラグイン",
       "鍵",
       "共通設定",
@@ -512,6 +513,38 @@ it("opens management from a relative YAML demo source", async () => {
       screen.queryByRole("region", { name: "ouchiを管理" }),
     ).not.toBeInTheDocument();
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+  });
+
+  it("shows an error with a jump instead of the relation builder when no relation name is registered", async () => {
+    const user = userEvent.setup();
+    render(
+      <OuchiPortal
+        data={{ ...portalData, relationNames: [], relations: [] }}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "地図のメニュー" }));
+    await user.click(screen.getByRole("menuitem", { name: "関係を追加" }));
+
+    expect(
+      screen.getByText(
+        "関係名が登録されていません。先に関係名を登録してください。",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByLabelText("クイック関係構築"),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "関係名を登録" }));
+    const view = screen.getByRole("region", { name: "ouchiを管理" });
+    expect(
+      within(view).getByRole("tab", { name: "関係" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.queryByText(
+        "関係名が登録されていません。先に関係名を登録してください。",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("opens the launcher from the sidebar nav and returns to the board", async () => {
@@ -581,16 +614,16 @@ it("opens every management tab in YAML demo mode", async () => {
     expect(
       within(view).getByRole("tab", { name: "ネットワーク" }),
     ).toHaveAttribute("aria-selected", "true");
-    expect(within(view).getByText("ホームラボ")).toBeVisible();
+    expect(within(view).getByText("ホームラボ", { selector: ".ouchi-m3-item-name" })).toBeVisible();
 
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
-    expect(within(view).getByText("L3 Switch")).toBeVisible();
-    // Services live in the devices tab's middle pane.
-    await user.click(within(view).getByText("L3 Switch"));
+    expect(within(view).getByText("L3 Switch", { selector: ".ouchi-m3-item-name" })).toBeVisible();
+    // Services live in the devices tab's left column.
+    await user.click(within(view).getByText("L3 Switch", { selector: ".ouchi-m3-item-name" }));
     expect(within(view).getByText("ホームダッシュボード")).toBeVisible();
 
-    await user.click(within(view).getByRole("tab", { name: "関係名" }));
-    expect(within(view).getByText("レプリケーション")).toBeVisible();
+    await user.click(within(view).getByRole("tab", { name: "関係" }));
+    expect(within(view).getByText("レプリケーション", { selector: ".ouchi-m3-item-name" })).toBeVisible();
 
     await user.click(within(view).getByRole("tab", { name: "プラグイン" }));
     expect(
@@ -644,7 +677,7 @@ it("keeps demo editing disabled but allows export", async () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
 
-    // Add and delete in the middle pane are disabled.
+    // Add and delete in the left tiers are disabled.
     expect(
       within(view).getByRole("button", { name: "新規ネットワーク" }),
     ).toBeDisabled();
@@ -654,7 +687,7 @@ it("keeps demo editing disabled but allows export", async () => {
 
     // Selecting a device shows its properties, all read-only.
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
-    await user.click(within(view).getByText("L3 Switch"));
+    await user.click(within(view).getByText("L3 Switch", { selector: ".ouchi-m3-item-name" }));
     expect(within(view).getByLabelText("ホスト名")).toHaveValue(
       "l3-switch",
     );
@@ -1151,7 +1184,7 @@ it("always shows label inputs and keeps labels across relation names", async () 
     });
   });
 
-it("lists every relation and edits it through the shared relation editor", async () => {
+it("lists the picked name's relations and edits it through the shared relation editor", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(
       (input: string | URL | Request, _init?: RequestInit) =>
@@ -1166,12 +1199,14 @@ it("lists every relation and edits it through the shared relation editor", async
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "関係" }));
 
-    // Relations are a flat list; the relation name rides
-    // along as the row's sublabel.
+    // Relation names are the upper tier; the lower tier
+    // lists the picked name's relations without repeating
+    // the name on each row.
+    expect(within(view).getByText("バックアップ先", { selector: ".ouchi-m3-item-name" })).toBeVisible();
     const relationRow = within(view)
       .getByText("openmediavault / eth0 → nanopi-r2s / eth0")
       .closest(".ouchi-m3-item") as HTMLElement;
-    expect(relationRow.textContent).toContain("バックアップ先");
+    expect(relationRow.textContent).not.toContain("バックアップ先");
     await user.click(
       within(view).getByText(
         "openmediavault / eth0 → nanopi-r2s / eth0",
@@ -1227,7 +1262,28 @@ it("adds and deletes relations from the relations tab", async () => {
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "関係" }));
     await user.click(
-      within(view).getByRole("button", { name: "新規関係" }),
+      within(view).getByRole("button", { name: "関係を追加" }),
+    );
+    // The draft alone registers nothing; endpoints first.
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          String(input).endsWith("/api/relations") &&
+          init?.method === "POST",
+      ),
+    ).toBe(false);
+    await user.selectOptions(
+      within(view).getByLabelText("接続元"),
+      "interface:10",
+    );
+    // No register button: completing both endpoints
+    // registers the relation by itself.
+    expect(
+      within(view).queryByRole("button", { name: "登録" }),
+    ).toBeNull();
+    await user.selectOptions(
+      within(view).getByLabelText("接続先"),
+      "interface:11",
     );
 
     await waitFor(() => {
@@ -1283,7 +1339,7 @@ it("creates, edits, counts, and deletes unused relation names", async () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
-    await user.click(within(view).getByRole("tab", { name: "関係名" }));
+    await user.click(within(view).getByRole("tab", { name: "関係" }));
     await user.click(
       within(view).getByRole("button", { name: "新規関係名" }),
     );
@@ -1303,7 +1359,7 @@ it("creates, edits, counts, and deletes unused relation names", async () => {
     });
 
     // Edit the used name's color on the right; its count shows.
-    await user.click(within(view).getByText("バックアップ先"));
+    await user.click(within(view).getByText("バックアップ先", { selector: ".ouchi-m3-item-name" }));
     expect(within(view).getByText("関係数")).toBeVisible();
     expect(
       within(view).getByText("1", { exact: true }),
@@ -1363,8 +1419,8 @@ it("keeps a named relation-name color as text with a fallback swatch", async () 
     render(<OuchiPortal data={namedColorData} />);
 
     await user.click(screen.getByRole("button", { name: "管理" }));
-    await user.click(screen.getByRole("tab", { name: "関係名" }));
-    await user.click(screen.getByText("バックアップ先"));
+    await user.click(screen.getByRole("tab", { name: "関係" }));
+    await user.click(screen.getByText("バックアップ先", { selector: ".ouchi-m3-item-name" }));
 
     expect(screen.getByLabelText("色")).toHaveValue("blue");
     // The swatch only speaks #rrggbb, so a named color
@@ -1918,7 +1974,7 @@ it("shows API-backed management data and no localStorage copy", async () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
-    expect(within(view).getByText("おうちLAN")).toBeVisible();
+    expect(within(view).getByText("おうちLAN", { selector: ".ouchi-m3-item-name" })).toBeVisible();
     expect(within(view).queryByText(/localStorage/)).not.toBeInTheDocument();
     expect(storageSpy).not.toHaveBeenCalled();
   });
@@ -1979,7 +2035,6 @@ it("switches to a full-screen seven-tab management view and preserves portal sta
       "ネットワーク",
       "デバイス",
       "関係",
-      "関係名",
       "プラグイン",
       "鍵",
       "共通設定",
@@ -1993,13 +2048,12 @@ it("switches to a full-screen seven-tab management view and preserves portal sta
     expect(
       within(view).getByRole("tab", { name: "デバイス" }),
     ).toHaveAttribute("aria-selected", "true");
-    expect(within(view).getByText("nanopi-r2s")).toBeVisible();
+    expect(within(view).getByText("nanopi-r2s", { selector: ".ouchi-m3-item-name" })).toBeVisible();
     expect(within(view).queryByRole("table")).not.toBeInTheDocument();
 
     await user.click(within(view).getByRole("tab", { name: "関係" }));
-    expect(within(view).getByText("バックアップ先")).toBeVisible();
+    expect(within(view).getByText("バックアップ先", { selector: ".ouchi-m3-item-name" })).toBeVisible();
 
-    await user.click(within(view).getByRole("tab", { name: "関係名" }));
     expect(within(view).getByText("使用 1件")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "地図" }));
@@ -2027,11 +2081,11 @@ it("shows petname as the management device title without a grey address", async 
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
 
     const row = within(view)
-      .getByText("門番", { exact: true })
+      .getByText("門番", { exact: true, selector: ".ouchi-m3-item-name" })
       .closest(".ouchi-m3-item") as HTMLElement;
     expect(within(row).queryByText("192.168.0.19", { exact: true })).toBeNull();
 
-    await user.click(within(view).getByText("門番", { exact: true }));
+    await user.click(within(view).getByText("門番", { exact: true, selector: ".ouchi-m3-item-name" }));
     expect(within(view).getByLabelText("表示名")).toHaveValue("門番");
     expect(within(view).getByLabelText("ホスト名")).toHaveValue(
       "nanopi-r2s",
@@ -2049,7 +2103,7 @@ it("shows the petname row with its fallback description", async () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
-    await user.click(within(view).getByText("nanopi-r2s"));
+    await user.click(within(view).getByText("nanopi-r2s", { selector: ".ouchi-m3-item-name" }));
 
     const petnameInput = within(view).getByLabelText("表示名");
     expect(within(view).getByLabelText("ホスト名")).toHaveValue(
@@ -2072,9 +2126,9 @@ it("shows services under their device and keeps icon selection on the right", as
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
-    await user.click(within(view).getByText("nanopi-r2s"));
+    await user.click(within(view).getByText("nanopi-r2s", { selector: ".ouchi-m3-item-name" }));
 
-    // The device's services sit in the middle pane's service
+    // The device's services sit in the left column's service
     // tier; the row carries the name only, no grey sublabel.
     const gitRow = within(view)
       .getByText("おうちGit", { exact: true })
@@ -2364,10 +2418,10 @@ it("saves the status timeout from the common settings tab", async () => {
     // Device 2's status went silent: the device-unknown tier
     // with its fixed wording.
     const timeoutBubble = screen.getByRole("img", {
-      name: "ステータス不明（タイムアウト）：デバイス情報不明",
+      name: "ステータス不明（タイムアウト）：ステータス取得できません",
     });
     expect(timeoutBubble).toBeVisible();
-    expect(timeoutBubble).toHaveTextContent("デバイス情報不明");
+    expect(timeoutBubble).toHaveTextContent("ステータス取得できません");
     expect(screen.queryByText("HELP!")).toBeNull();
   });
 
@@ -2488,7 +2542,7 @@ it("adds a service with defaults and shows no status input", async () => {
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
-    await user.click(within(view).getByText("nanopi-r2s"));
+    await user.click(within(view).getByText("nanopi-r2s", { selector: ".ouchi-m3-item-name" }));
 
     // An existing service's rows: link settings, no subdomain
     // or initial-status input.
@@ -2532,15 +2586,19 @@ it("edits link settings on the right, keeping a hand-set port", async () => {
           : jsonResponse({ ok: true }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    render(<OuchiPortal data={portalData} />);
+    const { rerender } = render(<OuchiPortal data={portalData} />);
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
-    await user.click(within(view).getByText("nanopi-r2s"));
+    await user.click(within(view).getByText("nanopi-r2s", { selector: ".ouchi-m3-item-name" }));
     await user.click(within(view).getByText("おうちGit"));
 
     expect(within(view).getByLabelText("ポート")).toHaveValue("3000");
+    // SSHユーザー名 only shows for the ssh link kind.
+    expect(
+      within(view).queryByLabelText("SSHユーザー名"),
+    ).not.toBeInTheDocument();
     await user.selectOptions(within(view).getByLabelText("リンク種類"), "ssh");
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -2554,6 +2612,18 @@ it("edits link settings on the right, keeping a hand-set port", async () => {
         port: 3000,
       });
     });
+    // After the save reloads with scheme ssh, the
+    // SSHユーザー名 row appears in 接続.
+    rerender(
+      <OuchiPortal
+        data={{
+          ...portalData,
+          services: portalData.services.map((item) =>
+            item.id === "1" ? { ...item, scheme: "ssh" as const } : item,
+          ),
+        }}
+      />,
+    );
     expect(within(view).getByLabelText("SSHユーザー名")).toBeInTheDocument();
   });
 
@@ -2595,9 +2665,13 @@ it("has no per-interface monitor switch in the property grid", async () => {
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
 
-    // Monitoring is switched per device.
-    await user.click(within(view).getByText("fortigate"));
-    expect(within(view).getByLabelText("監視")).toHaveValue(
+    // Monitoring is switched per device, split into the
+    // reachability and status switches.
+    await user.click(within(view).getByText("fortigate", { selector: ".ouchi-m3-item-name" }));
+    expect(within(view).getByLabelText("死活監視")).toHaveValue(
+      "true",
+    );
+    expect(within(view).getByLabelText("ステータス監視")).toHaveValue(
       "true",
     );
 
@@ -2608,7 +2682,10 @@ it("has no per-interface monitor switch in the property grid", async () => {
       "192.168.0.1",
     );
     expect(
-      within(view).queryByLabelText("監視"),
+      within(view).queryByLabelText("死活監視"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(view).queryByLabelText("ステータス監視"),
     ).not.toBeInTheDocument();
   });
 
@@ -2675,9 +2752,14 @@ it("has no per-interface monitor switch in the property grid", async () => {
     expect(
       within(dialog).queryByLabelText("SFTPを接続メニューに出す"),
     ).toBeNull();
-    const monitorCheckbox = within(dialog).getByLabelText("監視を有効にする");
-    expect(monitorCheckbox).toBeChecked();
-    await user.click(monitorCheckbox);
+    const activeCheckbox =
+      within(dialog).getByLabelText("死活監視を有効にする");
+    const statusCheckbox =
+      within(dialog).getByLabelText("ステータス監視を有効にする");
+    expect(activeCheckbox).toBeChecked();
+    expect(statusCheckbox).toBeChecked();
+    await user.click(activeCheckbox);
+    await user.click(statusCheckbox);
     await user.click(within(dialog).getByRole("button", { name: "保存" }));
     expect(onSave).toHaveBeenCalledWith(
       "device",
@@ -2687,6 +2769,8 @@ it("has no per-interface monitor switch in the property grid", async () => {
           adminWebScheme: "https",
           adminWebPort: 8443,
           sshEnabled: true,
+          activeEnabled: false,
+          statusEnabled: false,
           monitorEnabled: false,
         }),
       }),
@@ -2804,7 +2888,7 @@ it("shows category and connect-menu rows without meter controls", async () => {
 
     await user.click(screen.getByRole("button", { name: "管理" }));
     await user.click(screen.getByRole("tab", { name: "デバイス" }));
-    await user.click(screen.getByText("nanopi-r2s"));
+    await user.click(screen.getByText("nanopi-r2s", { selector: ".ouchi-m3-item-name" }));
 
     expect(
       screen.queryByText(/メモリ|ディスク|使用率|SSHリソース収集/),
@@ -2816,8 +2900,13 @@ it("shows category and connect-menu rows without meter controls", async () => {
       hostnameInput.compareDocumentPosition(categorySelect) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    // SSH接続 starts collapsed; its 有効 row carries the
+    // distinguishing aria-label SSH接続有効.
+    await user.click(
+      screen.getByRole("button", { name: /SSH接続$/ }),
+    );
     expect(screen.getByLabelText("SSHユーザー名")).toHaveValue("monitor");
-    expect(screen.getByLabelText("SSH接続")).toHaveValue("true");
+    expect(screen.getByLabelText("SSH接続有効")).toHaveValue("true");
   });
 
 it("loads every device property in the memo row and sends the complete map on save", async () => {
@@ -2848,7 +2937,11 @@ it("loads every device property in the memo row and sends the complete map on sa
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
-    await user.click(within(view).getByText("nanopi-r2s"));
+    await user.click(within(view).getByText("nanopi-r2s", { selector: ".ouchi-m3-item-name" }));
+    // The メモ category starts collapsed.
+    await user.click(
+      within(view).getByRole("button", { name: /メモ$/ }),
+    );
     await user.click(
       within(view).getByRole("button", { name: /2 件/ }),
     );
@@ -2911,8 +3004,12 @@ it("loads every service property in the memo row and sends the complete map on s
     await user.click(screen.getByRole("button", { name: "管理" }));
     const view = screen.getByRole("region", { name: "ouchiを管理" });
     await user.click(within(view).getByRole("tab", { name: "デバイス" }));
-    await user.click(within(view).getByText("nanopi-r2s"));
+    await user.click(within(view).getByText("nanopi-r2s", { selector: ".ouchi-m3-item-name" }));
     await user.click(within(view).getByText("おうちGit"));
+    // The メモ category starts collapsed.
+    await user.click(
+      within(view).getByRole("button", { name: /メモ$/ }),
+    );
     await user.click(
       within(view).getByRole("button", { name: /2 件/ }),
     );

@@ -12,6 +12,8 @@ import { parseUpdatesSection } from "./updates.js";
 // 1回の SSH セッションで CPU を2回読む（差分で使用率を出す）。
 // IOWait（iowait 率）もこの全体行の内訳から同じ差分で出す。
 // df は -T（fstype 付き）-P（POSIX形式）-B1（バイト単位）。
+// BusyBox df（OpenWrt 等）は -B1 を受け付けないので、失敗したら
+// -k（KiB 単位）へ倒す。単位はヘッダ行で判別する（parseDf）。
 // 静的情報として /etc/os-release、uname -r、/proc/cpuinfo、nproc も読む。
 // ホスト名は hostname -f の FQDN をそのまま使い、取れなければ
 // /proc/sys/kernel/hostname の短い名前に倒す。
@@ -116,11 +118,26 @@ const REMOTE_SEGMENTS = [
   // Package updates（件数・セキュリティ件数・再起動要否・
   // キャッシュ鮮度）は1セクションで材料を取る。
   { items: ["Package updates"], command: UPDATES_COMMAND },
-  { items: ["Disks"], command: "echo __DF__; df -PT -B1" },
+  {
+    items: ["Disks"],
+    command:
+      "echo __DF__; df -PT -B1 2>/dev/null || df -PT -k 2>/dev/null || true",
+  },
 ];
 
+/**
+ * セクションをサブシェルで包み、失敗しても全体の終了コードを
+ * 汚さない形にする。1項目のコマンドが無い・オプション非対応・
+ * 読めない等で失敗しても、その項目のセクションが空になるだけで
+ * 他項目の収集は続く（項目単位のスキップ）。接続・認証の失敗は
+ * ssh 自体が 255 で終わるので、ここでは握らない。
+ */
+function segmentCommand(segment) {
+  return `( ${segment.command} ) || true`;
+}
+
 /** 全項目有効な場合のリモートコマンド（従来の全面取得）。 */
-export const REMOTE_COMMAND = REMOTE_SEGMENTS.map((segment) => segment.command).join("; ");
+export const REMOTE_COMMAND = REMOTE_SEGMENTS.map(segmentCommand).join("; ");
 
 /**
  * 有効な項目（項目名の Set）に対応するセクションだけを組み立てた
@@ -131,7 +148,7 @@ export function buildRemoteCommand(enabled = null) {
   return REMOTE_SEGMENTS.filter((segment) =>
     segment.items.some((name) => enabled.has(name)),
   )
-    .map((segment) => segment.command)
+    .map(segmentCommand)
     .join("; ");
 }
 
@@ -288,17 +305,27 @@ export function topProcesses(first, second, { totalDelta, memTotalBytes } = {}) 
   return { topCpu, topMemory };
 }
 
-/** df -PT -B1 の出力からディスク配列を作る。 */
+/**
+ * df -PT の出力からディスク配列を作る。単位はヘッダ行で判別する:
+ * -B1 は "1B-blocks"（バイト）、BusyBox 向けフォールバックの -k は
+ * "1024-blocks" / "1K-blocks"（KiB）。ヘッダが無い出力は従来どおり
+ * バイトとして扱う。
+ */
 export function parseDf(text) {
   const disks = [];
+  let unitBytes = 1;
   for (const line of (text ?? "").split("\n")) {
     const parts = line.trim().split(/\s+/);
     if (parts.length < 7) continue;
     const [, fstype, sizeRaw, usedRaw, , , mountpoint] = parts;
-    if (mountpoint === "Mounted" || fstype === "Type") continue; // ヘッダ行
+    if (mountpoint === "Mounted" || fstype === "Type") {
+      // ヘッダ行。3列目が単位（1B-blocks / 1024-blocks / 1K-blocks）。
+      if (/^(1024|1K)-blocks$/i.test(sizeRaw)) unitBytes = 1024;
+      continue;
+    }
     if (EXCLUDED_FSTYPES.has(fstype)) continue;
-    const sizeBytes = Number(sizeRaw);
-    const usedBytes = Number(usedRaw);
+    const sizeBytes = Number(sizeRaw) * unitBytes;
+    const usedBytes = Number(usedRaw) * unitBytes;
     if (!Number.isFinite(sizeBytes) || !Number.isFinite(usedBytes) || sizeBytes <= 0) continue;
     disks.push({
       mountpoint,
@@ -547,25 +574,58 @@ export function formatStorageCapacity(bytes) {
  * "iconify:<prefix>:<name>"）。判定の優先順は:
  * 1. 光学ドライブ（デバイス名が sr*、または device/type が 5 =
  *    SCSI の CD/DVD）→ mdi:disc
- * 2. NVMe（デバイス名が nvme*）→ bi:nvme-fill
- * 3. SD / MMC（デバイス名が mmcblk*）→ mdi:sd-card
- * 4. HDD（queue/rotational が 1 = 回転体）→ mdi:harddisk
- * 5. SSD（rotational が 0）→ clarity:ssd-solid
- * 6. どれでもなければ汎用 → mdi:database
- * 名前ベースの判定を rotational より先に置くのは、SD カード等が
- * rotational = 0 を返しても SSD と誤判定しないため。光学は
+ * 2. MTD / UBI のフラッシュ（mtdblock*、ubiblock*）→ mdi:chip
+ * 3. NVMe（デバイス名が nvme*）→ bi:nvme-fill
+ * 4. SD / MMC（デバイス名が mmcblk*）→ mdi:sd-card
+ * 5. HDD（queue/rotational が 1 = 回転体）→ mdi:harddisk
+ * 6. SSD（sd* で rotational が 0）→ clarity:ssd-solid
+ * 7. どれでもなければ汎用 → mdi:database
+ * 名前ベースの判定を rotational より先に置くのは、SD カードや
+ * MTD フラッシュ等が rotational = 0 を返しても SSD と誤判定
+ * しないため。rotational = 0 だけでは SSD とは限らない
+ * （virtio 等）ので、SSD 判定は sd* に限る。光学は
  * rotational の値にかかわらず最優先。
  */
 export function storageIconFor(device, deviceType, rotational) {
   if (device.startsWith("sr") || (deviceType ?? "").trim() === "5") {
     return "iconify:mdi:disc";
   }
+  if (device.startsWith("mtdblock") || device.startsWith("ubiblock")) {
+    return "iconify:mdi:chip";
+  }
   if (device.startsWith("nvme")) return "iconify:bi:nvme-fill";
   if (device.startsWith("mmcblk")) return "iconify:mdi:sd-card";
   const rot = (rotational ?? "").trim();
   if (rot === "1") return "iconify:mdi:harddisk";
-  if (rot === "0") return "iconify:clarity:ssd-solid";
+  if (rot === "0" && /^sd[a-z]+$/.test(device)) {
+    return "iconify:clarity:ssd-solid";
+  }
   return "iconify:mdi:database";
+}
+
+/**
+ * 同じ種類のデバイス同士を数値順に並べるための比較。/sys/block の
+ * glob 順は文字列順なので、mtdblock1 の次に mtdblock10 が来て
+ * しまう。先頭の英字部分が同じもの同士だけ、数字部分を数値として
+ * 比べる（mtdblock2 < mtdblock10、nvme0n2 < nvme0n10）。種類が
+ * 違うもの同士は元の順序（安定ソート）を保つ。
+ */
+function compareStorageDevices(left, right) {
+  const family = (name) => /^[a-z]+/.exec(name)?.[0] ?? name;
+  if (family(left.device) !== family(right.device)) return 0;
+  const chunks = (name) => name.match(/\d+|\D+/g) ?? [];
+  const a = chunks(left.device);
+  const b = chunks(right.device);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    if (a[i] === undefined) return -1;
+    if (b[i] === undefined) return 1;
+    if (a[i] === b[i]) continue;
+    if (/^\d+$/.test(a[i]) && /^\d+$/.test(b[i])) {
+      return Number(a[i]) - Number(b[i]);
+    }
+    return a[i] < b[i] ? -1 : 1;
+  }
+  return 0;
 }
 
 /**
@@ -614,6 +674,7 @@ export function parseStorageDevices(text) {
     );
     devices.push({ device: name, model: capacity ? `${model} ${capacity}` : model, icon });
   }
+  devices.sort(compareStorageDevices);
   return devices;
 }
 
@@ -941,7 +1002,8 @@ export function buildSshReport(text, osIcons, enabled = null) {
  */
 function commonSshArgs({ keyPath, timeoutMs = 20000 }) {
   const args = [
-    "-i", keyPath,
+    // No keyPath: the ouchi ssh-agent (SSH_AUTH_SOCK) signs.
+    ...(keyPath ? ["-i", keyPath] : []),
     "-o", "BatchMode=yes",
     "-o", "StrictHostKeyChecking=no",
     "-o", "UserKnownHostsFile=/dev/null",
@@ -960,8 +1022,8 @@ function commonSshArgs({ keyPath, timeoutMs = 20000 }) {
  * -i（鍵）・BatchMode・StrictHostKeyChecking・UserKnownHostsFile が
  * 伝播せず、踏み台のホスト鍵確認で落ちるため（実機で確認済み）。
  * 代わりに、踏み台ごとに共通オプションを明示した ssh -W を
- * ProxyCommand として入れ子にする。監視ユーザーと鍵は経路全体で
- * 共通。ポート未指定のホップは既定の22を明示する。
+ * ProxyCommand として入れ子にする。鍵は経路全体で共通。踏み台側のユーザーは
+ * プロジェクト設定（jumpUser）で、接続先のデバイス上書きは効かない。ポート未指定のホップは既定の22を明示する。
  *
  * ProxyCommand はシェル経由で実行されるので、埋め込む値はすべて
  * shellQuote で単一引用符クォートする（入れ子の ProxyCommand 値も
@@ -1004,12 +1066,13 @@ function proxyCommandForHops(hops, destIp, destPort, options) {
 }
 
 /** ssh の共通引数（鍵・接続先・ポート・踏み台経路）を組み立てる。command は呼び出し側が末尾へ足す。 */
-function buildSshArgs(ip, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 20000 }) {
+function buildSshArgs(ip, { keyPath, user = "ouchi", jumpUser = null, port = null, jumpRoute = null, timeoutMs = 20000 }) {
   const args = commonSshArgs({ keyPath, timeoutMs });
   const sshPort = parseSshPort(port);
   const proxyCommand = buildProxyCommand(jumpRoute, ip, sshPort ?? 22, {
     keyPath,
-    user,
+    // 踏み台側はプロジェクト設定。未指定なら従来どおり接続先と同じ。
+    user: jumpUser ?? user,
     timeoutMs,
   });
   if (proxyCommand) args.push("-o", `ProxyCommand=${proxyCommand}`);
@@ -1032,7 +1095,10 @@ export function classifySshFailure(error, stderr, { jumpRoute = null } = {}) {
   const detail = (lines.at(-1) || error?.message || "不明なエラー")
     .replace(/\s+/g, " ")
     .slice(0, 200);
-  const text = `${lines.join("\n")}\n${error?.message ?? ""}`;
+  // 分類は stderr だけを見る。execFile の error.message には
+  // 実行コマンド全体（-o ConnectTimeout=20 等）が含まれるため、
+  // 混ぜると認証失敗までタイムアウトに誤分類する。
+  const text = lines.join("\n");
   let stage;
   if (error?.killed || error?.signal || /timed out|timeout/i.test(text)) {
     stage = "タイムアウト";
@@ -1081,12 +1147,33 @@ function sshFailureError(error, stderr, jumpRoute) {
  * あれば明示 ProxyCommand で多段接続する。不正な形は無視して
  * 直接接続に倒す。
  */
-export function collectViaSsh(ip, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 20000, exec = execFile, osIcons, enabled = null } = {}) {
-  const args = buildSshArgs(ip, { keyPath, user, port, jumpRoute, timeoutMs });
+export function collectViaSsh(ip, { keyPath, agentSocket = null, user = "ouchi", jumpUser = null, port = null, jumpRoute = null, timeoutMs = 20000, exec = execFile, osIcons, enabled = null } = {}) {
+  const args = buildSshArgs(ip, { keyPath, user, jumpUser, port, jumpRoute, timeoutMs });
   args.push(buildRemoteCommand(enabled));
   return new Promise((resolve, reject) => {
-    exec("ssh", args, { timeout: timeoutMs + 5000 }, (error, stdout, stderr) => {
+    exec("ssh", args, { timeout: timeoutMs + 5000, env: agentSocket ? { ...process.env, SSH_AUTH_SOCK: agentSocket } : process.env }, (error, stdout, stderr) => {
       if (error) {
+        // リモートコマンド側の失敗（終了コードが ssh 自体の 255 で
+        // ない）で、既に取れたセクションがある場合は、その項目だけ
+        // 落として部分報告にする。各セクションは || true で包んで
+        // あるので通常はここへ来ないが、シェル自体の都合等で
+        // 全体の終了コードが非0になっても、取れた分は捨てない。
+        // 接続・認証（255）とタイムアウト（killed / signal）は
+        // 従来どおり失敗として扱う。
+        const partial =
+          !error.killed && !error.signal && error.code !== 255 && stdout
+            ? (() => {
+                try {
+                  return buildSshReport(stdout, osIcons, enabled);
+                } catch {
+                  return null;
+                }
+              })()
+            : null;
+        if (partial && Object.keys(partial.properties).length > 0) {
+          resolve(partial);
+          return;
+        }
         reject(sshFailureError(error, stderr, jumpRoute));
         return;
       }
@@ -1203,7 +1290,7 @@ export function parseFileOutput(text, requests) {
  * そのファイルが結果から落ちるだけにする。jumpRoute があれば
  * 情報収集と同じく明示 ProxyCommand で多段接続する。
  */
-export function collectFilesViaSsh(ip, requests, { keyPath, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 20000, exec = execFile } = {}) {
+export function collectFilesViaSsh(ip, requests, { keyPath, agentSocket = null, user = "ouchi", port = null, jumpRoute = null, timeoutMs = 20000, exec = execFile } = {}) {
   const normalized = normalizeFileRequests(requests);
   if (normalized.length === 0) return Promise.resolve([]);
   const args = buildSshArgs(ip, { keyPath, user, port, jumpRoute, timeoutMs });
@@ -1211,7 +1298,7 @@ export function collectFilesViaSsh(ip, requests, { keyPath, user = "ouchi", port
   // base64 は元の約1.4倍。1リクエスト 2MB 分の受け皿を用意する。
   const maxBuffer = Math.max(2 * 1024 * 1024, normalized.length * 2 * 1024 * 1024);
   return new Promise((resolve, reject) => {
-    exec("ssh", args, { timeout: timeoutMs + 5000, maxBuffer }, (error, stdout, stderr) => {
+    exec("ssh", args, { timeout: timeoutMs + 5000, maxBuffer, env: agentSocket ? { ...process.env, SSH_AUTH_SOCK: agentSocket } : process.env }, (error, stdout, stderr) => {
       if (error) {
         reject(sshFailureError(error, stderr, jumpRoute));
         return;

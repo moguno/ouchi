@@ -368,10 +368,12 @@ export function registerMonitoringRoutes(
         deviceSpec: "PUT /api/devices/{id}/spec",
         serviceStatus: "PUT /api/services/{id}/status",
       },
-      // A device whose monitoring switch is off takes no part:
-      // it appears in none of the three target lists below.
+      // The two monitoring switches are independent (061):
+      // reachability follows activeEnabled, info and services
+      // follow statusEnabled. A device with both off appears
+      // in none of the three target lists below.
       reachability: devices.flatMap((device) => {
-        if (!device.monitorEnabled) {
+        if (!device.activeEnabled) {
           return [];
         }
         const addressed = (device.interfaces ?? []).filter(
@@ -398,7 +400,7 @@ export function registerMonitoringRoutes(
         .filter(
           (service) =>
             service.monitorEnabled &&
-            (deviceById.get(service.deviceId)?.monitorEnabled ??
+            (deviceById.get(service.deviceId)?.statusEnabled ??
               true),
         )
         .flatMap((service) => {
@@ -432,7 +434,7 @@ export function registerMonitoringRoutes(
       // If any hop has no address, the whole route is omitted
       // rather than handing over a partial path.
       info: devices.flatMap((device) => {
-        if (!device.monitorEnabled) {
+        if (!device.statusEnabled) {
           return [];
         }
         if (device.managementInterfaceId === null) {
@@ -510,13 +512,13 @@ export function registerMonitoringRoutes(
       const view = statusStore.serviceView(service.id, timeoutMs);
       // Unmonitored services take no part in the status feature: no
       // timeout judgement (and the aggregation below skips them).
-      // A service on a device whose monitoring switch is off takes
-      // no part either; its monitorEnabled reads as the effective
-      // (folded) value.
+      // Service monitoring is status-side: a service on a device
+      // whose statusEnabled is off takes no part either; its
+      // monitorEnabled reads as the effective (folded) value.
       const ownerDeviceId = service.deviceId;
       const owner = deviceById.get(ownerDeviceId);
       const monitored =
-        service.monitorEnabled && (owner?.monitorEnabled ?? true);
+        service.monitorEnabled && (owner?.statusEnabled ?? true);
       return {
         id: service.id,
         deviceId: ownerDeviceId,
@@ -530,14 +532,15 @@ export function registerMonitoringRoutes(
       const own = statusStore.deviceView(device.id, timeoutMs);
       const active = statusStore.activeView(device.id, timeoutMs);
       // A device status is only expected (and only takes part in
-      // the judgement) when an management interface is
-      // configured for the device (2026-12-05 separation).
+      // the judgement) when status monitoring is on and a
+      // management interface is configured for the device
+      // (2026-12-05 separation; switch split 2026-12-28).
       const statusExpected =
-        device.monitorEnabled && device.managementInterfaceId !== null;
-      // Reachability is expected from every monitored device
-      // that has an addressed interface to check against.
+        device.statusEnabled && device.managementInterfaceId !== null;
+      // Reachability is expected from every active-monitored
+      // device that has an addressed interface to check against.
       const activeExpected =
-        device.monitorEnabled &&
+        device.activeEnabled &&
         (device.interfaces ?? []).some((iface) => iface.ip);
       // Aggregation for display (2026-12-10): the device's
       // summary level is the worst of its two channels — the
@@ -555,18 +558,24 @@ export function registerMonitoringRoutes(
       return {
         id: device.id,
         ...own,
-        // A monitoring-off device is never judged: no timeout,
-        // and its last reported level stays a plain fact.
-        ...(device.monitorEnabled
+        // A status-monitoring-off device is never judged on the
+        // status channel: no timeout, and its last reported
+        // level stays a plain fact. (The reachability channel
+        // below is judged independently.)
+        ...(device.statusEnabled
           ? {}
           : { timedOut: false, effectiveLevel: own.level }),
+        // Legacy combined switch (the OR), plus the two split
+        // switches the judgement actually follows.
         monitorEnabled: device.monitorEnabled,
+        activeEnabled: device.activeEnabled,
+        statusEnabled: device.statusEnabled,
         statusExpected,
         // The reachability view rides along, de-judged for
-        // monitoring-off devices like the status itself: no
-        // timeout, and the level is the plain reported fact
+        // active-monitoring-off devices like the status itself:
+        // no timeout, and the level is the plain reported fact
         // (unreachable reads err, reachable healthy).
-        active: device.monitorEnabled
+        active: device.activeEnabled
           ? active
           : {
               ...active,

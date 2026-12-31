@@ -150,7 +150,7 @@ describe("service device required （所属なしサービス廃止）", () => {
       await app.request("/api/export?project=1")
     ).text();
     const document = parseYaml(exported) as any;
-    expect(document.format).toBe("ouchi-ledger/27");
+    expect(document.format).toBe("ouchi-ledger/28");
     // Export always carries the device key.
     for (const service of document.services) {
       expect(typeof service.device).toBe("number");

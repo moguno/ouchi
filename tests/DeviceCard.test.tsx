@@ -1,22 +1,25 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/portal/terminal/TerminalDialog", async (importOriginal) => {
-  const actual =
-    await importOriginal<
-      typeof import("../src/portal/terminal/TerminalDialog")
-    >();
-  return {
-    ...actual,
-    TerminalDialog: ({ target }: { target: unknown }) => (
-      <div aria-label="ターミナル" role="dialog">
-        {JSON.stringify(target)}
-      </div>
-    ),
-  };
-});
+// SSH opens the terminal in its own window (2026-12-29);
+// record the opens instead of spawning windows.
+const terminalOpens = vi.hoisted(
+  () => [] as Array<{ target: unknown; label?: string | null }>,
+);
+vi.mock("../src/portal/terminal/TerminalWindow", () => ({
+  openTerminalWindow: (target: unknown, label?: string | null) => {
+    terminalOpens.push({ target, label });
+    return true;
+  },
+}));
 
-import { DeviceCard, StatusBubble } from "../src/portal/DeviceCard";
+import {
+  bubbleShiftRight,
+  DeviceCard,
+  StatusBubble,
+} from "../src/portal/DeviceCard";
 import type {
   PortalDevice,
   PortalInterface,
@@ -85,11 +88,13 @@ describe("DeviceCard service tiles", () => {
       screen.getByRole("menuitem", { name: "SSHで接続" }).getAttribute("href"),
     ).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "SFTPで接続" })).toBeNull();
-    // Picking SSH closes the menu and opens the terminal with
-    // the ledger username.
+    // Picking SSH closes the menu and opens the terminal
+    // window with the ledger username.
+    const opensBefore = terminalOpens.length;
     fireEvent.click(screen.getByRole("menuitem", { name: "SSHで接続" }));
     expect(screen.queryByRole("menu")).toBeNull();
-    expect(screen.getByRole("dialog", { name: "ターミナル" }).textContent).toContain(
+    expect(terminalOpens).toHaveLength(opensBefore + 1);
+    expect(JSON.stringify(terminalOpens.at(-1)?.target)).toContain(
       '"username":"root"',
     );
   });
@@ -367,6 +372,42 @@ describe("StatusBubble", () => {
   });
 });
 
+describe("StatusBubble independent items", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("cycles reachability NG and status unavailable as separate bubbles", () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <StatusBubble
+        info={{
+          kind: "alert",
+          message: "ping応答なし",
+          level: "err",
+          items: [
+            { kind: "alert", message: "ping応答なし", level: "err" },
+            { kind: "timeout", label: "ステータス取得できません" },
+          ],
+        }}
+      />,
+    );
+    const bubble = () => container.querySelector(".ouchi-status-bubble");
+    expect(bubble()?.className).toContain("ouchi-status-bubble--alert");
+    expect(bubble()?.textContent).toBe("ping応答なし1/2");
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(bubble()?.className).toContain("ouchi-status-bubble--timeout");
+    expect(bubble()?.textContent).toBe("ステータス取得できません2/2");
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(bubble()?.className).toContain("ouchi-status-bubble--alert");
+    expect(bubble()?.textContent).toBe("ping応答なし1/2");
+  });
+});
+
 describe("StatusBubble announcement", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -514,5 +555,49 @@ describe("StatusBubble announcement", () => {
     expect(
       bubble?.querySelector(".ouchi-status-bubble-index")?.textContent,
     ).toBe("1/2");
+  });
+
+  it("sizes the small text pill to its label, clear of the hamburger", () => {
+    // Regression (2026-12-28): the small rule's fixed 28px width
+    // sat after the text rule, so the announcement label and
+    // badge spilled out of the pill over the tile hamburger.
+    const board = readFileSync(
+      resolve(process.cwd(), "src/portal/styles/portal-board-v2.css"),
+      "utf8",
+    );
+    expect(board).toMatch(
+      /\.ouchi-status-bubble--small\.ouchi-status-bubble--text \{[^}]*width: max-content;/,
+    );
+    expect(board).toMatch(
+      /\.ouchi-status-bubble--small \{[^}]*right: 26px;/,
+    );
+    // Regression (2026-12-28): a 110px small pill right-anchored
+    // on a 96px first-column tile spilled past the card's left
+    // edge. It is shifted right instead (bubbleShiftRight), and
+    // lifted so the shifted pill clears the hamburger. The
+    // card bubble is capped against its card.
+    expect(board).toMatch(
+      /\.ouchi-status-bubble--small\.ouchi-status-bubble--clamped-left \{[^}]*top: -20px;/,
+    );
+    expect(board).toMatch(
+      /\.ouchi-status-bubble--text \{[^}]*max-width: min\(250px, calc\(100% - 24px\)\);/,
+    );
+    const launcher = readFileSync(
+      resolve(process.cwd(), "src/portal/styles/launcher-view.css"),
+      "utf8",
+    );
+    expect(launcher).toMatch(
+      /\.ouchi-launcher-tile-wrap \.ouchi-status-bubble--small \{[^}]*right: 36px;/,
+    );
+  });
+
+  it("shifts a left-edge tile bubble right to the card edge", () => {
+    // 96px tile, pill right-anchored at 26px, 110px wide:
+    // unshifted left edge is -40 relative to the tile.
+    expect(bubbleShiftRight(-40, 0, -11)).toBe(29);
+    // Already shifted: measuring again must not shift further.
+    expect(bubbleShiftRight(-11, 29, -11)).toBe(29);
+    // A pill that fits needs no shift.
+    expect(bubbleShiftRight(10, 0, -11)).toBe(0);
   });
 });

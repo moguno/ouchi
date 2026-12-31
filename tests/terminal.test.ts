@@ -26,27 +26,37 @@ import {
   setDefaultKey,
 } from "../src/portal/terminal/keyVault";
 import {
-  terminalDialogSize,
+  INITIAL_TERMINAL_COLS,
+  INITIAL_TERMINAL_ROWS,
+  pasteNeedsConfirmation,
+  terminalHeadingLabel,
+  terminalRightClickAction,
   terminalTargetFrom,
-} from "../src/portal/terminal/TerminalDialog";
+  terminalWindowInnerSize,
+} from "../src/portal/terminal/TerminalScreen";
+import {
+  buildTerminalHash,
+  parseTerminalHash,
+} from "../src/portal/terminal/TerminalWindow";
 
 // Built-in terminal (2026-12-26): validation, the session API
 // over a fake transport, the browser key vault round-trip and
 // generated-key validity against the real ssh-keygen.
 
 describe("terminal request validation", () => {
-  it("accepts host, username, jump and a private key", () => {
+  it("accepts host, username, jump and a key id", () => {
     expect(
       terminalRequestIssues({
         host: "192.168.0.5",
         username: "pi",
         port: 22,
         jump: [{ host: "192.168.0.1", username: "root", port: 2222 }],
-        privateKey:
-          "-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----\n",
+        keyId: "abc",
       }),
     ).toEqual([]);
     expect(terminalRequestIssues({ host: "nas.local" })).toEqual([]);
+    expect(terminalRequestIssues({ global: true })).toEqual([]);
+    expect(terminalRequestIssues({ global: true, host: "x" })).not.toEqual([]);
   });
 
   it("rejects bad hosts, option-like usernames and unknown fields", () => {
@@ -443,33 +453,117 @@ describe("terminal target parsing", () => {
 
 });
 
-describe("terminal dialog drag resize", () => {
-  it("doubles the pointer delta so the centred corner tracks it", () => {
-    expect(terminalDialogSize(860, 540, 50, 30, 1600, 1000)).toEqual({
-      width: 960,
-      height: 600,
+describe("terminal window hash", () => {
+  it("round-trips the target and destination label", () => {
+    const hash = buildTerminalHash(
+      {
+        host: "10.0.0.5",
+        username: "pi",
+        port: 2222,
+        jump: [{ host: "192.168.0.1", username: "root", port: 22 }],
+      },
+      "踏み台 (192.168.0.1) → NAS (10.0.0.5)",
+    );
+    expect(parseTerminalHash(hash)).toEqual({
+      target: {
+        host: "10.0.0.5",
+        username: "pi",
+        port: 2222,
+        jump: [{ host: "192.168.0.1", username: "root", port: 22 }],
+      },
+      destinationLabel: "踏み台 (192.168.0.1) → NAS (10.0.0.5)",
     });
-    expect(terminalDialogSize(860, 540, -50, -30, 1600, 1000)).toEqual({
-      width: 760,
-      height: 480,
+    expect(parseTerminalHash(buildTerminalHash({ global: true }))).toEqual({
+      target: { global: true },
+      destinationLabel: undefined,
     });
+    expect(parseTerminalHash("#/status")).toBeNull();
   });
 
-  it("clamps to the minimum size and to the viewport", () => {
-    expect(terminalDialogSize(860, 540, -1000, -1000, 1600, 1000)).toEqual({
-      width: 480,
-      height: 320,
-    });
-    expect(terminalDialogSize(860, 540, 1000, 1000, 1600, 1000)).toEqual({
-      width: 1568,
-      height: 968,
-    });
+  it("heads the window with the destination, or ouchi.localターミナル when global", () => {
+    expect(
+      terminalHeadingLabel({ host: "192.168.0.32" }, "Sandbox"),
+    ).toBe("Sandbox");
+    expect(terminalHeadingLabel({ host: "192.168.0.137" })).toBe(
+      "192.168.0.137",
+    );
+    expect(terminalHeadingLabel({ global: true })).toBe(
+      "ouchi.localターミナル",
+    );
   });
 
-  it("lets the minimum yield on a viewport too small for it", () => {
-    expect(terminalDialogSize(400, 300, -100, -100, 432, 352)).toEqual({
-      width: 400,
-      height: 320,
-    });
+  it("starts at 80x24 and sizes the window to fit it", () => {
+    expect(INITIAL_TERMINAL_COLS).toBe(80);
+    expect(INITIAL_TERMINAL_ROWS).toBe(24);
+    // Measured on the real page (DejaVu Sans Mono 14px):
+    // 8.425x16px cells, host 1148x770 inside a 1180x820
+    // window with a destination line. The fitted window
+    // leaves the host 690x384: 80 cells + the 14px scrollbar
+    // FitAddon reserves + a spare pixel, 24 rows exactly.
+    expect(
+      terminalWindowInnerSize({
+        innerWidth: 1180,
+        innerHeight: 820,
+        hostWidth: 1148,
+        hostHeight: 770,
+        cellWidth: 674.03 / 80,
+        cellHeight: 16,
+      }),
+    ).toEqual({ width: 722, height: 434 });
+    // A narrower font (Consolas, ~7.7px cells) gets a
+    // narrower window for the same 80 columns.
+    expect(
+      terminalWindowInnerSize({
+        innerWidth: 721,
+        innerHeight: 412,
+        hostWidth: 689,
+        hostHeight: 384,
+        cellWidth: 7.7,
+        cellHeight: 16,
+      }),
+    ).toEqual({ width: 663, height: 412 });
+  });
+
+  it("refuses a ninth terminal with the adopted wording", async () => {
+    const fake = fakeTransport();
+    const sessions = new TerminalSessions(fake.transport);
+    for (let index = 0; index < 8; index += 1) {
+      await sessions.create({ host: "192.168.0.5" });
+    }
+    await expect(
+      sessions.create({ host: "192.168.0.5" }),
+    ).rejects.toThrow("開いているターミナルが多すぎます（上限8）");
+  });
+});
+
+describe("multi-line paste confirmation", () => {
+  it("holds anything containing a line break", () => {
+    expect(pasteNeedsConfirmation("cd /tmp\nmake\n")).toBe(true);
+    expect(pasteNeedsConfirmation("cd /tmp\r\nmake")).toBe(true);
+    expect(pasteNeedsConfirmation("cd /tmp\rmake")).toBe(true);
+    // A single line with a trailing newline runs immediately
+    // on paste, so it is confirmed too.
+    expect(pasteNeedsConfirmation("rm -rf build\n")).toBe(true);
+  });
+
+  it("lets a plain single line straight through", () => {
+    expect(pasteNeedsConfirmation("cd /tmp")).toBe(false);
+    expect(pasteNeedsConfirmation("")).toBe(false);
+  });
+});
+
+describe("terminal right-click copy/paste", () => {
+  it("copies when there is a selection, secure origin or not", () => {
+    expect(terminalRightClickAction(true, true)).toBe("copy");
+    // Insecure origins copy via the execCommand fallback.
+    expect(terminalRightClickAction(true, false)).toBe("copy");
+  });
+
+  it("pastes without a selection where the clipboard is readable", () => {
+    expect(terminalRightClickAction(false, true)).toBe("paste");
+  });
+
+  it("leaves the native menu without a selection on insecure origins", () => {
+    expect(terminalRightClickAction(false, false)).toBe("native");
   });
 });

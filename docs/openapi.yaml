@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ouchi.local API
-  version: 2.0.0-rc15
+  version: 2.0.0-rc16
   description: |
     ouchi.local（自宅サーバ用アプライアンス配布物）の REST API の正となる定義。
     台帳（ネットワーク／デバイス／インターフェース／サービス／関係）の CRUD、
@@ -64,6 +64,17 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    KeyRecord:
+      type: object
+      required: [id, name, purpose, publicKey, fingerprint, isDefault, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        purpose: { type: string, enum: [monitor, terminal, plugin] }
+        publicKey: { type: string }
+        fingerprint: { type: string }
+        isDefault: { type: boolean }
+        createdAt: { type: string, format: date-time }
     Error:
       type: object
       required: [error]
@@ -451,7 +462,7 @@ components:
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
     Device:
       type: object
-      required: [id, projectId, hostname, petname, properties, category, sshUser, sshPort, sshEnabled, monitorEnabled, adminWebEnabled, adminWebScheme, adminWebPort, meterEnabled, description, announcement, iconKey, sortOrder, managementInterfaceId, jumpDeviceId, adminForwardInterfaceId, adminForwardPort, interfaces, pluginProperties, instructionProperties]
+      required: [id, projectId, hostname, petname, properties, category, sshUser, sshPort, sshEnabled, monitorEnabled, activeEnabled, statusEnabled, adminWebEnabled, adminWebScheme, adminWebPort, meterEnabled, description, announcement, iconKey, sortOrder, managementInterfaceId, jumpDeviceId, adminForwardInterfaceId, adminForwardPort, interfaces, pluginProperties, instructionProperties]
       properties:
         id: { type: integer }
         projectId: { type: integer }
@@ -467,7 +478,9 @@ components:
         sshUser: { type: ["string", "null"] }
         sshPort: { type: ["integer", "null"] }
         sshEnabled: { type: boolean, description: 接続メニューに SSH を出すか（監視には影響しない） }
-        monitorEnabled: { type: boolean, description: このデバイスを監視の対象にするか。false のとき監視ターゲット（/api/monitoring/targets）とステータス判定（/api/status のタイムアウト・集約）から外れる }
+        monitorEnabled: { type: boolean, description: 旧・一括監視スイッチ（互換用）。activeEnabled と statusEnabled の OR で、両方オフのときだけ false }
+        activeEnabled: { type: boolean, description: 死活監視（到達確認）の対象にするか。false のとき targets の reachability と /api/status の到達判定から外れる（ステータス判定には影響しない） }
+        statusEnabled: { type: boolean, description: ステータス監視（情報取得と配下サービスの監視）の対象にするか。false のとき targets の info / services と /api/status のステータス判定から外れる（到達判定には影響しない） }
         adminWebEnabled: { type: boolean, description: 接続メニューに管理画面を出すか }
         adminWebScheme: { type: ["string", "null"], enum: [http, https, null], description: 管理画面のスキーム }
         adminWebPort: { type: ["integer", "null"], description: 管理画面のポート（null はスキームの既定） }
@@ -498,11 +511,13 @@ components:
         pluginProperties: { $ref: "#/components/schemas/Properties", description: 通常の保存では変更できない。含める場合は保存済みと同値でなければならない（異なる内容は 400） }
         instructionProperties: { $ref: "#/components/schemas/Properties", description: レジストリのユーザー層（指示キー）。含める場合は全量置き換えされ、省略した場合は保存済みを保持する }
         category: { type: string, enum: [network, physical, vm, service] }
-        sshUser: { type: ["string", "null"], description: sshEnabled が true のときは必須（空は 400） }
+        sshUser: { type: ["string", "null"], description: "保守用SSHユーザー名。sshEnabled が true でも空可（接続時にターミナル内で聞く）" }
         sshPort: { type: ["integer", "null"] }
         sshEnabled: { type: boolean }
         sftpEnabled: { description: "旧フィールド（2026-12-27 廃止）。受理して無視します" }
-        monitorEnabled: { type: boolean }
+        monitorEnabled: { type: boolean, description: "旧・一括監視スイッチ（互換用）。指定すると activeEnabled と statusEnabled の両方へ反映され、個別指定より優先される。GET 応答をそのまま PUT で返すと個別設定を潰すため、更新時は含めないこと" }
+        activeEnabled: { type: boolean, description: "死活監視の対象にするか（既定 true、更新時省略は保持）" }
+        statusEnabled: { type: boolean, description: "ステータス監視の対象にするか（既定 true、更新時省略は保持）" }
         adminWebEnabled: { type: boolean }
         adminWebScheme: { type: ["string", "null"], enum: [http, https, null] }
         adminWebPort: { type: ["integer", "null"] }
@@ -914,8 +929,11 @@ components:
         timedOut: { type: boolean }
         aggregatedLevel: { type: ["string", "null"], description: デバイス集約（status と active の実効レベルの最悪値。サービスは含まない） }
         active: { $ref: "#/components/schemas/ActiveView", description: デバイスの到達確認（active）のビュー（デバイスエントリのみ） }
-        activeExpected: { type: boolean, description: 到達確認が期待されるか（監視ON かつ IP のある I/F を持つデバイス。デバイスエントリのみ） }
-        statusExpected: { type: boolean, description: ステータス報告が期待されるか（管理I/F を持つデバイス。デバイスエントリのみ） }
+        monitorEnabled: { type: boolean, description: 旧・一括監視スイッチ（互換用。デバイスは activeEnabled と statusEnabled の OR、サービスは所有デバイスの statusEnabled との AND） }
+        activeEnabled: { type: boolean, description: 死活監視が有効か（デバイスエントリのみ） }
+        statusEnabled: { type: boolean, description: ステータス監視が有効か（デバイスエントリのみ） }
+        activeExpected: { type: boolean, description: 到達確認が期待されるか（activeEnabled かつ IP のある I/F を持つデバイス。デバイスエントリのみ） }
+        statusExpected: { type: boolean, description: ステータス報告が期待されるか（statusEnabled かつ管理I/F を持つデバイス。デバイスエントリのみ） }
         spec: { type: ["object", "null"], description: 属性報告 spec（未報告は null。Machine/Hostname 等の識別情報もここに含む） }
         reporter: { type: ["object", "null"], description: "報告プラグイン（ファイルのコールバック解決用）。pluginId と、join で発表されたブラウザ向けポート port（未発表は null で取得不可）。報告がプラグインを名乗らなければ null", properties: { pluginId: { type: integer }, port: { type: ["integer", "null"] } }, required: [pluginId, port] }
       additionalProperties: true
@@ -933,7 +951,7 @@ components:
       additionalProperties: true
     MonitoringTargets:
       type: object
-      description: 監視対象の一覧（version 4。/file テンプレートは廃止——ファイルは status の file 値で参照する）。デバイスの monitorEnabled が false のデバイスは、到達性・サービス・情報取得の全区分に現れない（監視OFFのデバイスは targets に載らないのが仕様）
+      description: 監視対象の一覧（version 4。/file テンプレートは廃止——ファイルは status の file 値で参照する）。死活監視（activeEnabled）とステータス監視（statusEnabled）は独立で、reachability は前者、info と services は後者（配下サービスは所有デバイスの statusEnabled）で判定する。両方オフのデバイスは全区分に現れない
       required: [version, timeoutSeconds, report, reachability, services, info]
       properties:
         version: { type: integer, enum: [4] }
@@ -949,7 +967,7 @@ components:
             serviceStatus: { type: string, enum: ["PUT /api/services/{id}/status"] }
         reachability:
           type: array
-          description: 到達性チェック対象（デバイス単位。monitorEnabled かつ IP のある I/F を持つデバイス。IP は管理I/F のものがあればそれ、無ければ最初の IP 付き I/F）
+          description: 到達性チェック対象（デバイス単位。activeEnabled かつ IP のある I/F を持つデバイス。IP は管理I/F のものがあればそれ、無ければ最初の IP 付き I/F）
           items:
             type: object
             properties:
@@ -961,13 +979,13 @@ components:
             additionalProperties: true
         services:
           type: array
-          description: 監視対象のサービス（deviceId は所属デバイスの ID を直接載せる）
+          description: 監視対象のサービス（サービスの monitorEnabled かつ所有デバイスの statusEnabled。deviceId は所属デバイスの ID を直接載せる）
           items:
             type: object
             additionalProperties: true
         info:
           type: array
-          description: 情報取得対象（管理I/F の IP。デバイスに SSH ポートの指定があれば sshPort も付く。踏み台デバイスを設定したデバイスには解決済み経路 jumpRoute も付く。SSH ユーザーは含まれない＝チェッカーは自前の監視アカウントで接続する）
+          description: 情報取得対象（statusEnabled かつ管理I/F を持つデバイスの管理I/F の IP。デバイスに SSH ポートの指定があれば sshPort も付く。踏み台デバイスを設定したデバイスには解決済み経路 jumpRoute も付く。SSH ユーザーは含まれない＝チェッカーは自前の監視アカウントで接続する）
           items:
             type: object
             properties:
@@ -1241,7 +1259,7 @@ paths:
     get:
       tags: [台帳]
       summary: 台帳 YAML のエクスポート
-      description: 1プロジェクト分の台帳を YAML（ouchi-ledger/27）で返す。project の指定は必須（省略時は 400）。
+      description: 1プロジェクト分の台帳を YAML（ouchi-ledger/28）で返す。project の指定は必須（省略時は 400）。
       operationId: exportLedger
       parameters:
         - name: project
@@ -1261,7 +1279,7 @@ paths:
     post:
       tags: [台帳]
       summary: 台帳 YAML のインポート
-      description: YAML 全体を検証し、問題がなければトランザクションで台帳を置き換える。検証エラー時は DB を変更しない。現行形式は ouchi-ledger/27（デバイスの踏み台参照はキー jumpDevice、サービスの転送元はキー forwardInterface / forwardPort、ネットワーク／デバイスのアイコンはキー iconKey で未設定時は省略、デバイスの管理画面転送元はキー adminForwardInterface / adminForwardPort で未設定時は省略、デバイス／サービスのアナウンスはキー announcement で未設定時は省略、サービスはキー device（所属デバイス、必須）とキー interface（特定インターフェースへの限定時のみ）で運ぶ）。旧形式は段階変換で取り込め、jumpDevice の欠落は直接接続、forwardInterface / forwardPort の欠落は転送元なし、ネットワークの旧キー kind は非 local を対応アイコンへ変換し local／欠落はアイコン未設定、デバイスの iconKey 欠落はアイコン未設定、adminForwardInterface / adminForwardPort の欠落は転送元なし、announcement の欠落はアナウンスなしとして扱う。/27 で device が欠落したサービスは検証エラーになる（interface のみでも導出しない）。device と interface が食い違う場合も検証エラーになる。/26 以前は interface が必須で、所属デバイスはそのインターフェースから導出する。
+      description: YAML 全体を検証し、問題がなければトランザクションで台帳を置き換える。検証エラー時は DB を変更しない。現行形式は ouchi-ledger/28（デバイスの監視スイッチはキー activeEnabled / statusEnabled で false のときだけ出し、旧キー monitorEnabled は出さない。デバイスの踏み台参照はキー jumpDevice、サービスの転送元はキー forwardInterface / forwardPort、ネットワーク／デバイスのアイコンはキー iconKey で未設定時は省略、デバイスの管理画面転送元はキー adminForwardInterface / adminForwardPort で未設定時は省略、デバイス／サービスのアナウンスはキー announcement で未設定時は省略、サービスはキー device（所属デバイス、必須）とキー interface（特定インターフェースへの限定時のみ）で運ぶ）。旧形式は段階変換で取り込め、jumpDevice の欠落は直接接続、forwardInterface / forwardPort の欠落は転送元なし、ネットワークの旧キー kind は非 local を対応アイコンへ変換し local／欠落はアイコン未設定、デバイスの iconKey 欠落はアイコン未設定、adminForwardInterface / adminForwardPort の欠落は転送元なし、announcement の欠落はアナウンスなしとして扱う。/27 で device が欠落したサービスは検証エラーになる（interface のみでも導出しない）。device と interface が食い違う場合も検証エラーになる。/26 以前は interface が必須で、所属デバイスはそのインターフェースから導出する。デバイスの旧キー monitorEnabled（/27 以前）は両スイッチへ反映する。
       operationId: importLedger
       requestBody:
         required: true
@@ -2497,6 +2515,86 @@ paths:
                   requestId: { type: string, example: act-1a2b3c4d5e6f }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/keys:
+    get:
+      tags: [鍵]
+      summary: ouchi 保管鍵の一覧（メタデータと公開鍵のみ）
+      operationId: listKeys
+      responses:
+        "200":
+          description: 鍵一覧
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items: { $ref: "#/components/schemas/KeyRecord" }
+    post:
+      tags: [鍵]
+      summary: 鍵の生成または取り込み（秘密鍵は書き込み専用）
+      operationId: createKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, purpose]
+              additionalProperties: false
+              properties:
+                name: { type: string }
+                purpose: { type: string, enum: [monitor, terminal, plugin] }
+                privateKey: { type: string, description: 省略時は ed25519 を生成。パスフレーズ付きは不可 }
+      responses:
+        "201":
+          description: 作成した（同じ公開鍵は既存を返す）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeyRecord" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/keys/{id}:
+    patch:
+      tags: [鍵]
+      summary: 鍵の名前・用途・既定の変更
+      operationId: updateKey
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string }
+                purpose: { type: string, enum: [monitor, terminal, plugin] }
+                isDefault: { type: boolean }
+      responses:
+        "200":
+          description: 更新した
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeyRecord" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [鍵]
+      summary: 鍵の削除（デバイス側 authorized_keys は消えない）
+      operationId: deleteKey
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: 削除した }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/terminal/sessions:
     post:
       tags: [ターミナル]
@@ -2506,8 +2604,9 @@ paths:
         OpenSSH クライアント専用の使い捨てコンテナを起動し、ssh で対象へ接続する。
         username 省略時はコンテナ内のシェルがキーボード入力を求める。
         defaultUsername はそのプロンプトの初期値で、空入力で採用される。jump は ssh -J の踏み台列。
-        privateKey はブラウザ側鍵保管庫の既定鍵で、コンテナの ~/.ssh へ注入され保存されない。
-        省略時は使い捨て鍵ペアをコンテナ内で生成する。
+        鍵は ouchi 保管（/api/keys）。keyId 省略時は既定の対話用鍵を注入する。
+        global: true はデバイス非紐付けのシェルで、全保管鍵を ~/.ssh に置く（host 不要）。
+        旧 privateKey フィールドは廃止（互換性破壊）。
         OUCHI_TERMINAL_DOCKER_SOCKET 未設定時は 503。台帳 DB・YAML には何も書かない。
       requestBody:
         required: true
@@ -2515,10 +2614,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [host]
               additionalProperties: false
               properties:
-                host: { type: string, example: 192.168.0.5 }
+                host: { type: string, example: 192.168.0.5, description: global 時は不要 }
+                global: { type: boolean, description: デバイス非紐付けのグローバルターミナル }
+                keyId: { type: string, description: ouchi 保管鍵の ID（省略時は既定の対話用鍵） }
                 username: { type: string, example: pi }
                 defaultUsername: { type: string, example: pi, description: username 省略時のプロンプト初期値 }
                 port: { type: integer, minimum: 1, maximum: 65535, example: 22 }
@@ -2533,7 +2633,6 @@ paths:
                       host: { type: string }
                       username: { type: string }
                       port: { type: integer, minimum: 1, maximum: 65535 }
-                privateKey: { type: string, description: OpenSSH/PEM 形式の秘密鍵（保存されない） }
                 cols: { type: integer, minimum: 2, maximum: 500, description: tty の初期桁数 }
                 rows: { type: integer, minimum: 2, maximum: 200, description: tty の初期行数 }
       responses:

@@ -1,9 +1,9 @@
-/* 3-pane management screen: tabs on top, fixed 3 panes
-   below (left list 300px / middle 220px / right property
-   editor). Only the devices tab uses the middle pane
-   (interfaces over services); other tabs leave it blank.
-   The middle rows carry names only (no grey sublabels), so
-   the pane stays narrow and the editor gets the width. */
+/* Two-column management screen: tabs on top, a fixed
+   340px left list column and the right property editor
+   below. The devices tab stacks devices, interfaces, and
+   services in three tiers in the left column, and the
+   relations tab stacks relation names over relations in
+   two; other entity tabs use the whole left column. */
 
 .ouchi-m3 {
   display: flex;
@@ -58,28 +58,18 @@
   box-shadow: 0 1px 0 #fff;
 }
 
-/* Left: entity list */
+/* Left: entity list. On the devices tab this column is
+   split into device / interface / service tiers. */
 .ouchi-m3 .ouchi-m3-left {
   display: flex;
   flex-direction: column;
-  width: 300px;
+  width: 340px;
   flex: none;
   border-right: 1px solid #d8dce2;
   background: #fff;
 }
 
-/* Middle: interfaces over services (devices tab only) */
-.ouchi-m3 .ouchi-m3-middle {
-  display: flex;
-  flex-direction: column;
-  width: 220px;
-  flex: none;
-  border-right: 1px solid #d8dce2;
-  background: #fff;
-}
-
-.ouchi-m3 .ouchi-m3-left.is-blank,
-.ouchi-m3 .ouchi-m3-middle.is-blank {
+.ouchi-m3 .ouchi-m3-left.is-blank {
   background: #fbfcfd;
 }
 
@@ -88,6 +78,14 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+
+.ouchi-m3 .ouchi-m3-tier.is-devices {
+  flex: 1.35;
+}
+
+.ouchi-m3 .ouchi-m3-tier.is-relation-names {
+  flex: 1.2;
 }
 
 .ouchi-m3 .ouchi-m3-tier + .ouchi-m3-tier {
@@ -129,8 +127,8 @@
   background: #eceafd;
 }
 
-/* The device owning the middle pane, while one of its
-   interfaces or services is picked. */
+/* The device (or relation name) owning the lower tier,
+   while one of its children is picked. */
 .ouchi-m3 .ouchi-m3-item.is-context {
   background: #f3f1fd;
 }
@@ -281,7 +279,7 @@
 
 .ouchi-m3 .ouchi-m3-row {
   display: grid;
-  grid-template-columns: 190px 1fr;
+  grid-template-columns: 164px 1fr;
   border-bottom: 1px solid #eef1f5;
   font-size: 14.5px;
 }
@@ -291,7 +289,7 @@
 }
 
 .ouchi-m3 .ouchi-m3-row-name {
-  padding: 6px 12px;
+  padding: 6px 10px;
   color: #5b6472;
   font-weight: 600;
   border-right: 1px solid #e4e8ee;
@@ -540,7 +538,7 @@
   display: none;
 }
 
-/* Plugin / utility tabs: their own UI instead of the 3 panes. */
+/* Plugin / key / utility tabs: their own full-width UI. */
 .ouchi-m3 .ouchi-m3-own {
   flex: 1;
   min-width: 0;

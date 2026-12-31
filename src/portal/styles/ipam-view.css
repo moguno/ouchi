@@ -462,9 +462,9 @@
   height: 13px;
 }
 
-/* Context menu of a responding unregistered cell: address
-   and MAC/vendor on top, then SSH / register (register jumps
-   to 探索 only). */
+/* Context menu of a responding unregistered cell: SSH /
+   register only (register jumps to 探索 only). The address
+   and MAC/vendor live in the cell's hover popup instead. */
 .ouchi-ipam-cell-menu {
   position: absolute;
   top: calc(100% + 6px);
@@ -472,8 +472,8 @@
   z-index: 20;
   display: flex;
   flex-direction: column;
-  min-width: 240px;
-  padding: 12px 14px;
+  min-width: 200px;
+  padding: 6px;
   background: #fff;
   border: 1px solid #e0e2ec;
   border-radius: 10px;
@@ -497,20 +497,19 @@
   bottom: calc(100% + 6px);
 }
 
-.ouchi-ipam-cell-menu-title {
+.ouchi-ipam-cell-menu-heading {
+  border-top: 1px solid #eef1f4;
+  margin-top: 4px;
+  padding: 7px 8px 3px;
+  font-size: 11px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: #7a8794;
 }
 
-.ouchi-ipam-cell-menu-sub {
-  color: #777d90;
-  font-size: 12.5px;
-  margin-bottom: 6px;
-}
-
-.ouchi-ipam-cell-menu button {
+.ouchi-ipam-cell-menu button,
+.ouchi-ipam-cell-menu a {
   padding: 7px 8px;
-  margin: 0 -8px;
   font: inherit;
   color: #222;
   text-align: left;
@@ -518,9 +517,29 @@
   border: none;
   border-radius: 6px;
   cursor: pointer;
+  text-decoration: none;
 }
 
-.ouchi-ipam-cell-menu button:hover:not(:disabled) {
+/* Jump item （台帳に登録 -> 探索 view, 2026-12-27; デバイスを編集
+   -> management screen, 2026-12-29): same mark as the connect
+   menu's jump items. The SSH item below it, under the 保守
+   heading, opens the terminal dialog here, so it carries no
+   mark. */
+.ouchi-ipam-cell-menu button.ouchi-ipam-cell-menu-jump,
+.ouchi-ipam-cell-menu a.ouchi-ipam-cell-menu-jump {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.ouchi-ipam-cell-menu-jump svg {
+  flex: none;
+  color: #6259d8;
+}
+
+.ouchi-ipam-cell-menu button:hover:not(:disabled),
+.ouchi-ipam-cell-menu a:hover {
   background: #f0effa;
 }
 
@@ -546,4 +565,23 @@
   background: #f2f2f5;
   border-color: #ddd;
   cursor: default;
+}
+
+/* Open probed ports in the responding cell hover
+   (2026-12-31): rounded outlined tags under IP/MAC/vendor. */
+.ouchi-ipam-popup-port-tags {
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.ouchi-ipam-popup-port-tag {
+  background: #eef;
+  border: 1px solid #c9c4f2;
+  border-radius: 999px;
+  color: #4b3fd6;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  padding: 1px 10px;
 }

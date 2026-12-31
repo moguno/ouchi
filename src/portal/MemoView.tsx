@@ -6,6 +6,7 @@ import {
   type PortalProperties,
 } from "./types";
 import { sortNetworksForDisplay } from "./networkOrder";
+import { MemoIcon } from "./icons";
 
 export type MemoTargetKind =
   | "project"
@@ -413,6 +414,7 @@ export function MemoView({
       role="region"
     >
       <header className="ouchi-memo-view-header">
+        <MemoIcon className="ouchi-view-header-icon" size={24} />
         <h1>メモ</h1>
       </header>
 

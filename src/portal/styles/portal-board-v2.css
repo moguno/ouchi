@@ -448,7 +448,11 @@
   display: grid;
   place-items: center;
   width: auto;
-  max-width: 250px;
+  /* Right-anchored (right: 16px), so cap the width against the
+     card: a 250px pill on a narrow first-column card would
+     otherwise spill past the card's left edge (2026-12-28).
+     The label ellipsizes instead. */
+  max-width: min(250px, calc(100% - 24px));
   padding: 0 9px;
   font-size: 11px;
   font-weight: 700;
@@ -457,6 +461,9 @@
 }
 
 .ouchi-status-bubble-label {
+  /* Cap at the pill's content box so a long label ellipsizes
+     inside the pill instead of spilling past both ends. */
+  max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -476,6 +483,18 @@
 }
 
 .ouchi-status-bubble--small.ouchi-status-bubble--text {
+  /* The small rule below fixes the icon-only pill at 28px and
+     sits later in the file, so the text pill must restate its
+     width here (higher specificity) or the label and the
+     position badge spill out of a 28px circle (2026-12-28).
+     max-content, not auto: the pill is shifted left clear of
+     the hamburger, and an auto width would shrink to the tile
+     space left of that shift and spill the label again. */
+  width: max-content;
+  /* A 110px pill right-anchored at 26px on a 96px
+     first-column tile would spill past the card's left edge;
+     StatusBubble measures that and shifts the pill right
+     (2026-12-28), so the width itself is not capped further. */
   max-width: 110px;
   padding: 0 6px;
   font-size: 10px;
@@ -483,9 +502,21 @@
 
 .ouchi-status-bubble--small {
   top: -11px;
-  right: 6px;
+  /* Clear of the tile hamburger (17px at right: 3px): the pill
+     hangs 9px into the tile, so at right: 6px its lower-right
+     corner sat under the hamburger (2026-12-28). The launcher
+     tile's hamburger is 24px and overrides this further. */
+  right: 26px;
   width: 28px;
   height: 20px;
+}
+
+/* Shifted right at the left edge (2026-12-28): the pill now
+   sits over the tile's hamburger horizontally, so lift it
+   until its bottom clears the tile top (and the hamburger
+   below it). The tail still points at the tile. */
+.ouchi-status-bubble--small.ouchi-status-bubble--clamped-left {
+  top: -20px;
 }
 
 .ouchi-status-bubble--small::after {

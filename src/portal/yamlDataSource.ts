@@ -13,6 +13,7 @@ import {
   type PortalServiceProtocol,
   type PortalServiceScheme,
   type ValidationIssue,
+  resolveDeviceMonitorSwitches,
 } from "./types";
 import {
   normalizeServiceIconReference,
@@ -56,6 +57,7 @@ import {
   upgradeV24Document,
   upgradeV25Document,
   upgradeV26Document,
+  upgradeV27Document,
   upgradeV2Document,
   upgradeV3Document,
   upgradeV4Document,
@@ -98,7 +100,8 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
     );
   }
 
-  const root = upgradeV26Document(
+  const root = upgradeV27Document(
+    upgradeV26Document(
     upgradeV25Document(
     upgradeV24Document(
     upgradeV23Document(
@@ -129,6 +132,7 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
           ),
         ),
       ),
+    ),
     ),
     ),
     ),
@@ -291,7 +295,28 @@ export function ledgerYamlToPortalData(input: string): PortalDataV2 {
       };
     }
     portalDevice.sshEnabled = device.sshEnabled !== false;
-    portalDevice.monitorEnabled = device.monitorEnabled !== false;
+    // Monitoring switches (ledger/28): a specified legacy
+    // monitorEnabled sets both; absent keys default to on.
+    // monitorEnabled is carried as the OR for display code
+    // that only cares whether anything is monitored.
+    const monitor = resolveDeviceMonitorSwitches({
+      monitorEnabled:
+        typeof device.monitorEnabled === "boolean"
+          ? device.monitorEnabled
+          : undefined,
+      activeEnabled:
+        typeof device.activeEnabled === "boolean"
+          ? device.activeEnabled
+          : undefined,
+      statusEnabled:
+        typeof device.statusEnabled === "boolean"
+          ? device.statusEnabled
+          : undefined,
+    });
+    portalDevice.activeEnabled = monitor.activeEnabled;
+    portalDevice.statusEnabled = monitor.statusEnabled;
+    portalDevice.monitorEnabled =
+      monitor.activeEnabled || monitor.statusEnabled;
     portalDevice.adminWebEnabled = device.adminWebEnabled === true;
     portalDevice.adminWebScheme =
       device.adminWebScheme === "http" || device.adminWebScheme === "https"

@@ -284,23 +284,17 @@ export function validateDevicePayload(input: unknown): ValidationIssue[] {
   if (input.sshEnabled !== undefined && typeof input.sshEnabled !== "boolean") {
     issues.push({ path: "sshEnabled", message: "SSHの有効設定が不正です" });
   }
-  // SSH on means the maintenance menu offers the built-in
-  // terminal, which connects as the ledger user — so the user
-  // is required. Only an explicit true triggers this: payloads
-  // that omit sshEnabled (ledger YAML, where absent means on)
-  // keep importing unchanged.
-  if (
-    input.sshEnabled === true &&
-    (typeof input.sshUser !== "string" || input.sshUser.trim() === "")
-  ) {
-    issues.push({
-      path: "sshUser",
-      message: "SSH接続がオンのときはSSHユーザー名が必須です",
-    });
-  }
+  // sshUser may stay empty even when SSH is on: the built-in
+  // terminal asks for the username at connect time.
   // Legacy sftpEnabled (removed 2026-12-27) is accepted and ignored.
   if (input.monitorEnabled !== undefined && typeof input.monitorEnabled !== "boolean") {
     issues.push({ path: "monitorEnabled", message: "監視の有効設定が不正です" });
+  }
+  if (input.activeEnabled !== undefined && typeof input.activeEnabled !== "boolean") {
+    issues.push({ path: "activeEnabled", message: "死活監視の有効設定が不正です" });
+  }
+  if (input.statusEnabled !== undefined && typeof input.statusEnabled !== "boolean") {
+    issues.push({ path: "statusEnabled", message: "ステータス監視の有効設定が不正です" });
   }
   if (
     input.adminWebEnabled !== undefined &&

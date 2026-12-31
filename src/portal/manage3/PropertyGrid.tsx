@@ -60,7 +60,13 @@ function swatchHex(value: string): string {
 export interface PropertyRow {
   key: string;
   label: string;
+  /** Accessible name when the visible label repeats across
+   * categories (e.g. 有効 in SSH接続 and 管理画面). */
+  ariaLabel?: string;
   category: string;
+  /** The category starts collapsed (until the user opens it).
+   * Any row in the category may carry the flag. */
+  categoryInitiallyCollapsed?: boolean;
   description: string;
   editor: PropertyEditorKind;
   /** Current value in string form (boolean: "true"/"false",
@@ -104,7 +110,15 @@ export function PropertyGrid({
   disabled = false,
 }: PropertyGridProps) {
   const [selectedKey, setSelectedKey] = useState<string>();
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Only the user's own toggles are stored; a category the
+  // user has not touched follows its rows'
+  // categoryInitiallyCollapsed flag, so categories that
+  // appear later (plugin rows arriving async) still start
+  // in their initial state. The caller remounts the grid
+  // (key) when the selection changes, clearing the toggles.
+  const [collapsedOverrides, setCollapsedOverrides] = useState<
+    Record<string, boolean>
+  >({});
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -131,25 +145,29 @@ export function PropertyGrid({
     <div className="ouchi-m3-grid" ref={rootRef}>
       <div className="ouchi-m3-grid-title">{title}</div>
       <div className="ouchi-m3-grid-body">
-        {categories.map((group) => (
+        {categories.map((group) => {
+          const collapsed =
+            collapsedOverrides[group.name] ??
+            group.rows.some((row) => row.categoryInitiallyCollapsed);
+          return (
           <div className="ouchi-m3-category" key={group.name}>
             <button
-              aria-expanded={!collapsed[group.name]}
+              aria-expanded={!collapsed}
               className="ouchi-m3-category-head"
               onClick={() =>
-                setCollapsed((prev) => ({
+                setCollapsedOverrides((prev) => ({
                   ...prev,
-                  [group.name]: !prev[group.name],
+                  [group.name]: !collapsed,
                 }))
               }
               type="button"
             >
               <span aria-hidden="true">
-                {collapsed[group.name] ? "▶" : "▼"}
+                {collapsed ? "▶" : "▼"}
               </span>
               {group.name}
             </button>
-            {!collapsed[group.name] &&
+            {!collapsed &&
               group.rows.map((row) => (
                 <div
                   className={`ouchi-m3-row${
@@ -170,7 +188,8 @@ export function PropertyGrid({
                 </div>
               ))}
           </div>
-        ))}
+          );
+        })}
         {rows.length === 0 && (
           <p className="ouchi-m3-grid-empty">項目を選択してください</p>
         )}
@@ -206,7 +225,7 @@ function RowEditor({
     case "boolean":
       return (
         <select
-          aria-label={row.label}
+          aria-label={row.ariaLabel ?? row.label}
           disabled={readOnly}
           onChange={(event) => void row.commit?.(event.target.value)}
           value={row.value}
@@ -227,7 +246,7 @@ function RowEditor({
             <img alt="" aria-hidden="true" height={20} src={iconSrc} width={20} />
           )}
           <select
-            aria-label={row.label}
+            aria-label={row.ariaLabel ?? row.label}
             disabled={readOnly}
             onChange={(event) => void row.commit?.(event.target.value)}
             value={row.value}
@@ -290,7 +309,7 @@ function TextEditor({
 
   return (
     <input
-      aria-label={row.label}
+      aria-label={row.ariaLabel ?? row.label}
       disabled={disabled}
       inputMode={numeric ? "numeric" : undefined}
       onBlur={() => void commit()}
@@ -307,7 +326,9 @@ function TextEditor({
 }
 
 /** Multi-line text (announcements): Enter adds a line, the
- * commit happens on blur like the single-line editor. */
+ * commit happens on blur like the single-line editor. The
+ * box is one line tall when empty and grows with the input
+ * up to five lines. */
 function MultilineEditor({
   row,
   disabled,
@@ -329,7 +350,7 @@ function MultilineEditor({
 
   return (
     <textarea
-      aria-label={row.label}
+      aria-label={row.ariaLabel ?? row.label}
       disabled={disabled}
       onBlur={() => void commit()}
       onChange={(event) => setDraft(event.target.value)}
@@ -337,7 +358,7 @@ function MultilineEditor({
         if (event.key === "Escape") setDraft(row.value);
       }}
       placeholder={row.placeholder}
-      rows={5}
+      rows={Math.min(5, Math.max(1, draft.split("\n").length))}
       value={draft}
     />
   );
@@ -366,7 +387,7 @@ function ColorEditor({
   return (
     <span className="ouchi-m3-color">
       <input
-        aria-label={`${row.label}（色）`}
+        aria-label={`${row.ariaLabel ?? row.label}（色）`}
         disabled={disabled}
         onChange={(event) => {
           setDraft(event.target.value);
@@ -376,7 +397,7 @@ function ColorEditor({
         value={swatch}
       />
       <input
-        aria-label={row.label}
+        aria-label={row.ariaLabel ?? row.label}
         disabled={disabled}
         onBlur={() => void commit(draft)}
         onChange={(event) => setDraft(event.target.value)}

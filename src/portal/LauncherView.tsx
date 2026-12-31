@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import "./styles/launcher-view.css";
-import { ServiceIcon } from "./icons";
+import { LauncherIcon, ServiceIcon } from "./icons";
 import { deviceName, serviceName } from "./portalPresentation";
 import { buildRdpFile, downloadRdpFile } from "./urls";
 import { SshConnectMenuButton } from "./SshConnectMenu";
@@ -116,6 +116,7 @@ export function LauncherView({
   return (
     <div className="ouchi-launcher-view">
       <header className="ouchi-launcher-header">
+        <LauncherIcon className="ouchi-view-header-icon" size={24} />
         <h1>ランチャー</h1>
       </header>
 

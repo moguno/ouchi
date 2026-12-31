@@ -7,6 +7,7 @@ import {
 import {
   DeviceConnectButton,
   MapMenuButton,
+  NetworkMenuButton,
 } from "../src/portal/SshConnectMenu";
 
 // Hamburger menu grouping (2026-12-19): デバイスを編集／サービスを編集 at the top with no
@@ -30,6 +31,27 @@ describe("hamburger menu headings", () => {
       node.textContent?.trim(),
     );
     expect(labels).toEqual(["デバイスを編集", "保守", "SSHで接続", "管理画面を開く"]);
+    // Jump items (another screen) carry the mark; SSH (terminal
+    // dialog here) does not (2026-12-27).
+    expect(
+      screen.getByRole("menuitem", { name: "デバイスを編集" }).querySelector("svg"),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("menuitem", { name: "管理画面を開く" }).querySelector("svg"),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("menuitem", { name: "SSHで接続" }).querySelector("svg"),
+    ).toBeNull();
+  });
+
+  it("network menu: ネットワークを編集 carries the jump icon", () => {
+    render(<NetworkMenuButton networkName="おうちLAN" onEdit={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "おうちLANのメニュー" }));
+    expect(
+      screen
+        .getByRole("menuitem", { name: "ネットワークを編集" })
+        .querySelector("svg"),
+    ).toBeTruthy();
   });
 
   it("map device menu: ステータスを見る under デバイスを編集, with the jump icon", () => {
@@ -137,6 +159,9 @@ describe("hamburger menu headings", () => {
       node.textContent?.trim(),
     );
     expect(labels[0]).toBe("サービスを編集");
+    expect(
+      screen.getByRole("menuitem", { name: "サービスを編集" }).querySelector("svg"),
+    ).toBeTruthy();
     expect(labels[1]).toBe("プラグイン");
     expect(labels[2]).toContain("pochi.local");
     expect(labels[2]).toContain("アクション名");
@@ -156,6 +181,8 @@ describe("hamburger menu headings", () => {
     fireEvent.click(trigger);
     const item = screen.getByRole("menuitem", { name: "関係を追加" });
     expect(item.getAttribute("aria-pressed")).toBeNull();
+    // Opens a window on the same screen: no jump mark.
+    expect(item.querySelector("svg")).toBeNull();
     fireEvent.click(item);
     expect(onAddRelation).toHaveBeenCalledTimes(1);
     // Picking the plain item closes the menu.

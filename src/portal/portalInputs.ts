@@ -41,7 +41,11 @@ export function toDeviceInput(device: PortalDevice): PortalDeviceInput {
         ? device.sshPort
         : (device.ssh?.port ?? null),
     sshEnabled: device.sshEnabled ?? true,
-    monitorEnabled: device.monitorEnabled ?? true,
+    // The split switches only: sending the legacy combined
+    // monitorEnabled would set both on the server. Devices
+    // carrying only the combined value (demo data) seed both.
+    activeEnabled: device.activeEnabled ?? device.monitorEnabled ?? true,
+    statusEnabled: device.statusEnabled ?? device.monitorEnabled ?? true,
     adminWebEnabled: device.adminWebEnabled ?? false,
     adminWebScheme: device.adminWebScheme ?? null,
     adminWebPort: device.adminWebPort ?? null,

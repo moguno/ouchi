@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./styles/project-sidebar.css";
-import { ExploreIcon, GridIcon, IpamIcon, LauncherIcon, MapIcon, MemoIcon, ReportIcon, SettingsIcon, StatusIcon } from "./icons";
+import { ExploreIcon, GridIcon, IpamIcon, LauncherIcon, MapIcon, MemoIcon, ReportIcon, SettingsIcon, StatusIcon, TerminalIcon } from "./icons";
 import {
   ProjectActionMenu,
   useHasPluginActions,
@@ -42,8 +42,8 @@ interface ProjectSidebarProps {
   navEnabled: boolean;
   /** Unread report count for the active project (badge). */
   reportUnreadCount?: number;
-  /** Unregistered discovery fragment count (badge). */
-  exploreUnregisteredCount?: number;
+  /** Open the global (device-less) terminal. */
+  onOpenTerminal?: () => void;
 }
 
 export function projectInitial(name: string): string {
@@ -69,7 +69,7 @@ export function ProjectSidebar({
   onNavigate,
   navEnabled,
   reportUnreadCount = 0,
-  exploreUnregisteredCount = 0,
+  onOpenTerminal,
 }: ProjectSidebarProps) {
   const navItems = navEnabled
     ? NAV_ITEMS
@@ -149,13 +149,13 @@ export function ProjectSidebar({
                   {reportUnreadCount}
                 </span>
               )}
-              {view === "explore" && exploreUnregisteredCount > 0 && (
-                <span className="ouchi-nav-badge" aria-hidden="true">
-                  {exploreUnregisteredCount}
-                </span>
-              )}
             </button>
           ))}
+          {navEnabled && onOpenTerminal && (
+            <button aria-label="ターミナル" onClick={onOpenTerminal} title="ターミナル" type="button">
+              <TerminalIcon size={18} />
+            </button>
+          )}
         </nav>
       ) : (
         <nav aria-label="ビュー切替" className="ouchi-side-nav">
@@ -174,13 +174,14 @@ export function ProjectSidebar({
                   {reportUnreadCount}
                 </span>
               )}
-              {view === "explore" && exploreUnregisteredCount > 0 && (
-                <span className="ouchi-nav-badge">
-                  {exploreUnregisteredCount}
-                </span>
-              )}
             </button>
           ))}
+          {navEnabled && onOpenTerminal && (
+            <button onClick={onOpenTerminal} type="button">
+              <TerminalIcon size={18} />
+              <span>ターミナル</span>
+            </button>
+          )}
         </nav>
       )}
 

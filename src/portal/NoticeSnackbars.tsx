@@ -1,6 +1,6 @@
-import "./styles/snackbars.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchNotices, type NoticeViewData } from "./apiClient";
+import { SnackbarStack, type SnackbarItem } from "./Snackbars";
 
 // Plugin notice snackbars (2026-12-08): plugins report facts
 // (e.g. a commit result) as notify events riding tick responses;
@@ -111,6 +111,40 @@ export function useNotices(enabled: boolean): {
   return { notices, dismiss };
 }
 
+/** Plugin notices as common snackbar items, so the portal can
+ * stack them together with local notices in one place. */
+export function pluginSnackbarItems(
+  notices: NoticeViewData[],
+  onOpenReport?: (notice: NoticeViewData) => void,
+): SnackbarItem[] {
+  return notices.map((notice) => {
+    // Level is the display judgement; the kind "-failed"
+    // suffix only rescues notices from older servers.
+    const level =
+      notice.level ??
+      (notice.kind?.endsWith("-failed") ? "error" : "info");
+    const isReport = notice.reportId !== undefined;
+    return {
+      id: `plugin-${notice.id}`,
+      level,
+      who: notice.pluginName ?? "プラグイン",
+      message: isReport
+        ? level === "warning"
+          ? "警告レポートが届きました"
+          : level === "error"
+            ? "異常レポートが届きました"
+            : "レポートが届きました"
+        : notice.message,
+      meta: !isReport && notice.requestId ? notice.requestId : undefined,
+      action:
+        isReport && onOpenReport
+          ? { label: "開く", onClick: () => onOpenReport(notice) }
+          : undefined,
+      durationMs: VISIBLE_MS,
+    };
+  });
+}
+
 export function NoticeSnackbars({
   notices,
   onDismiss,
@@ -120,69 +154,10 @@ export function NoticeSnackbars({
   onDismiss: (id: number) => void;
   onOpenReport?: (notice: NoticeViewData) => void;
 }) {
-  if (notices.length === 0) {
-    return null;
-  }
   return (
-    <div className="ouchi-snackbars" aria-live="polite">
-      {notices.map((notice) => {
-        // Level is the display judgement; the kind "-failed"
-        // suffix only rescues notices from older servers.
-        const level =
-          notice.level ??
-          (notice.kind?.endsWith("-failed") ? "error" : "info");
-        const isReport = notice.reportId !== undefined;
-        const message = isReport
-          ? level === "warning"
-            ? "警告レポートが届きました"
-            : level === "error"
-              ? "異常レポートが届きました"
-              : "レポートが届きました"
-          : notice.message;
-        return (
-          <div
-            className={`ouchi-snackbar is-${level}`}
-            key={notice.id}
-            role="status"
-          >
-            <span className="ouchi-snackbar-icon" aria-hidden="true">
-              {level === "info" ? "✓" : "!"}
-            </span>
-            <span className="ouchi-snackbar-body">
-              <span className="ouchi-snackbar-who">
-                {notice.pluginName ?? "プラグイン"}
-              </span>
-              <span className="ouchi-snackbar-message">{message}</span>
-            </span>
-            {!isReport && notice.requestId && (
-              <span className="ouchi-snackbar-request">
-                {notice.requestId}
-              </span>
-            )}
-            {isReport && onOpenReport && (
-              <button
-                className="ouchi-snackbar-open"
-                onClick={() => {
-                  onOpenReport(notice);
-                  onDismiss(notice.id);
-                }}
-                type="button"
-              >
-                開く
-              </button>
-            )}
-            <button
-              aria-label="お知らせを閉じる"
-              className="ouchi-snackbar-close"
-              onClick={() => onDismiss(notice.id)}
-              type="button"
-            >
-              ×
-            </button>
-            <span className="ouchi-snackbar-ttl" aria-hidden="true" />
-          </div>
-        );
-      })}
-    </div>
+    <SnackbarStack
+      items={pluginSnackbarItems(notices, onOpenReport)}
+      onDismiss={(id) => onDismiss(Number(id.replace("plugin-", "")))}
+    />
   );
 }

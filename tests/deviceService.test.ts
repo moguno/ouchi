@@ -309,7 +309,7 @@ describe("device-subordinate service （サービスのデバイス従属化）"
     ).toBe(200);
   });
 
-  it("round-trips through ledger/27 and validates the pair on import", async () => {
+  it("round-trips through ledger/28 and validates the pair on import", async () => {
     await post("/api/services", { ...base, deviceId: 1 });
     const exported = await (
       await app.request("/api/export?project=1")

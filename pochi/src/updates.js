@@ -282,7 +282,7 @@ export function packageUpdatesItems(info, nowMs = Date.now()) {
     if (nowMs - info.cacheEpoch * 1000 >= PACKAGE_CACHE_STALE_MS) {
       cacheAge.alarm = {
         level: "warning",
-        message: "Package cache not updated for 7+ days",
+        message: `パッケージ情報が${days}日前です`,
       };
     }
     items["Cache age"] = cacheAge;

@@ -110,7 +110,7 @@ describe("device iconKey （デバイス任意アイコン）", () => {
     expect(clearedByEmpty.iconKey).toBeNull();
   });
 
-  it("round-trips through ledger/27, omits when null, imports /26 as null, stays out of targets", async () => {
+  it("round-trips through ledger/28, omits when null, imports /26 as null, stays out of targets", async () => {
     const created = await json<any>(
       await post("/api/devices", {
         hostname: "icon-ledger",
@@ -130,7 +130,7 @@ describe("device iconKey （デバイス任意アイコン）", () => {
       await app.request("/api/export?project=1")
     ).text();
     const document = parseYaml(exported) as any;
-    expect(document.format).toBe("ouchi-ledger/27");
+    expect(document.format).toBe("ouchi-ledger/28");
     expect(
       document.devices.find((d: any) => d.hostname === "icon-ledger")
         .iconKey,

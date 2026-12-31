@@ -13,6 +13,7 @@ import {
   type IpamLevel,
 } from "./ipam";
 import { sortNetworksForDisplay } from "./networkOrder";
+import { IpamIcon, OpenInNewIcon } from "./icons";
 import { PluginActionMenuButton } from "./PluginActionMenu";
 import {
   IpamRegisterDialog,
@@ -21,7 +22,17 @@ import {
 import type { PortalDataV2 } from "./types";
 import type { DiscoveryView } from "./apiClient";
 import { parseIpv4 } from "./validationFormats";
-import { IpamTerminalDialog } from "./terminal/IpamTerminalDialog";
+import { buildDeviceConnectUrls } from "./urls";
+import {
+  lastTerminalUsername,
+  terminalTargetFrom,
+} from "./terminal/TerminalScreen";
+import { openTerminalWindow } from "./terminal/TerminalWindow";
+import {
+  OPEN_PORT_LABELS,
+  PROBED_PORT_KINDS,
+  openPortKinds,
+} from "./openPorts";
 
 interface IpamViewProps {
   data: PortalDataV2;
@@ -44,7 +55,7 @@ interface IpamViewProps {
   discovery?: DiscoveryView | null;
   /** Jump to the 探索 view. Registering a responding
    * unregistered address goes through 探索 only. */
-  onOpenExplore?: () => void;
+  onOpenExplore?: (ip: string) => void;
 }
 
 type IpamFlow = { type: "choose"; ipText: string; networkId: string };
@@ -112,16 +123,19 @@ export function IpamView({
   );
   const [hoverStart, setHoverStart] = useState<number | undefined>(undefined);
   const [flow, setFlow] = useState<IpamFlow | null>(null);
-  const [sshIp, setSshIp] = useState<string | null>(null);
   const [sshIpText, setSshIpText] = useState("");
   const [registerError, setRegisterError] = useState<string>();
   const [registering, setRegistering] = useState(false);
-  // Context menu of a responding unregistered cell.
+  // Context menu of a cell: a responding unregistered cell
+  // （台帳に登録 / SSHで接続）, or a registered cell
+  // （デバイスを編集 / SSHで接続, 2026-12-29 — the registered
+  // cell used to jump straight to the management screen and
+  // had no SSH entry, unlike the other views).
   const [cellMenu, setCellMenu] = useState<{
+    kind: "used" | "responding";
     ipText: string;
     value: number;
     index: number;
-    mac?: string;
   } | null>(null);
   useEffect(() => {
     if (!cellMenu) {
@@ -217,6 +231,7 @@ export function IpamView({
     number,
     { ip: string; value: number; mac?: string }
   >();
+  const observedMacByIp = new Map<number, string>();
   let respondingCount = 0;
   if (summary) {
     const counted = new Set<number>();
@@ -236,6 +251,9 @@ export function IpamView({
         counted.add(parsed.value);
         respondingCount += 1;
       }
+      if (fragment.mac && !observedMacByIp.has(parsed.value)) {
+        observedMacByIp.set(parsed.value, fragment.mac);
+      }
       if (registeredIpValues.has(parsed.value)) {
         continue;
       }
@@ -254,6 +272,30 @@ export function IpamView({
   const unassignedActive = [...respondingByIp.values()].sort(
     (a, b) => a.value - b.value,
   );
+  // Open probed ports (22/80/443, 2026-12-31) per address:
+  // pochi's fresh service fragments only, same freshness rule
+  // as the responding marks. Cell design is unchanged; the
+  // ports show as tags in the hover and as connect entries in
+  // the responding cell menu.
+  const openPortsByIp = new Map<number, Set<number>>();
+  for (const fragment of discovery?.services ?? []) {
+    if (!freshPochiPluginIds.has(fragment.pluginId)) {
+      continue;
+    }
+    if (
+      fragment.protocol !== "tcp" ||
+      !(fragment.port in PROBED_PORT_KINDS)
+    ) {
+      continue;
+    }
+    const parsed = parseIpv4(fragment.ip);
+    if (!parsed || registeredIpValues.has(parsed.value)) {
+      continue;
+    }
+    const ports = openPortsByIp.get(parsed.value) ?? new Set<number>();
+    ports.add(fragment.port);
+    openPortsByIp.set(parsed.value, ports);
+  }
   const pochiUpdatedAt =
     pochiSources.length > 0
       ? pochiSources
@@ -267,8 +309,12 @@ export function IpamView({
   // Vendor names come from the bundled IEEE OUI table, loaded
   // as its own chunk only when there is a MAC to name.
   const [vendorByMac, setVendorByMac] = useState<Record<string, string>>({});
-  const observedMacsKey = unassignedActive
-    .map((entry) => entry.mac)
+  const observedMacsKey = [
+    ...unassignedActive.map((entry) => entry.mac),
+    ...(summary?.used ?? []).map(
+      (entry) => entry.mac ?? observedMacByIp.get(entry.ip),
+    ),
+  ]
     .filter(Boolean)
     .join(",");
   useEffect(() => {
@@ -276,13 +322,13 @@ export function IpamView({
       return;
     }
     let cancelled = false;
-    void import("./oui").then(({ macVendorName }) => {
+    void import("./oui").then(({ macVendorLabel }) => {
       if (cancelled) {
         return;
       }
       const resolved: Record<string, string> = {};
       for (const mac of observedMacsKey.split(",")) {
-        const vendor = macVendorName(mac);
+        const vendor = macVendorLabel(mac);
         if (vendor) {
           resolved[mac] = vendor;
         }
@@ -294,9 +340,39 @@ export function IpamView({
     };
   }, [observedMacsKey]);
 
+  // The registered cell menu's SSH entry resolves exactly
+  // like the map / status device menus: the device's own
+  // switches gate it (SSH off hides the entry and its 保守
+  // heading), a jump device routes through the chain, and
+  // the destination is the management IP. The admin web UI
+  // entry those menus carry sits beside SSH here too
+  // (2026-12-31), gated by the device's own admin switch.
+  const connectForUsedCell = (value: number) => {
+    const entry = usedByIp.get(value);
+    const device = entry
+      ? data.devices.find((item) => item.id === entry.deviceId)
+      : undefined;
+    if (!entry || !device) {
+      return null;
+    }
+    const iface = data.interfaces.find(
+      (item) => item.id === entry.interfaceId,
+    );
+    return buildDeviceConnectUrls(
+      device,
+      data.services.filter(
+        (service) =>
+          service.scheme === "ssh" && service.deviceId === device.id,
+      ),
+      iface,
+      { devices: data.devices, interfaces: data.interfaces },
+    );
+  };
+
   return (
     <div className="ouchi-ipam-view">
       <header className="ouchi-ipam-header">
+        <IpamIcon className="ouchi-view-header-icon" size={24} />
         <h1>IPアドレス管理</h1>
       </header>
 
@@ -446,15 +522,20 @@ export function IpamView({
                         }`}
                         key={cell.start}
                         onClick={
-                          cell.state === "used"
+                          cell.state === "used" &&
+                          usedByIp.get(cell.start)
                             ? () => {
-                                const entry = usedByIp.get(cell.start);
-                                if (entry) {
-                                  onOpenInterface?.(
-                                    entry.deviceId,
-                                    entry.interfaceId,
-                                  );
-                                }
+                                const entry = usedByIp.get(cell.start)!;
+                                setCellMenu((current) =>
+                                  current?.value === cell.start
+                                    ? null
+                                    : {
+                                        kind: "used",
+                                        ipText: entry.ipText,
+                                        value: cell.start,
+                                        index,
+                                      },
+                                );
                               }
                             : respondingByIp.has(cell.start) &&
                                 cell.state !== "edge" &&
@@ -467,12 +548,10 @@ export function IpamView({
                                     current?.value === cell.start
                                       ? null
                                       : {
+                                          kind: "responding",
                                           ipText: entry.ip,
                                           value: cell.start,
                                           index,
-                                          ...(entry.mac
-                                            ? { mac: entry.mac }
-                                            : {}),
                                         },
                                   );
                                 }
@@ -486,18 +565,25 @@ export function IpamView({
                                 : undefined
                         }
                         onMouseEnter={
-                          cell.state === "used"
+                          cell.state === "used" ||
+                          (respondingByIp.has(cell.start) &&
+                            cell.state !== "edge" &&
+                            cell.state !== "gap")
                             ? () => setHoverStart(cell.start)
                             : undefined
                         }
                         onMouseLeave={
-                          cell.state === "used"
+                          cell.state === "used" ||
+                          (respondingByIp.has(cell.start) &&
+                            cell.state !== "edge" &&
+                            cell.state !== "gap")
                             ? () => setHoverStart(undefined)
                             : undefined
                         }
                       >
                         {cell.state !== "gap" ? cell.octet : ""}
                         {hoverStart === cell.start &&
+                          cellMenu?.value !== cell.start &&
                           usedByIp.get(cell.start) && (
                             <span className={popupClassName(index)}>
                               <span className="ouchi-ipam-popup-title">
@@ -516,6 +602,68 @@ export function IpamView({
                                 {usedByIp.get(cell.start)!.interfaceName} ・{" "}
                                 {usedByIp.get(cell.start)!.ipText}
                               </span>
+                              {(() => {
+                                const mac =
+                                  usedByIp.get(cell.start)!.mac ??
+                                  observedMacByIp.get(cell.start);
+                                return mac ? (
+                                  <>
+                                    <span className="ouchi-ipam-popup-sub">
+                                      {mac}
+                                    </span>
+                                    {vendorByMac[mac] && (
+                                      <span className="ouchi-ipam-popup-sub">
+                                        {vendorByMac[mac]}
+                                      </span>
+                                    )}
+                                  </>
+                                ) : null;
+                              })()}
+                            </span>
+                          )}
+                        {hoverStart === cell.start &&
+                          cellMenu?.value !== cell.start &&
+                          respondingByIp.has(cell.start) &&
+                          cell.state !== "edge" &&
+                          cell.state !== "gap" && (
+                            <span className={popupClassName(index)}>
+                              <span className="ouchi-ipam-popup-title">
+                                {respondingByIp.get(cell.start)!.ip}
+                              </span>
+                              {respondingByIp.get(cell.start)!.mac && (
+                                <>
+                                  <span className="ouchi-ipam-popup-sub">
+                                    {respondingByIp.get(cell.start)!.mac}
+                                  </span>
+                                  {vendorByMac[
+                                    respondingByIp.get(cell.start)!.mac!
+                                  ] && (
+                                    <span className="ouchi-ipam-popup-sub">
+                                      {
+                                        vendorByMac[
+                                          respondingByIp.get(cell.start)!.mac!
+                                        ]
+                                      }
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                              {openPortKinds(
+                                openPortsByIp.get(cell.start) ?? [],
+                              ).length > 0 && (
+                                <span className="ouchi-ipam-popup-port-tags">
+                                  {openPortKinds(
+                                    openPortsByIp.get(cell.start) ?? [],
+                                  ).map((kind) => (
+                                    <span
+                                      className="ouchi-ipam-popup-port-tag"
+                                      key={kind}
+                                    >
+                                      {OPEN_PORT_LABELS[kind]}
+                                    </span>
+                                  ))}
+                                </span>
+                              )}
                             </span>
                           )}
                         {cellMenu?.value === cell.start && (
@@ -526,38 +674,174 @@ export function IpamView({
                             onClick={(event) => event.stopPropagation()}
                             role="menu"
                           >
-                            <span className="ouchi-ipam-cell-menu-title">
-                              {cellMenu.ipText}
-                            </span>
-                            {cellMenu.mac && (
-                              <span className="ouchi-ipam-cell-menu-sub">
-                                {cellMenu.mac}
-                                {vendorByMac[cellMenu.mac]
-                                  ? ` ・ ${vendorByMac[cellMenu.mac]}`
-                                  : ""}
-                              </span>
+                            {cellMenu.kind === "responding" ? (
+                              <>
+                                <button
+                                  className="ouchi-ipam-cell-menu-jump"
+                                  disabled={saveDisabled || !onOpenExplore}
+                                  onClick={() => {
+                                    setCellMenu(null);
+                                    onOpenExplore?.(cellMenu.ipText);
+                                  }}
+                                  role="menuitem"
+                                  type="button"
+                                >
+                                  <span>台帳に登録</span>
+                                  <OpenInNewIcon size={18} />
+                                </button>
+                                {openPortKinds(
+                                  openPortsByIp.get(cellMenu.value) ?? [],
+                                ).length > 0 && (
+                                  <span className="ouchi-ipam-cell-menu-heading">
+                                    保守
+                                  </span>
+                                )}
+                                {openPortKinds(
+                                  openPortsByIp.get(cellMenu.value) ?? [],
+                                ).map((kind) => (
+                                  <button
+                                    key={kind}
+                                    onClick={() => {
+                                      if (kind === "ssh") {
+                                        openTerminalWindow({
+                                          host: cellMenu.ipText,
+                                          defaultUsername:
+                                            lastTerminalUsername(),
+                                        });
+                                      } else {
+                                        window.open(
+                                          `${kind}://${cellMenu.ipText}/`,
+                                          "_blank",
+                                          "noopener",
+                                        );
+                                      }
+                                      setCellMenu(null);
+                                    }}
+                                    role="menuitem"
+                                    type="button"
+                                  >
+                                    {kind === "ssh"
+                                      ? "SSHで接続"
+                                      : `${OPEN_PORT_LABELS[kind]}で開く`}
+                                  </button>
+                                ))}
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  className="ouchi-ipam-cell-menu-jump"
+                                  disabled={!onOpenInterface}
+                                  onClick={() => {
+                                    const entry = usedByIp.get(
+                                      cellMenu.value,
+                                    );
+                                    setCellMenu(null);
+                                    if (entry) {
+                                      onOpenInterface?.(
+                                        entry.deviceId,
+                                        entry.interfaceId,
+                                      );
+                                    }
+                                  }}
+                                  role="menuitem"
+                                  type="button"
+                                >
+                                  <span>デバイスを編集</span>
+                                  <OpenInNewIcon size={18} />
+                                </button>
+                                {(() => {
+                                  const connect = connectForUsedCell(
+                                    cellMenu.value,
+                                  );
+                                  const parsed = connect
+                                    ? terminalTargetFrom(
+                                        connect.sshUrl,
+                                        connect.sshCommand,
+                                      )
+                                    : null;
+                                  const hasSsh = Boolean(
+                                    parsed ||
+                                      connect?.sshUrl ||
+                                      connect?.sshCommand,
+                                  );
+                                  if (!connect || (!hasSsh && !connect.webUrl)) {
+                                    return null;
+                                  }
+                                  return (
+                                    <>
+                                      <span className="ouchi-ipam-cell-menu-heading">
+                                        保守
+                                      </span>
+                                      {!hasSsh ? null : parsed ? (
+                                        <button
+                                          onClick={() => {
+                                            openTerminalWindow(
+                                              {
+                                                ...parsed,
+                                                defaultUsername:
+                                                  parsed.username
+                                                    ? undefined
+                                                    : lastTerminalUsername(),
+                                              },
+                                              connect.sshDestinationLabel,
+                                            );
+                                            setCellMenu(null);
+                                          }}
+                                          role="menuitem"
+                                          type="button"
+                                        >
+                                          SSHで接続
+                                        </button>
+                                      ) : connect.sshUrl ? (
+                                        // Fallback only when the URL
+                                        // cannot be parsed into a
+                                        // terminal target (exotic
+                                        // explicit serviceUrl), as in
+                                        // the connect menu.
+                                        <a
+                                          href={connect.sshUrl}
+                                          onClick={() => setCellMenu(null)}
+                                          rel="noreferrer"
+                                          role="menuitem"
+                                          target="_blank"
+                                        >
+                                          SSHで接続
+                                        </a>
+                                      ) : (
+                                        <button
+                                          onClick={() => {
+                                            void navigator.clipboard
+                                              .writeText(
+                                                connect.sshCommand!,
+                                              )
+                                              .catch(() => undefined);
+                                            setCellMenu(null);
+                                          }}
+                                          role="menuitem"
+                                          title={connect.sshCommand!}
+                                          type="button"
+                                        >
+                                          SSHコマンドをコピー
+                                        </button>
+                                      )}
+                                      {connect.webUrl && (
+                                        <a
+                                          className="ouchi-ipam-cell-menu-jump"
+                                          href={connect.webUrl}
+                                          onClick={() => setCellMenu(null)}
+                                          rel="noreferrer"
+                                          role="menuitem"
+                                          target="_blank"
+                                        >
+                                          <span>管理画面を開く</span>
+                                          <OpenInNewIcon size={18} />
+                                        </a>
+                                      )}
+                                    </>
+                                  );
+                                })()}
+                              </>
                             )}
-                            <button
-                              onClick={() => {
-                                setSshIp(cellMenu.ipText);
-                                setCellMenu(null);
-                              }}
-                              role="menuitem"
-                              type="button"
-                            >
-                              SSHで接続
-                            </button>
-                            <button
-                              disabled={saveDisabled || !onOpenExplore}
-                              onClick={() => {
-                                setCellMenu(null);
-                                onOpenExplore?.();
-                              }}
-                              role="menuitem"
-                              type="button"
-                            >
-                              台帳に登録
-                            </button>
                           </span>
                         )}
                       </div>
@@ -713,7 +997,12 @@ export function IpamView({
                             <span>{entry.mac ?? ""}</span>
                             <button
                               className="ouchi-ipam-ssh-button"
-                              onClick={() => setSshIp(entry.ip)}
+                              onClick={() =>
+                                openTerminalWindow({
+                                  host: entry.ip,
+                                  defaultUsername: lastTerminalUsername(),
+                                })
+                              }
                               type="button"
                             >
                               SSHで接続
@@ -721,7 +1010,7 @@ export function IpamView({
                             <button
                               className="ouchi-ipam-register-button"
                               disabled={saveDisabled || !onOpenExplore}
-                              onClick={() => onOpenExplore?.()}
+                              onClick={() => onOpenExplore?.(entry.ip)}
                               type="button"
                             >
                               登録
@@ -740,7 +1029,10 @@ export function IpamView({
                           event.preventDefault();
                           const ip = sshIpText.trim();
                           if (parseIpv4(ip)) {
-                            setSshIp(ip);
+                            openTerminalWindow({
+                              host: ip,
+                              defaultUsername: lastTerminalUsername(),
+                            });
                           }
                         }}
                       >
@@ -790,9 +1082,6 @@ export function IpamView({
         )}
       </div>
 
-      {sshIp && (
-        <IpamTerminalDialog ip={sshIp} onClose={() => setSshIp(null)} />
-      )}
       {flow?.type === "choose" && (
         <IpamRegisterDialog
           devices={data.devices}

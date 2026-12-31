@@ -8,7 +8,8 @@ import {
 } from "./colorValue";
 import { isLineEndpointShape } from "./validation";
 
-export const LEDGER_FORMAT = "ouchi-ledger/27";
+export const LEDGER_FORMAT = "ouchi-ledger/28";
+export const V28_LEDGER_FORMAT = "ouchi-ledger/28";
 export const V27_LEDGER_FORMAT = "ouchi-ledger/27";
 export const V26_LEDGER_FORMAT = "ouchi-ledger/26";
 export const V25_LEDGER_FORMAT = "ouchi-ledger/25";
@@ -1011,4 +1012,38 @@ export function upgradeV26Document(
     return item;
   });
   return { ...root, networks, services, format: V27_LEDGER_FORMAT };
+}
+
+/**
+ * One-step upgrade from ouchi-ledger/27: the device
+ * monitoring switch splits into activeEnabled (reachability)
+ * and statusEnabled (status / info). A pre-/28 monitorEnabled
+ * sets both: false becomes the pair of false keys, true is
+ * dropped as the default. A device already carrying either
+ * new key is left as written; the data source resolves the
+ * combination (a specified monitorEnabled sets both there).
+ */
+export function upgradeV27Document(
+  root: RecordValue,
+): RecordValue {
+  if (root.format !== V27_LEDGER_FORMAT) {
+    return root;
+  }
+  const devices = (Array.isArray(root.devices) ? root.devices : []).map(
+    (item) => {
+      if (
+        !isRecord(item) ||
+        !Object.hasOwn(item, "monitorEnabled") ||
+        Object.hasOwn(item, "activeEnabled") ||
+        Object.hasOwn(item, "statusEnabled")
+      ) {
+        return item;
+      }
+      const { monitorEnabled, ...rest } = item;
+      return monitorEnabled === false
+        ? { ...rest, activeEnabled: false, statusEnabled: false }
+        : rest;
+    },
+  );
+  return { ...root, devices, format: V28_LEDGER_FORMAT };
 }

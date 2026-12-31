@@ -44,6 +44,7 @@ import type {
   PortalService,
 } from "./types";
 import type { EntityKind } from "./managementTypes";
+import type { NotifyLocal } from "./Snackbars";
 import { fetchDemoLedgerYaml } from "./yamlDataSource";
 
 export interface DialogState {
@@ -82,7 +83,7 @@ export interface PortalActionsDeps {
   confirm: ConfirmState | null;
   selectedDeviceId?: string;
   selectedServiceId?: string;
-  setMessage: Dispatch<SetStateAction<string | undefined>>;
+  notify: NotifyLocal;
   setConfirm: Dispatch<SetStateAction<ConfirmState | null>>;
   setDialog: Dispatch<SetStateAction<DialogState | null>>;
   setRelationDialog: Dispatch<
@@ -135,13 +136,16 @@ export function usePortalActions(deps: PortalActionsDeps) {
     confirm,
     selectedDeviceId,
     selectedServiceId,
-    setMessage,
+    notify,
     setConfirm,
     setDialog,
     setRelationDialog,
     setSelectedDeviceId,
     setSelectedServiceId,
   } = deps;
+  const notifyInfo = (message: string) => notify({ message });
+  const notifyError = (message: string) =>
+    notify({ level: "error", message });
 
     async function handleDelete() {
       if (demoMode || !confirm || confirm.type !== "delete") {
@@ -169,11 +173,11 @@ export function usePortalActions(deps: PortalActionsDeps) {
         if (confirm.kind === "service" && selectedServiceId === confirm.id) {
           setSelectedServiceId(undefined);
         }
-        setMessage(`${deleteKindLabel(confirm.kind)}を削除しました。`);
+        notifyInfo(`${deleteKindLabel(confirm.kind)}を削除しました。`);
         setConfirm(null);
         await reload();
       } catch (cause) {
-        setMessage(apiFailure(cause));
+        notifyError(apiFailure(cause));
         setConfirm(null);
       }
     }
@@ -240,7 +244,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
         await updateSettings(apiBaseUrl, { title });
       }
       await reload();
-      setMessage("ポータルタイトルを保存しました。");
+      notifyInfo("ポータルタイトルを保存しました。");
     }
 
     async function handleSaveStatusTimeout(statusTimeoutSeconds: number) {
@@ -255,7 +259,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
         statusTimeoutSeconds,
       });
       await reload();
-      setMessage("ステータスのタイムアウトを保存しました。");
+      notifyInfo("ステータスのタイムアウトを保存しました。");
     }
 
     async function handleSave(kind: EntityKind, entity: PortalEntity) {
@@ -379,11 +383,11 @@ export function usePortalActions(deps: PortalActionsDeps) {
           }
         }
 
-        setMessage(`${KIND_LABELS[kind]}を保存しました。`);
+        notifyInfo(`${KIND_LABELS[kind]}を保存しました。`);
         setDialog(null);
         await reload();
       } catch (cause) {
-        setMessage(apiFailure(cause));
+        notifyError(apiFailure(cause));
       }
     }
 
@@ -407,10 +411,10 @@ export function usePortalActions(deps: PortalActionsDeps) {
           await createRelation(apiBaseUrl, stampProject(input));
         }
         setRelationDialog(null);
-        setMessage("関係を保存しました。");
+        notifyInfo("関係を保存しました。");
         await reload();
       } catch (cause) {
-        setMessage(apiFailure(cause));
+        notifyError(apiFailure(cause));
       }
     }
 
@@ -420,10 +424,10 @@ export function usePortalActions(deps: PortalActionsDeps) {
       }
       try {
         await renumberDisplayOrder(apiBaseUrl, activeProject.id, step);
-        setMessage("表示順を振りなおしました。");
+        notifyInfo("表示順を振りなおしました。");
         await reload();
       } catch (cause) {
-        setMessage(apiFailure(cause));
+        notifyError(apiFailure(cause));
       }
     }
 
@@ -506,7 +510,7 @@ export function usePortalActions(deps: PortalActionsDeps) {
         await reload();
         return true;
       } catch (cause) {
-        setMessage(apiFailure(cause));
+        notifyError(apiFailure(cause));
         return false;
       }
     }
@@ -534,11 +538,11 @@ export function usePortalActions(deps: PortalActionsDeps) {
         } else {
           await createRelationName(apiBaseUrl, stampProject(input));
         }
-        setMessage("関係名を保存しました。");
+        notifyInfo("関係名を保存しました。");
         await reload();
         return true;
       } catch (cause) {
-        setMessage(apiFailure(cause));
+        notifyError(apiFailure(cause));
         return false;
       }
     }
